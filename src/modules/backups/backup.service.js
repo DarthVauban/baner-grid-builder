@@ -1,58 +1,36 @@
 import crypto from 'node:crypto';
+import { constants as fsConstants, createReadStream, createWriteStream, openAsBlob } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { env } from '../../config/env.js';
 import { pool, query } from '../../db/pool.js';
 import { catalogMediaDir } from '../catalog/catalog.media.js';
 import { getTelegramCredentials, telegramApiRequest } from '../integrations/integration.service.js';
-import { createBackupArchive, readBackupArchive } from './backup-archive.js';
+import { writeBackupArchive } from './backup-archive.js';
+import { writeDatabaseSnapshot } from './backup-database-export.js';
+import {
+  BACKUP_FORMAT, BACKUP_FORMAT_VERSION, BackupError, MAX_BACKUP_METADATA_BYTES, MAX_BACKUP_SOURCE_BYTES, MAX_RESTORE_ARCHIVE_BYTES,
+  backupSourceTooLargeMessage, quoteIdentifier, sha256, signManifest
+} from './backup-format.js';
+import { verifyWorkspaceBackup } from './backup-verify.js';
 import { enterMaintenance, getMaintenanceReason, leaveMaintenance } from './maintenance.service.js';
+
+export { BackupError } from './backup-format.js';
 
 const TELEGRAM_DOCUMENT_LIMIT_BYTES = 50 * 1024 * 1024;
 const SAFE_TELEGRAM_DOCUMENT_LIMIT_BYTES = 49 * 1024 * 1024;
 const LOCAL_TELEGRAM_DOCUMENT_LIMIT_BYTES = 2_000 * 1024 * 1024;
 const SAFE_LOCAL_TELEGRAM_DOCUMENT_LIMIT_BYTES = 1_990 * 1024 * 1024;
 const LOCAL_TELEGRAM_UPLOAD_TIMEOUT_MS = 30 * 60 * 1000;
-const MAX_BACKUP_SOURCE_BYTES = 512 * 1024 * 1024;
-const MAX_RESTORE_ARCHIVE_BYTES = 520 * 1024 * 1024;
-const BACKUP_FORMAT = 'mt-workspace-backup';
-const BACKUP_FORMAT_VERSION = 1;
 const BACKUP_ENVIRONMENTS = Object.freeze({
   development: Object.freeze({ key: 'development', slug: 'dev', label: 'DEV', marker: '🟦' }),
   production: Object.freeze({ key: 'production', slug: 'prod', label: 'PROD', marker: '🟩' })
 });
-const backupSigningKey = crypto.scryptSync(env.JWT_SECRET, 'mt-workspace-backups-v1', 32);
 const excludedDataTables = new Set(['schema_migrations']);
 let backupOperationActive = false;
-
-export class BackupError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.name = 'BackupError';
-    this.status = status;
-    this.code = code;
-  }
-}
-
-function quoteIdentifier(value) {
-  return `"${String(value).replaceAll('"', '""')}"`;
-}
-
-function sha256(value) {
-  return crypto.createHash('sha256').update(value).digest('hex');
-}
-
-function backupSourceTooLargeMessage(actualBytes, includesMedia = false) {
-  const actualMiB = Math.ceil(actualBytes / (1024 * 1024));
-  const limitMiB = MAX_BACKUP_SOURCE_BYTES / (1024 * 1024);
-  const source = includesMedia ? 'Дані й медіафайли резервної копії' : 'Дані резервної копії';
-  return `${source} займають приблизно ${actualMiB} МіБ і перевищують безпечний ліміт ${limitMiB} МіБ.`;
-}
-
-function signManifest(manifest) {
-  return crypto.createHmac('sha256', backupSigningKey).update(JSON.stringify(manifest)).digest('hex');
-}
 
 function appHostname(origin) {
   try {
@@ -76,25 +54,11 @@ export function resolveBackupEnvironment({
   return { ...BACKUP_ENVIRONMENTS[key], hostname };
 }
 
-function serializeDatabaseValue(value) {
-  if (Buffer.isBuffer(value)) return { __mtBackupType: 'buffer', base64: value.toString('base64') };
-  if (value instanceof Date) return value.toISOString();
-  return value;
-}
-
 function deserializeDatabaseValue(value) {
   if (value && typeof value === 'object' && !Array.isArray(value) && value.__mtBackupType === 'buffer') {
     return Buffer.from(String(value.base64 || ''), 'base64');
   }
   return value;
-}
-
-function parseJsonEntry(entry, code) {
-  try {
-    return JSON.parse(entry.toString('utf8'));
-  } catch {
-    throw new BackupError(422, code, 'Архів резервної копії пошкоджений або має невідомий формат.');
-  }
 }
 
 function validateTimezone(timezone) {
@@ -236,57 +200,15 @@ export async function listBackupRuns(limit = 12, db = { query }) {
   return result.rows.map(serializeBackupRun);
 }
 
-async function databaseSnapshot(db = { query }) {
-  const tableResult = await db.query(
-    `SELECT table_name
-     FROM information_schema.tables
-     WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-     ORDER BY table_name`
-  );
-  const tables = [];
-
-  for (const { table_name: tablename } of tableResult.rows) {
-    if (excludedDataTables.has(tablename)) continue;
-    const columnsResult = await db.query(
-      `SELECT column_name, udt_name
-       FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name = $1
-       ORDER BY ordinal_position`,
-      [tablename]
-    );
-    const rowsResult = await db.query(`SELECT * FROM ${quoteIdentifier(tablename)}`);
-    tables.push({
-      name: tablename,
-      columns: columnsResult.rows.map((column) => ({ name: column.column_name, udtName: column.udt_name })),
-      rows: rowsResult.rows.map((row) => Object.fromEntries(
-        Object.entries(row).map(([key, value]) => [key, serializeDatabaseValue(value)])
-      ))
-    });
-  }
-
-  return { tables };
-}
-
-async function latestMigration(db = { query }) {
-  const result = await db.query('SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1');
-  return result.rows[0]?.name || '';
-}
-
 function backupFileName(createdAt, backupEnvironment = resolveBackupEnvironment()) {
   const stamp = createdAt.toISOString().replace(/\.\d{3}Z$/, 'Z').replaceAll(':', '-').replace('T', '_');
   return `mt-workspace-backup_${backupEnvironment.slug}_${stamp}.tar.gz`;
 }
 
-export async function buildWorkspaceBackup({ now = new Date(), db = { query }, mediaDir = catalogMediaDir } = {}) {
-  const backupEnvironment = resolveBackupEnvironment();
-  const snapshot = await databaseSnapshot(db);
-  const databaseData = Buffer.from(JSON.stringify(snapshot), 'utf8');
-  if (databaseData.length > MAX_BACKUP_SOURCE_BYTES) {
-    throw new BackupError(413, 'BACKUP_SOURCE_TOO_LARGE', backupSourceTooLargeMessage(databaseData.length));
-  }
-  const mediaEntries = [];
-  const archiveEntries = [{ name: 'database.json', data: databaseData }];
-  let sourceBytes = databaseData.length;
+async function stageBackupMedia(mediaDir, sourceDir, databaseBytes) {
+  const entries = [];
+  const media = [];
+  let sourceBytes = databaseBytes;
   const directoryEntries = await readdir(mediaDir, { withFileTypes: true }).catch((error) => {
     if (error?.code === 'ENOENT') return [];
     throw error;
@@ -294,79 +216,84 @@ export async function buildWorkspaceBackup({ now = new Date(), db = { query }, m
 
   for (const entry of directoryEntries.sort((left, right) => left.name.localeCompare(right.name))) {
     if (!entry.isFile() || entry.name.startsWith('.')) continue;
-    if (path.basename(entry.name) !== entry.name || Buffer.byteLength(`media/${entry.name}`, 'utf8') > 100) continue;
-    const data = await readFile(path.join(mediaDir, entry.name));
-    sourceBytes += data.length;
-    if (sourceBytes > MAX_BACKUP_SOURCE_BYTES) {
-      throw new BackupError(413, 'BACKUP_SOURCE_TOO_LARGE', backupSourceTooLargeMessage(sourceBytes, true));
-    }
-    mediaEntries.push({ name: entry.name, size: data.length, sha256: sha256(data) });
-    archiveEntries.push({ name: `media/${entry.name}`, data });
+    const name = `media/${entry.name}`;
+    if (path.basename(entry.name) !== entry.name || Buffer.byteLength(name, 'utf8') > 100) continue;
+    const filePath = path.join(sourceDir, `media-${entries.length}`);
+    const hash = crypto.createHash('sha256');
+    let size = 0;
+    const measure = new Transform({
+      transform(chunk, _encoding, callback) {
+        sourceBytes += chunk.length;
+        if (sourceBytes > MAX_BACKUP_SOURCE_BYTES) {
+          callback(new BackupError(413, 'BACKUP_SOURCE_TOO_LARGE', backupSourceTooLargeMessage(sourceBytes, true)));
+          return;
+        }
+        size += chunk.length;
+        hash.update(chunk);
+        callback(null, chunk);
+      }
+    });
+    await pipeline(
+      createReadStream(path.join(mediaDir, entry.name), { flags: fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) }),
+      measure,
+      createWriteStream(filePath, { flags: 'wx', mode: 0o600 })
+    );
+    media.push({ name: entry.name, size, sha256: hash.digest('hex') });
+    entries.push({ name, size, filePath });
   }
-
-  const unsignedManifest = {
-    format: BACKUP_FORMAT,
-    formatVersion: BACKUP_FORMAT_VERSION,
-    createdAt: now.toISOString(),
-    buildSha: env.APP_BUILD_SHA,
-    environment: backupEnvironment.key,
-    schemaMigration: await latestMigration(db),
-    databaseSha256: sha256(databaseData),
-    tableCount: snapshot.tables.length,
-    media: mediaEntries
-  };
-  const manifest = { ...unsignedManifest, signature: signManifest(unsignedManifest) };
-  archiveEntries.unshift({ name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') });
-  const archive = createBackupArchive(archiveEntries, { modifiedAt: now });
-
-  return {
-    archive,
-    fileName: backupFileName(now, backupEnvironment),
-    environment: backupEnvironment,
-    createdAt: now,
-    tableCount: snapshot.tables.length,
-    mediaCount: mediaEntries.length
-  };
+  return { entries, media };
 }
 
-function verifyWorkspaceBackup(archive) {
-  let entries;
+export async function buildWorkspaceBackup({
+  now = new Date(), db, mediaDir = catalogMediaDir, operationDir,
+  maxCompressedBytes = MAX_RESTORE_ARCHIVE_BYTES
+}) {
+  const environment = resolveBackupEnvironment();
+  const fileName = backupFileName(now, environment);
+  const archivePath = path.join(operationDir, fileName);
+  const sourceDir = await mkdtemp(path.join(operationDir, 'source-'));
   try {
-    entries = readBackupArchive(archive);
-  } catch {
-    throw new BackupError(422, 'INVALID_BACKUP_ARCHIVE', 'Архів резервної копії пошкоджений або має невідомий формат.');
-  }
-  const manifestEntry = entries.get('manifest.json');
-  const databaseEntry = entries.get('database.json');
-  if (!manifestEntry || !databaseEntry) {
-    throw new BackupError(422, 'INVALID_BACKUP_ARCHIVE', 'Архів не містить обов’язкових файлів резервної копії.');
-  }
-  const manifest = parseJsonEntry(manifestEntry, 'INVALID_BACKUP_MANIFEST');
-  const database = parseJsonEntry(databaseEntry, 'INVALID_BACKUP_DATABASE');
-  if (manifest.format !== BACKUP_FORMAT || manifest.formatVersion !== BACKUP_FORMAT_VERSION) {
-    throw new BackupError(422, 'UNSUPPORTED_BACKUP_FORMAT', 'Ця версія формату резервної копії не підтримується.');
-  }
-  const { signature, ...unsignedManifest } = manifest;
-  const expectedSignature = signManifest(unsignedManifest);
-  const suppliedSignature = Buffer.from(String(signature || ''), 'hex');
-  const expectedBuffer = Buffer.from(expectedSignature, 'hex');
-  if (suppliedSignature.length !== expectedBuffer.length || !crypto.timingSafeEqual(suppliedSignature, expectedBuffer)) {
-    throw new BackupError(422, 'INVALID_BACKUP_SIGNATURE', 'Підпис архіву недійсний. Використайте оригінальний архів цієї інсталяції.');
-  }
-  if (sha256(databaseEntry) !== manifest.databaseSha256 || !Array.isArray(database.tables)) {
-    throw new BackupError(422, 'BACKUP_CHECKSUM_MISMATCH', 'Контрольна сума бази даних не збігається.');
-  }
-
-  const media = new Map();
-  for (const item of Array.isArray(manifest.media) ? manifest.media : []) {
-    if (!item || path.basename(item.name) !== item.name) throw new BackupError(422, 'INVALID_BACKUP_MEDIA', 'Архів містить некоректний шлях медіафайлу.');
-    const data = entries.get(`media/${item.name}`);
-    if (!data || data.length !== item.size || sha256(data) !== item.sha256) {
-      throw new BackupError(422, 'BACKUP_CHECKSUM_MISMATCH', `Медіафайл ${item.name} пошкоджений.`);
+    const client = db ?? await pool.connect();
+    const useCursor = !db && !(env.NODE_ENV === 'test' && env.DATABASE_URL.startsWith('pg-mem://'));
+    let snapshot;
+    try {
+      snapshot = await writeDatabaseSnapshot(client, sourceDir, { useCursor });
+    } finally {
+      if (!db) client.release();
     }
-    media.set(item.name, data);
+
+    const index = Buffer.from(JSON.stringify(snapshot.index), 'utf8');
+    const databaseBytes = snapshot.sourceBytes + index.length;
+    if (databaseBytes > MAX_BACKUP_SOURCE_BYTES) {
+      throw new BackupError(413, 'BACKUP_SOURCE_TOO_LARGE', backupSourceTooLargeMessage(databaseBytes));
+    }
+    const { entries, media } = await stageBackupMedia(mediaDir, sourceDir, databaseBytes);
+    const unsignedManifest = {
+      format: BACKUP_FORMAT,
+      formatVersion: BACKUP_FORMAT_VERSION,
+      createdAt: now.toISOString(),
+      buildSha: env.APP_BUILD_SHA,
+      environment: environment.key,
+      schemaMigration: snapshot.schemaMigration,
+      databaseSha256: sha256(index),
+      tableCount: snapshot.index.tables.length,
+      media
+    };
+    const manifest = { ...unsignedManifest, signature: signManifest(unsignedManifest) };
+    const manifestBytes = Buffer.from(JSON.stringify(manifest), 'utf8');
+    if (index.length > MAX_BACKUP_METADATA_BYTES || manifestBytes.length > MAX_BACKUP_METADATA_BYTES) {
+      throw new BackupError(413, 'BACKUP_METADATA_TOO_LARGE', 'Службові дані резервної копії перевищують допустимий розмір.');
+    }
+    const { sizeBytes } = await writeBackupArchive([
+      { name: 'manifest.json', data: manifestBytes },
+      { name: 'database-index.json', data: index },
+      ...snapshot.entries,
+      ...entries
+    ], archivePath, { modifiedAt: now, maxCompressedBytes });
+    return { archivePath, sizeBytes, fileName, environment, createdAt: now, tableCount: manifest.tableCount, mediaCount: media.length };
+  } finally {
+    await rm(sourceDir, { recursive: true, force: true });
   }
-  return { manifest, database, media };
 }
 
 async function currentDatabaseMetadata(db) {
@@ -450,7 +377,7 @@ async function restoreDatabase(snapshot, schemaMigration) {
     const metadata = await currentDatabaseMetadata(client);
     const snapshotTables = new Map(snapshot.tables.map((table) => [table.name, table]));
     for (const [name, table] of snapshotTables) {
-      if (!metadata.has(name) || !Array.isArray(table.columns) || !Array.isArray(table.rows)) {
+      if (!metadata.has(name) || !Array.isArray(table.columns)) {
         throw new BackupError(422, 'BACKUP_SCHEMA_INCOMPATIBLE', `Таблиця ${name} несумісна з поточною схемою.`);
       }
     }
@@ -475,7 +402,7 @@ async function restoreDatabase(snapshot, schemaMigration) {
       const nullableForeignKeys = new Set(deferredColumnNames(table));
       const placeholders = insertColumns.map((_, index) => `$${index + 1}`).join(', ');
       const sql = `INSERT INTO ${quoteIdentifier(tableName)} (${insertColumns.map(quoteIdentifier).join(', ')}) VALUES (${placeholders})`;
-      for (const row of source.rows) {
+      for await (const row of source.rows) {
         const values = insertColumns.map((columnName) => nullableForeignKeys.has(columnName)
           ? null
           : databaseParameter(row[columnName], table.columns.get(columnName)));
@@ -488,7 +415,7 @@ async function restoreDatabase(snapshot, schemaMigration) {
       const nullableForeignKeys = deferredColumnNames(table);
       if (!nullableForeignKeys.length) continue;
       if (!table.primaryKeys.length) throw new BackupError(422, 'BACKUP_SCHEMA_INCOMPATIBLE', `Таблиця ${tableName} не має ключа для відновлення зв’язків.`);
-      for (const row of source.rows) {
+      for await (const row of source.rows) {
         const fields = nullableForeignKeys.filter((columnName) => row[columnName] !== null && row[columnName] !== undefined);
         if (!fields.length) continue;
         const values = fields.map((columnName) => databaseParameter(row[columnName], table.columns.get(columnName)));
@@ -512,10 +439,18 @@ async function stageMedia(media) {
   const suffix = crypto.randomUUID();
   const stagingDir = path.join(catalogMediaDir, `.restore-staging-${suffix}`);
   const previousDir = path.join(catalogMediaDir, `.restore-previous-${suffix}`);
-  await mkdir(stagingDir, { recursive: true });
-  await mkdir(previousDir, { recursive: true });
-  for (const [name, data] of media) await writeFile(path.join(stagingDir, name), data, { flag: 'wx' });
-  return { stagingDir, previousDir, movedPrevious: [], movedStaged: [] };
+  const stage = { stagingDir, previousDir, movedPrevious: [], movedStaged: [] };
+  try {
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 });
+    await mkdir(previousDir, { recursive: true, mode: 0o700 });
+    for (const [name, filePath] of media) {
+      await copyFile(filePath, path.join(stagingDir, name), fsConstants.COPYFILE_EXCL);
+    }
+    return stage;
+  } catch (error) {
+    await cleanupMediaStage(stage).catch(() => {});
+    throw error;
+  }
 }
 
 async function swapMedia(stage) {
@@ -568,15 +503,16 @@ function readableBackupDate(date, timezone = 'Europe/Kyiv') {
   }).format(date);
 }
 
-async function stageBackupForLocalTelegram(backup) {
+async function createBackupDirectory(prefix) {
   await mkdir(env.telegramBackupTempDir, { recursive: true });
-  const operationDir = await mkdtemp(path.join(env.telegramBackupTempDir, 'mt-backup-'));
+  return mkdtemp(path.join(env.telegramBackupTempDir, prefix));
+}
+
+async function localTelegramBackupUri(backup, operationDir) {
+  await chmod(backup.archivePath, 0o644);
   await chmod(operationDir, 0o755);
-  const archivePath = path.join(operationDir, backup.fileName);
-  await writeFile(archivePath, backup.archive, { flag: 'wx', mode: 0o644 });
-  await chmod(archivePath, 0o644);
   const telegramPath = path.join(env.telegramLocalFileUriDir, path.basename(operationDir), backup.fileName);
-  return { operationDir, documentUri: pathToFileURL(telegramPath).href };
+  return pathToFileURL(telegramPath).href;
 }
 
 export async function createAndSendBackup({ trigger = 'manual', userId = null, now = new Date() } = {}) {
@@ -586,38 +522,30 @@ export async function createAndSendBackup({ trigger = 'manual', userId = null, n
   let fileName = '';
   let sizeBytes = 0;
   let transferDir = '';
+  const documentLimit = env.telegramLocalMode ? SAFE_LOCAL_TELEGRAM_DOCUMENT_LIMIT_BYTES : SAFE_TELEGRAM_DOCUMENT_LIMIT_BYTES;
+  const maxCompressedBytes = Math.min(documentLimit, MAX_RESTORE_ARCHIVE_BYTES);
   try {
     const credentials = await getTelegramCredentials();
     if (!credentials) throw new BackupError(422, 'TELEGRAM_NOT_CONFIGURED', 'Спочатку підключіть Telegram-бота.');
     const settings = await getBackupSettings();
-    const backup = await buildWorkspaceBackup({ now });
-    fileName = backup.fileName;
-    sizeBytes = backup.archive.length;
-    const safeDocumentLimit = env.telegramLocalMode
-      ? SAFE_LOCAL_TELEGRAM_DOCUMENT_LIMIT_BYTES
-      : SAFE_TELEGRAM_DOCUMENT_LIMIT_BYTES;
-    if (sizeBytes > safeDocumentLimit) {
-      const sizeMb = (sizeBytes / 1024 / 1024).toFixed(1);
-      const limitMb = Math.floor(safeDocumentLimit / 1024 / 1024);
-      throw new BackupError(413, 'BACKUP_TOO_LARGE', `Архів має ${sizeMb} МБ і перевищує безпечний ліміт ${limitMb} МБ.`);
-    }
+    fileName = backupFileName(now);
+    transferDir = await createBackupDirectory('mt-backup-');
+    const backup = await buildWorkspaceBackup({ now, operationDir: transferDir, maxCompressedBytes });
+    sizeBytes = backup.sizeBytes;
     const environmentOrigin = backup.environment.hostname ? ` · ${backup.environment.hostname}` : '';
     const caption = `${backup.environment.marker} ${backup.environment.label} · Резервна копія MT Workspace\nСередовище: ${backup.environment.label}${environmentOrigin}\nСтворено: ${readableBackupDate(now, settings.timezone)} (${settings.timezone})\nТаблиць: ${backup.tableCount}; медіафайлів: ${backup.mediaCount}`;
     let requestBody;
     if (env.telegramLocalMode) {
-      const staged = await stageBackupForLocalTelegram(backup);
-      transferDir = staged.operationDir;
       requestBody = {
         chat_id: credentials.chatId,
         caption,
-        document: staged.documentUri
+        document: await localTelegramBackupUri(backup, transferDir)
       };
-      backup.archive = null;
     } else {
       const form = new FormData();
       form.append('chat_id', credentials.chatId);
       form.append('caption', caption);
-      form.append('document', new Blob([backup.archive], { type: 'application/gzip' }), backup.fileName);
+      form.append('document', await openAsBlob(backup.archivePath, { type: 'application/gzip' }), backup.fileName);
       requestBody = form;
     }
     const message = await telegramApiRequest(credentials.token, 'sendDocument', requestBody, {
@@ -629,14 +557,23 @@ export async function createAndSendBackup({ trigger = 'manual', userId = null, n
     });
     await query('UPDATE backup_settings SET last_run_at = $1 WHERE id = TRUE', [now]);
     return run;
-  } catch (error) {
+  } catch (cause) {
+    let error = cause;
+    if (cause?.code === 'BACKUP_ARCHIVE_TOO_LARGE') {
+      sizeBytes = cause.sizeBytes ?? 0;
+      const limit = maxCompressedBytes / (1024 * 1024);
+      const purpose = maxCompressedBytes === documentLimit ? 'Telegram' : 'відновлення';
+      error = new BackupError(413, 'BACKUP_TOO_LARGE', `Стиснений архів перевищує ліміт ${purpose} у ${limit} МіБ.`);
+    } else if (cause?.code === 'ENOSPC' || cause?.code === 'EDQUOT') {
+      error = new BackupError(507, 'BACKUP_STORAGE_FULL', 'Недостатньо вільного місця для тимчасових файлів резервної копії.');
+    }
     const message = error instanceof Error ? error.message : 'Невідома помилка резервного копіювання.';
     await recordBackupRun({ trigger, status: 'failed', fileName, sizeBytes, errorMessage: message, createdBy: userId, startedAt }).catch(() => {});
     throw error;
   } finally {
     if (transferDir) {
       await rm(transferDir, { recursive: true, force: true }).catch((error) => {
-        console.error('Could not remove temporary Telegram backup archive', error);
+        console.error('Could not remove temporary backup archive', error);
       });
     }
     backupOperationActive = false;
@@ -649,10 +586,12 @@ export async function restoreWorkspaceBackup(archive, { userId = null, now = new
   backupOperationActive = true;
   const maintenanceReason = `backup-restore-${crypto.randomUUID()}`;
   let stage;
+  let operationDir;
   let mediaSwapStarted = false;
   let restoreCommitted = false;
   try {
-    const verified = verifyWorkspaceBackup(archive);
+    operationDir = await createBackupDirectory('mt-restore-');
+    const verified = await verifyWorkspaceBackup(archive, operationDir);
     if (!enterMaintenance(maintenanceReason)) throw new BackupError(409, 'MAINTENANCE_ACTIVE', 'Система вже виконує технічне обслуговування.');
     stage = await stageMedia(verified.media);
     mediaSwapStarted = true;
@@ -682,6 +621,9 @@ export async function restoreWorkspaceBackup(archive, { userId = null, now = new
     }
     throw error;
   } finally {
+    if (operationDir) await rm(operationDir, { recursive: true, force: true }).catch((error) => {
+      console.error('Could not remove temporary restore files', error);
+    });
     leaveMaintenance(maintenanceReason);
     backupOperationActive = false;
   }
