@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
@@ -19,7 +19,7 @@ const {
 } = await import('../src/modules/backups/backup.service.js');
 
 test('backup limits leave safe headroom for the production snapshot', () => {
-  assert.equal(backupLimits.sourceBytes, 512 * 1024 * 1024);
+  assert.equal(backupLimits.sourceBytes, 2_048 * 1024 * 1024);
   assert.equal(backupLimits.restoreArchiveBytes, 520 * 1024 * 1024);
   assert.equal(backupArchiveLimits.maxUncompressedBytes, 640 * 1024 * 1024);
 });
@@ -65,8 +65,10 @@ test('backup environment is explicit and falls back to the deployment origin', (
 });
 
 test('workspace backup includes a signed dated manifest and catalog media', async () => {
-  const mediaDir = await mkdtemp(path.join(os.tmpdir(), 'mt-backup-test-'));
+  const operationDir = await mkdtemp(path.join(os.tmpdir(), 'mt-backup-test-'));
   try {
+    const mediaDir = path.join(operationDir, 'media');
+    await mkdir(mediaDir);
     await writeFile(path.join(mediaDir, 'sample.webp'), Buffer.from([82, 73, 70, 70]));
     const db = {
       async query(sql, params) {
@@ -83,18 +85,23 @@ test('workspace backup includes a signed dated manifest and catalog media', asyn
       }
     };
     const createdAt = new Date('2026-07-22T12:34:56.000Z');
-    const result = await buildWorkspaceBackup({ now: createdAt, db, mediaDir });
-    const entries = readBackupArchive(result.archive);
+    const result = await buildWorkspaceBackup({ now: createdAt, db, mediaDir, operationDir });
+    const archive = await readFile(result.archivePath);
+    const entries = readBackupArchive(archive);
     const manifest = JSON.parse(entries.get('manifest.json').toString('utf8'));
-    const database = JSON.parse(entries.get('database.json').toString('utf8'));
+    const database = JSON.parse(entries.get('database-index.json').toString('utf8'));
+    const row = JSON.parse(entries.get(database.tables[0].entry).toString('utf8'));
     assert.equal(result.fileName, 'mt-workspace-backup_dev_2026-07-22_12-34-56Z.tar.gz');
     assert.equal(manifest.format, 'mt-workspace-backup');
+    assert.equal(manifest.formatVersion, 2);
     assert.equal(manifest.environment, 'development');
     assert.equal(manifest.schemaMigration, '033_telegram_backups.sql');
     assert.match(manifest.signature, /^[a-f0-9]{64}$/);
-    assert.deepEqual(database.tables[0].rows[0].payload, { ready: true });
+    assert.deepEqual(row.payload, { ready: true });
     assert.deepEqual(entries.get('media/sample.webp'), Buffer.from([82, 73, 70, 70]));
+    assert.equal(result.sizeBytes, archive.length);
+    assert.deepEqual((await readdir(operationDir)).sort(), ['media', result.fileName]);
   } finally {
-    await rm(mediaDir, { recursive: true, force: true });
+    await rm(operationDir, { recursive: true, force: true });
   }
 });

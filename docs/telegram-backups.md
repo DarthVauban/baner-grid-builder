@@ -20,11 +20,10 @@
 окремий Local Bot API на тій самій VPS. Офіційний local mode підтримує upload до 2000 MB і
 передавання файлу локальним `file://` URI.
 
-Restore endpoint приймає compressed upload до 520 MB; розпакований архів додатково обмежений
-640 MB, а вихідний database/media snapshot — 512 MB. Це дає понад двократний запас відносно
-production snapshot станом на серпень 2026 року. Ліміти залишаються скінченними, оскільки поточне
-формування і перевірка архіву виконуються в пам’яті процесу; повне зняття обмежень створило б ризик
-вичерпання RAM. Для архівів понад ці межі потрібен окремий потоковий формат backup/restore.
+Поточний формат підтримує до 2 ГіБ вихідних даних і медіафайлів. PostgreSQL повертає рядки
+порціями з одного узгодженого знімка. Архів записується й розпаковується потоково через
+тимчасові файли. Стиснений архів обмежений 520 МіБ для сумісності з endpoint відновлення
+та reverse proxy. Для хмарного Telegram діє менший ліміт відправлення 49 МіБ.
 
 ## Local Telegram Bot API
 
@@ -86,14 +85,14 @@ unset BOT_TOKEN
 
 ### Життєвий цикл тимчасового архіву
 
-1. MT Workspace формує підписаний `.tar.gz`.
-2. Архів записується в унікальний каталог приватного `telegram_backup_transfer` volume.
-3. Local Bot API читає цей самий файл через read-only mount і відправляє його в Telegram.
-4. Після відповіді `sendDocument` або помилки/тайм-ауту MT Workspace видаляє весь тимчасовий
+1. MT Workspace записує знімок у приватний тимчасовий каталог `telegram_backup_transfer` volume.
+2. У тому самому каталозі формується підписаний `.tar.gz`. Вихідні тимчасові файли прибираються.
+3. Local Bot API читає готовий архів через read-only mount і відправляє його в Telegram.
+4. Після відповіді `sendDocument` або помилки MT Workspace видаляє весь тимчасовий
    каталог у `finally`.
 
-Отже, backup не зберігається на VPS після операції. На час створення та відправлення VPS має
-мати вільне місце щонайменше під один готовий архів.
+На час створення VPS має мати вільне місце під вихідний знімок і готовий стиснений архів.
+Відновлення теж використовує тимчасове місце під розпаковані дані та підготовлені медіафайли.
 
 ## Формат архіву
 
@@ -107,8 +106,12 @@ mt-workspace-backup_<environment>_<date>.tar.gz
 
 - `manifest.json` — format/version, `APP_ENVIRONMENT`, hostname, build SHA, schema migration,
   checksums і HMAC signature;
-- `database.json` — application tables без `schema_migrations`;
+- `database-index.json` — список таблиць і колонок, розміри файлів таблиць, контрольні суми та кількість рядків;
+- `database/*.ndjson` — один JSON-рядок на запис таблиці. `schema_migrations` зберігається у вигляді номера в маніфесті;
 - `media/` — файли локального catalog media volume.
+
+Нові архіви мають версію 2. Підписані архіви версії 1 з `database.json` можна відновити
+тим самим endpoint.
 
 Environment також входить у Telegram caption. Не визначайте DEV/PROD за `NODE_ENV`: deployment
 передає `APP_ENVIRONMENT=development|production`.
