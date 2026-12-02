@@ -5,6 +5,7 @@ import { parseInput } from '../../../lib/validation.js';
 import { requireAuth } from '../../../middleware/auth.js';
 import { requireToolAccess } from '../../access/access.service.js';
 import { maximumCatalogSelection } from './catalog-selection.domain.js';
+import { descriptionBlockSettingsInput } from './description-block.domain.js';
 import { horoshopProductFieldsService } from './product-fields.service.js';
 
 const uuid = z.string().uuid();
@@ -26,6 +27,7 @@ const selectionCatalogInput = z.object({
 const resolveInput = z.object({ entries: z.array(z.string().trim().min(1).max(500)).min(1).max(2000) }).strict();
 const selectInput = z.object({ filters, productIds: productIds.optional() }).strict();
 const previewInput = z.object({ productIds: productIds.min(1), condition: z.string().trim().min(1).max(255) }).strict();
+const descriptionBlockPreviewInput = z.object({ productIds: productIds.min(1) }).strict();
 
 export function createProductFieldsRouter(service = horoshopProductFieldsService) {
   const repository = service.catalogRepository;
@@ -72,6 +74,19 @@ export function createProductFieldsRouter(service = horoshopProductFieldsService
   router.post('/sync', asyncHandler(async (req, res) => {
     const started = await catalogService.startSync('manual', req.user.id);
     res.status(202).json({ data: { started, integration: await catalogService.status() } });
+  }));
+
+  router.get('/description-block', asyncHandler(async (req, res) => {
+    res.json({ data: await service.descriptionBlockSettings() });
+  }));
+
+  router.put('/description-block', asyncHandler(async (req, res) => {
+    res.json({ data: await service.saveDescriptionBlockSettings(parseInput(descriptionBlockSettingsInput, req.body)) });
+  }));
+
+  router.post('/description-block/preview', asyncHandler(async (req, res) => {
+    const input = parseInput(descriptionBlockPreviewInput, req.body);
+    res.status(201).json({ data: await service.previewDescriptionBlock(input.productIds, req.user.id) });
   }));
 
   router.get('/operations', asyncHandler(async (req, res) => {

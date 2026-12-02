@@ -2,10 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api';
 import { ToastProvider } from '../../toast/ToastContext';
-import type { ProductFieldCatalog, ProductFieldFilters, ProductFieldOperation } from '../../types/horoshop-product-fields';
+import type { DescriptionBlockSettings, ProductFieldCatalog, ProductFieldFilters, ProductFieldOperation } from '../../types/horoshop-product-fields';
 import { HoroshopProductFieldsPage } from './HoroshopProductFieldsPage';
 
 const phone = {
@@ -41,6 +41,11 @@ const preview: ProductFieldOperation = {
     status: 'pending', message: ''
   }]
 };
+const descriptionSettings: DescriptionBlockSettings = {
+  enabled: false, usedCondition: 'б/в', text: 'Стан товару: вживаний (Б/В)',
+  fontSize: 0, fontWeight: 'bold', textColor: null, backgroundColor: null, borderColor: null,
+  borderWidth: 0, borderRadius: 0, paddingX: 0, paddingY: 0, marginBottom: 0
+};
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -64,6 +69,9 @@ function filteredCatalog(filters: ProductFieldFilters, ids = catalog.items.map((
   return { ...catalog, items, total: items.length, matchingProductIds: items.map((product) => product.id) };
 }
 
+beforeEach(() => {
+  vi.spyOn(api.horoshopProductFields, 'descriptionBlockSettings').mockResolvedValue(descriptionSettings);
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('HoroshopProductFieldsPage', () => {
@@ -158,5 +166,44 @@ describe('HoroshopProductFieldsPage', () => {
     await user.click(screen.getByRole('option', { name: 'Відновлений' }));
     await user.click(screen.getByRole('button', { name: 'Перевірити зміни' }));
     expect(prepare).toHaveBeenCalledWith([tablet.id], 'Відновлений');
+  });
+
+  it('previews styling before saving and previews a description-only update for selected products', async () => {
+    const user = userEvent.setup();
+    const usedPhone = { ...phone, condition: 'б/в', modifications: phone.modifications.map((offer) => ({ ...offer, condition: 'б/в' })) };
+    const offers = usedPhone.modifications.map((offer) => ({ article: offer.sku, condition: offer.condition }));
+    const settings: DescriptionBlockSettings = {
+      ...descriptionSettings, enabled: true, text: 'Вживаний товар', backgroundColor: '#fff1cc', marginBottom: 12
+    };
+    vi.spyOn(api.horoshopProductFields, 'catalog').mockResolvedValue({ ...catalog, items: [usedPhone], total: 1 });
+    const save = vi.spyOn(api.horoshopProductFields, 'saveDescriptionBlockSettings').mockResolvedValue(settings);
+    const update = vi.spyOn(api.horoshopProductFields, 'previewDescriptionBlock').mockResolvedValue({
+      ...preview, mode: 'description_block', condition: settings.usedCondition, descriptionBlockSettings: settings,
+      items: preview.items.map((item) => ({ ...item, before: offers, target: offers }))
+    });
+    const apply = vi.spyOn(api.horoshopProductFields, 'apply');
+    renderPage();
+    await screen.findByText(usedPhone.title);
+
+    await user.click(screen.getByRole('button', { name: 'Блок стану в описі' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Блок стану в описі' });
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Автоматично додавати блок для вживаних товарів' }));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Текст блока' }), { target: { value: settings.text } });
+    fireEvent.change(within(dialog).getByLabelText('Фон'), { target: { value: settings.backgroundColor } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Відступ під блоком' }), { target: { value: '12' } });
+    const example = within(dialog).getByRole('region', { name: 'Попередній перегляд оформлення' });
+    expect(within(example).getByText(settings.text)).toHaveStyle('background-color: #fff1cc; margin: 0 0 12px');
+    expect(save).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти налаштування' }));
+    await waitFor(() => expect(save.mock.calls[0]?.[0]).toEqual(settings));
+    await user.click(screen.getByRole('checkbox', { name: 'Вибрати PHONE' }));
+    await user.click(screen.getByRole('button', { name: 'Оновити блок в описі' }));
+    const review = await screen.findByRole('region', { name: 'Перегляд майбутніх змін' });
+    expect(await within(review).findByText('Додати або оновити')).toBeInTheDocument();
+    expect(within(review).getByText(settings.text)).toBeInTheDocument();
+    expect(within(review).queryByRole('columnheader', { name: 'Має стати' })).not.toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith([usedPhone.id]);
+    expect(apply).not.toHaveBeenCalled();
   });
 });

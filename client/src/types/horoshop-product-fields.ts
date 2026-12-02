@@ -1,6 +1,22 @@
 import type { FeedItemStatus, FeedOperationStatus } from './horoshop-feeds';
 import type { HoroshopIntegration } from './integration';
 
+export interface DescriptionBlockSettings {
+  enabled: boolean;
+  usedCondition: string;
+  text: string;
+  fontSize: number;
+  fontWeight: 'normal' | 'bold';
+  textColor: string | null;
+  backgroundColor: string | null;
+  borderColor: string | null;
+  borderWidth: number;
+  borderRadius: number;
+  paddingX: number;
+  paddingY: number;
+  marginBottom: number;
+}
+
 export interface ProductFieldFilters {
   search: string;
   stickerIds: string[];
@@ -54,11 +70,14 @@ export interface ProductFieldOperationItem {
   resolvedTarget?: ProductFieldOffer[] | null;
   status: FeedItemStatus;
   message: string;
+  descriptionBlockStatus?: 'updated' | 'unchanged' | 'skipped' | 'failed' | null;
+  descriptionBlockMessage?: string;
 }
 
 export interface ProductFieldHistoryItem {
   id: string;
   condition: string;
+  mode?: 'condition' | 'description_block';
   status: FeedOperationStatus;
   actorUserId: string | null;
   createdAt: string;
@@ -70,6 +89,7 @@ export interface ProductFieldHistoryItem {
 }
 
 export interface ProductFieldOperation extends Omit<ProductFieldHistoryItem, 'confirmed' | 'problems'> {
+  descriptionBlockSettings?: DescriptionBlockSettings | null;
   errorMessage: string;
   counts: Partial<Record<FeedItemStatus, number>>;
   items: ProductFieldOperationItem[];

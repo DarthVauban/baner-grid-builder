@@ -9,14 +9,16 @@ import { StyledSelect } from '../../components/StyledSelect';
 import { api } from '../../lib/api';
 import { useToast } from '../../toast/ToastContext';
 import type { FeedResolution } from '../../types/horoshop-feeds';
-import type { ProductFieldFilters, ProductFieldOperation, ProductFieldProduct } from '../../types/horoshop-product-fields';
+import type { DescriptionBlockSettings, ProductFieldFilters, ProductFieldOperation, ProductFieldProduct } from '../../types/horoshop-product-fields';
 import { statusLabels } from '../feeds/FeedOperationRows';
+import { DescriptionBlockPreview, DescriptionBlockSettingsDialog } from './DescriptionBlockSettingsDialog';
 import '../../styles/horoshop-popularity.css';
 import '../../styles/horoshop-feeds.css';
 import './product-fields.css';
 
 const emptyFilters: ProductFieldFilters = { search: '', stickerIds: [], condition: null };
 const catalogKey = ['horoshop-product-fields-catalog'];
+const descriptionBlockKey = ['horoshop-product-fields-description-block'];
 const historyKey = ['horoshop-product-fields-history'];
 const operationKey = (id: string) => ['horoshop-product-fields-operation', id];
 const maximumSelection = 5000;
@@ -26,25 +28,43 @@ const itemLabels = {
   pending: 'Очікує', writing: 'Перевіряємо запис', succeeded: 'Підтверджено', unchanged: 'Без змін',
   failed: 'Не підтверджено', conflict: 'Конфлікт', cancelled: 'Не записано'
 };
+const descriptionBlockLabels = {
+  updated: 'Оновлено', unchanged: 'Без змін', skipped: 'Пропущено', failed: 'Не оновлено'
+};
 const completedStatuses = ['succeeded', 'unchanged', 'failed', 'conflict', 'cancelled'] as const;
 const number = (value: number) => value.toLocaleString('uk-UA');
 const date = (value: string) => new Date(value).toLocaleString('uk-UA');
 const active = (status?: string) => status === 'queued' || status === 'running';
 const conditionLabel = (value: string | null) => value || 'Не вказано';
 type Display = 'catalog' | 'preview' | 'progress' | 'result' | 'history';
-type ChangeInput = { productIds: string[]; condition: string };
+type ChangeInput = { productIds: string[]; condition: string } | { productIds: string[]; descriptionBlock: true };
 
 function conditionSummary(offers: Array<{ condition: string | null }>) {
   const values = [...new Set(offers.map((offer) => conditionLabel(offer.condition)))];
   return values.length > 1 ? 'Різний у модифікацій' : values[0] ?? '—';
 }
 
-function OperationRows({ items, showResults = false }: { items: ProductFieldOperation['items']; showResults?: boolean }) {
+function includesDescriptionBlock(item: ProductFieldOperation['items'][number], settings: DescriptionBlockSettings) {
+  const offers = item.resolvedTarget ?? item.target;
+  const key = (value: string | null) => (value ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('uk-UA');
+  const used = key(settings.usedCondition);
+  return offers.length > 0 && offers.every((offer) => key(offer.condition) === used);
+}
+
+function OperationRows({ operation, showResults = false }: { operation: ProductFieldOperation; showResults?: boolean }) {
+  const { items, descriptionBlockSettings } = operation;
+  const descriptionOnly = operation.mode === 'description_block';
+  const showBlock = descriptionOnly || Boolean(descriptionBlockSettings?.enabled);
   const [limit, setLimit] = useState(50);
   return <>
     <div className="hp-table-wrap">
       <table>
-        <thead><tr><th>Товар</th><th>Було</th><th>Має стати</th>{showResults && <><th>Фактичний стан</th><th>Результат</th></>}</tr></thead>
+        <thead><tr><th>Товар</th>
+          {descriptionOnly ? <th>Стан товару</th> : <><th>Було</th><th>Має стати</th></>}
+          {showResults && !descriptionOnly && <th>Фактичний стан</th>}
+          {showBlock && <th>Блок в описі</th>}
+          {showResults && <th>Результат</th>}
+        </tr></thead>
         <tbody>{items.slice(0, limit).map((item) => {
           const before = item.resolvedBefore ?? item.before;
           const target = item.resolvedTarget ?? item.target;
@@ -60,21 +80,26 @@ function OperationRows({ items, showResults = false }: { items: ProductFieldOper
                   const observedOffer = observed.get(offer.article);
                   return <div key={offer.article}>
                     <strong>{offer.article}</strong>
-                    <small>Було: {conditionLabel(offer.condition)}</small>
-                    {targetOffer && <small>Має стати: {conditionLabel(targetOffer.condition)}</small>}
-                    {observedOffer && <small>Фактичний стан: {conditionLabel(observedOffer.condition)}</small>}
+                    <small>{descriptionOnly ? 'Стан' : 'Було'}: {conditionLabel(offer.condition)}</small>
+                    {!descriptionOnly && targetOffer && <small>Має стати: {conditionLabel(targetOffer.condition)}</small>}
+                    {!descriptionOnly && observedOffer && <small>Фактичний стан: {conditionLabel(observedOffer.condition)}</small>}
                   </div>;
                 })}
               </details>
             </td>
             <td>{conditionSummary(before)}</td>
-            <td><strong>{conditionSummary(target)}</strong></td>
-            {showResults && <>
-              <td>{conditionSummary(item.observed ?? [])}</td>
-              <td><span className={`hp-item-status is-${item.status}`}>{itemLabels[item.status]}</span>
-                {item.message && <small>{item.message}</small>}
-              </td>
-            </>}
+            {!descriptionOnly && <td><strong>{conditionSummary(target)}</strong></td>}
+            {showResults && !descriptionOnly && <td>{conditionSummary(item.observed ?? [])}</td>}
+            {showBlock && <td>
+              {showResults ? <>
+                {item.descriptionBlockStatus ? descriptionBlockLabels[item.descriptionBlockStatus] : '—'}
+                {item.descriptionBlockMessage && <small>{item.descriptionBlockMessage}</small>}
+              </> : descriptionBlockSettings &&
+                (includesDescriptionBlock(item, descriptionBlockSettings) ? 'Додати або оновити' : 'Прибрати, якщо є')}
+            </td>}
+            {showResults && <td><span className={`hp-item-status is-${item.status}`}>{itemLabels[item.status]}</span>
+              {item.message && item.message !== item.descriptionBlockMessage && <small>{item.message}</small>}
+            </td>}
           </tr>;
         })}</tbody>
       </table>
@@ -97,6 +122,7 @@ export function HoroshopProductFieldsPage() {
   const [resolved, setResolved] = useState<Record<string, string>>({});
   const [searchText, setSearchText] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [descriptionSettingsOpen, setDescriptionSettingsOpen] = useState(false);
   const [searchDraft, setSearchDraft] = useState('');
   const [stickerSearch, setStickerSearch] = useState('');
   const stickerRef = useRef<HTMLDetailsElement>(null);
@@ -130,10 +156,17 @@ export function HoroshopProductFieldsPage() {
     refetchInterval: (query) => active(query.state.data?.status) ? 1_500 : false
   });
   const operation = operationQuery.data ?? draft;
+  const previewBlockSettings = operation?.descriptionBlockSettings;
   const operationFinished = operation && !active(operation.status) && operation.status !== 'draft';
   const operationDisplay = display === 'progress' && operationFinished ? 'result' : display;
   const data = catalog.data;
   const integration = data?.integration;
+  const descriptionSettings = useQuery({
+    queryKey: descriptionBlockKey,
+    queryFn: ({ signal }) => api.horoshopProductFields.descriptionBlockSettings(signal),
+    enabled: Boolean(integration?.configured)
+  });
+  const descriptionPreview = pendingPreview !== null && 'descriptionBlock' in pendingPreview;
   const syncing = integration?.status === 'syncing' || integration?.latestRun?.status === 'running';
   const canSelect = !busy && !catalog.isFetching && !catalog.isError && !syncing && integration?.status === 'connected';
   const pageItems = data?.items ?? [];
@@ -265,7 +298,9 @@ export function HoroshopProductFieldsPage() {
     setBusy(true);
     setError('');
     try {
-      const result = await api.horoshopProductFields.preview(input.productIds, input.condition);
+      const result = 'descriptionBlock' in input
+        ? await api.horoshopProductFields.previewDescriptionBlock(input.productIds)
+        : await api.horoshopProductFields.preview(input.productIds, input.condition);
       setDraft(result);
       setOperationId(result.id);
     } catch (value) { fail(value); } finally { setBusy(false); }
@@ -302,10 +337,20 @@ export function HoroshopProductFieldsPage() {
     setDisplay(next);
   }
 
+  async function saveDescriptionSettings(settings: DescriptionBlockSettings) {
+    await queryClient.cancelQueries({ queryKey: descriptionBlockKey });
+    const saved = await api.horoshopProductFields.saveDescriptionBlockSettings(settings);
+    queryClient.setQueryData(descriptionBlockKey, saved);
+    setDescriptionSettingsOpen(false);
+    showToast('Налаштування блока збережено.', 'success');
+  }
+
   return <div className="hp-page hf-page product-fields-page">
     <header className="hp-heading">
       <div><p className="eyebrow">Інструменти / Хорошоп</p><h1>Службові поля товарів</h1><p>Переглядайте та змінюйте стан товарів у каталозі Хорошопа.</p></div>
       <div className="hp-heading-actions">
+        <button className="button button--secondary" type="button" disabled={busy || !integration?.configured}
+          onClick={() => setDescriptionSettingsOpen(true)}>Блок стану в описі</button>
         <button className="button button--secondary" type="button" disabled={busy} onClick={() => go('history')}>Історія змін</button>
         <button className="button button--secondary" type="button" disabled={busy || syncing || !integration?.configured}
           onClick={() => void sync()}><Icon name="refresh" size={16} />{syncing ? 'Синхронізуємо…' : 'Оновити каталог'}</button>
@@ -386,6 +431,9 @@ export function HoroshopProductFieldsPage() {
             <button type="button" disabled={!canSelect || !total || total > maximumSelection} onClick={() => void selectAll()}>
               {allFiltered ? 'Вибрано всі за фільтром' : `Вибрати всі ${number(total)} за фільтром`}
             </button>
+            {descriptionSettings.data?.enabled && <button className="button button--secondary" type="button"
+              disabled={!canSelect || !selected.size || selected.size > maximumSelection}
+              onClick={() => void prepare({ productIds: [...selected], descriptionBlock: true })}>Оновити блок в описі</button>}
             <button className="button button--primary" type="button" disabled={!canSelect || !selected.size || selected.size > maximumSelection}
               onClick={() => openAction('bulk')}>Масова дія</button>
           </div>
@@ -427,7 +475,9 @@ export function HoroshopProductFieldsPage() {
       </section>}
 
       {display === 'preview' && <section className="hp-panel hp-operation" aria-label="Перегляд майбутніх змін">
-        <div className="hp-section-head"><div><h2>Перевірте зміни</h2><p>Перегляньте поточний і новий стан для кожної модифікації.</p></div>
+        <div className="hp-section-head"><div><h2>Перевірте зміни</h2>
+          <p>{descriptionPreview ? 'Перегляньте зміни блока в українських описах вибраних товарів.' : 'Перегляньте поточний і новий стан для кожної модифікації.'}</p>
+        </div>
           <button className="button button--secondary" type="button" disabled={busy} onClick={() => go('catalog')}>Повернутися</button>
         </div>
         {busy && !operation && <p className="hp-center" role="status">Готуємо перегляд змін…</p>}
@@ -436,9 +486,11 @@ export function HoroshopProductFieldsPage() {
         {operation && <>
           <div className="hp-summary"><div><small>Товарів</small><strong>{number(operation.total)}</strong></div>
             <div><small>Артикулів</small><strong>{number(operation.items.reduce((count, item) => count + item.articles.length, 0))}</strong></div>
-            <div><small>Новий стан товару</small><strong>{operation.condition}</strong></div>
+            {operation.mode !== 'description_block' && <div><small>Новий стан товару</small><strong>{operation.condition}</strong></div>}
           </div>
-          <OperationRows key={operation.id} items={operation.items} />
+          {previewBlockSettings?.enabled && operation.items.some((item) => includesDescriptionBlock(item, previewBlockSettings)) &&
+            <DescriptionBlockPreview settings={previewBlockSettings} />}
+          <OperationRows key={operation.id} operation={operation} />
           <div className="hp-actions"><button className="button button--primary" type="button" disabled={busy || operation.status !== 'draft'}
             onClick={() => void apply()}>{busy ? 'Запускаємо…' : 'Застосувати зміни'}</button></div>
         </>}
@@ -463,7 +515,7 @@ export function HoroshopProductFieldsPage() {
           <p>{statusLabels[operation.status]} · {number(operation.total)} товарів · {date(operation.createdAt)}</p>
         </div><span className={`hp-item-status is-${operation.status}`}>{statusLabels[operation.status]}</span></div>
         {operation.errorMessage && <p className="hf-error" role="alert">{operation.errorMessage}</p>}
-        <OperationRows key={operation.id} items={operation.items} showResults />
+        <OperationRows key={operation.id} operation={operation} showResults />
         <div className="hp-actions">
           <button className="button button--secondary" type="button" onClick={() => go('history')}>До історії</button>
           <button className="button button--primary" type="button" onClick={() => go('catalog')}>До каталогу</button>
@@ -477,9 +529,9 @@ export function HoroshopProductFieldsPage() {
         {history.isError && <p className="hf-error" role="alert">Не вдалося завантажити історію. <button className="hp-link" type="button" onClick={() => void history.refetch()}>Повторити</button></p>}
         {!history.isLoading && !history.isError && !history.data?.length && <p className="hp-center">Підтверджених операцій ще немає.</p>}
         {history.data?.length ? <div className="hp-table-wrap"><table>
-          <thead><tr><th>Дата</th><th>Новий стан товару</th><th>Підтверджено</th><th>Статус</th><th>Деталі</th></tr></thead>
+          <thead><tr><th>Дата</th><th>Зміна</th><th>Підтверджено</th><th>Статус</th><th>Деталі</th></tr></thead>
           <tbody>{history.data.map((item) => <tr key={item.id}>
-            <td>{date(item.createdAt)}</td><td>{item.condition}</td><td>{number(item.confirmed)} із {number(item.total)}</td>
+            <td>{date(item.createdAt)}</td><td>{item.mode === 'description_block' ? 'Блок в описі' : item.condition}</td><td>{number(item.confirmed)} із {number(item.total)}</td>
             <td><span className={`hp-item-status is-${item.status}`}>{statusLabels[item.status]}</span></td>
             <td><button className="hp-link" type="button" onClick={() => {
               setDraft(null); setOperationId(item.id); go(active(item.status) ? 'progress' : 'result');
@@ -488,6 +540,17 @@ export function HoroshopProductFieldsPage() {
         </table></div> : null}
       </section>}
     </>}
+
+    {descriptionSettingsOpen && (descriptionSettings.data
+      ? <DescriptionBlockSettingsDialog settings={descriptionSettings.data} conditionOptions={conditionOptions}
+        onSave={saveDescriptionSettings} onClose={() => setDescriptionSettingsOpen(false)} />
+      : <ModalDialog ariaLabelledBy="product-fields-description-loading" eyebrow="Службові поля товарів"
+        title="Блок стану в описі" onClose={() => setDescriptionSettingsOpen(false)}>
+        {descriptionSettings.isError
+          ? <div className="hf-error" role="alert">Не вдалося завантажити налаштування. <button className="hp-link" type="button"
+            onClick={() => void descriptionSettings.refetch()}>Повторити</button></div>
+          : <p role="status">Завантажуємо налаштування…</p>}
+      </ModalDialog>)}
 
     {searchOpen && <HoroshopProductSearchDialog title="Пошук за назвою або артикулом"
       description="Введіть одне значення або вставте список із таблиці — по одному значенню на рядок." value={searchDraft}

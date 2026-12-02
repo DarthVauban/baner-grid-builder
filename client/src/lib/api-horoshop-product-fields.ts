@@ -1,5 +1,5 @@
 import type { FeedResolution } from '../types/horoshop-feeds';
-import type { ProductFieldCatalog, ProductFieldFilters, ProductFieldHistoryItem, ProductFieldOperation } from '../types/horoshop-product-fields';
+import type { DescriptionBlockSettings, ProductFieldCatalog, ProductFieldFilters, ProductFieldHistoryItem, ProductFieldOperation } from '../types/horoshop-product-fields';
 import type { HoroshopIntegration } from '../types/integration';
 import { jsonBody, request } from './api-client';
 
@@ -23,6 +23,12 @@ export const horoshopProductFields = {
     method: 'POST', body: jsonBody({ filters, ...(productIds ? { productIds } : {}) })
   }),
   sync: () => request<{ started: boolean; integration: HoroshopIntegration }>(`${base}/sync`, { method: 'POST' }),
+  descriptionBlockSettings: (signal?: AbortSignal) => request<DescriptionBlockSettings>(`${base}/description-block`, { signal }),
+  saveDescriptionBlockSettings: (settings: DescriptionBlockSettings) =>
+    request<DescriptionBlockSettings>(`${base}/description-block`, { method: 'PUT', body: jsonBody(settings) }),
+  previewDescriptionBlock: (productIds: string[]) => request<ProductFieldOperation>(`${base}/description-block/preview`, {
+    method: 'POST', body: jsonBody({ productIds })
+  }),
   preview: (productIds: string[], condition: string) => request<ProductFieldOperation>(`${base}/operations/preview`, {
     method: 'POST', body: jsonBody({ productIds, condition })
   }),
