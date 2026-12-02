@@ -8,6 +8,7 @@ function operationFromRow(row) {
   return {
     id: row.id,
     condition: row.condition,
+    mode: row.mode,
     status: row.status,
     actorUserId: row.actor_user_id,
     createdAt: row.created_at,
@@ -27,7 +28,9 @@ function itemFromRow(row) {
     target: row.target_value,
     observed: row.observed_value,
     status: row.status,
-    message: row.message
+    message: row.message,
+    descriptionBlockStatus: row.description_block_status,
+    descriptionBlockMessage: row.description_block_message
   };
 }
 
@@ -36,14 +39,16 @@ export class HoroshopProductFieldsOperationsRepository {
     this.pool = pool;
   }
 
-  async createDraft(connection, actorId, condition, items) {
+  async createDraft(connection, actorId, condition, items, { mode = 'condition', descriptionBlockSettings = null } = {}) {
     const db = await this.pool.connect();
     let id;
     try {
       await db.query('BEGIN');
       const result = await db.query(`
-        INSERT INTO search_horoshop_product_field_operations (connection_id, generation, actor_user_id, condition)
-        VALUES ($1, $2, $3, $4) RETURNING id`, [connection.id, connection.generation, actorId, condition]);
+        INSERT INTO search_horoshop_product_field_operations
+          (connection_id, generation, actor_user_id, condition, mode, description_block_settings)
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb) RETURNING id`,
+      [connection.id, connection.generation, actorId, condition, mode, descriptionBlockSettings && JSON.stringify(descriptionBlockSettings)]);
       id = result.rows[0].id;
       for (let offset = 0; offset < items.length; offset += 100) {
         const values = [];
@@ -79,7 +84,8 @@ export class HoroshopProductFieldsOperationsRepository {
     const items = itemResult.rows.map(itemFromRow);
     const counts = {};
     for (const item of items) counts[item.status] = (counts[item.status] || 0) + 1;
-    return { ...operationFromRow(row), errorMessage: row.error_message, total: items.length, counts, items };
+    return { ...operationFromRow(row), errorMessage: row.error_message, total: items.length, counts, items,
+      descriptionBlockSettings: row.description_block_settings };
   }
 
   async history(connection) {
@@ -90,15 +96,17 @@ export class HoroshopProductFieldsOperationsRepository {
     if (!result.rows.length) return [];
     const ids = result.rows.map((row) => row.id);
     const totals = await this.pool.query(`
-      SELECT operation_id, status, COUNT(*)::integer AS total FROM search_horoshop_product_field_operation_items
-      WHERE operation_id IN (${ids.map((_, index) => `$${index + 1}`).join(', ')}) GROUP BY operation_id, status`, ids);
+      SELECT operation_id, status, description_block_status, COUNT(*)::integer AS total
+      FROM search_horoshop_product_field_operation_items
+      WHERE operation_id IN (${ids.map((_, index) => `$${index + 1}`).join(', ')})
+      GROUP BY operation_id, status, description_block_status`, ids);
     const countsById = new Map(ids.map((id) => [id, { total: 0, confirmed: 0, problems: 0 }]));
     for (const row of totals.rows) {
       const counts = countsById.get(row.operation_id);
       const total = Number(row.total);
       counts.total += total;
       if (row.status === 'succeeded' || row.status === 'unchanged') counts.confirmed += total;
-      if (row.status === 'failed' || row.status === 'conflict') counts.problems += total;
+      if (row.status === 'failed' || row.status === 'conflict' || row.description_block_status === 'failed') counts.problems += total;
     }
     return result.rows.map((row) => ({ ...operationFromRow(row), ...countsById.get(row.id) }));
   }
@@ -141,6 +149,12 @@ export class HoroshopProductFieldsOperationsRepository {
     await db.query(`UPDATE search_horoshop_product_field_operation_items
       SET status = $2, message = $3, observed_value = $4::jsonb, updated_at = NOW() WHERE id = $1`,
     [id, status, message, observed === null ? null : JSON.stringify(observed)]);
+  }
+
+  async recordDescriptionBlock(id, { status, message }) {
+    await this.pool.query(`UPDATE search_horoshop_product_field_operation_items
+      SET description_block_status = $2, description_block_message = $3, updated_at = NOW() WHERE id = $1`,
+    [id, status, message]);
   }
 
   async confirmItem(connection, item, current, status, message = '') {

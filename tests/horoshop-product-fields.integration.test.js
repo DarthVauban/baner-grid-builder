@@ -18,6 +18,7 @@ const { runMigrations } = await import('../src/db/migrate.js');
 const { ensureBootstrapAdmin } = await import('../src/modules/users/user.service.js');
 const { encryptHoroshopCredentials } = await import('../src/modules/search/horoshop/credential-cipher.js');
 const { horoshopProductFieldsService: service } = await import('../src/modules/search/horoshop/product-fields.service.js');
+const { defaultDescriptionBlockSettings } = await import('../src/modules/search/horoshop/description-block.domain.js');
 
 const admin = request.agent(app);
 const base = '/api/search/horoshop/product-fields';
@@ -26,6 +27,8 @@ const newCondition = 'Новий';
 const usedCondition = 'б/в';
 const hitSticker = { id: '1', title: 'Хіт' };
 const saleSticker = { id: '11', title: 'Акція' };
+const originalHtml = '\n<div class="product-copy" style="color: #fc0">\n  <p>Характеристики &amp; комплект</p>\n</div>';
+const secondaryHtml = '<p>Другое описание</p>';
 let phoneId;
 let headsetId;
 let cableId;
@@ -51,11 +54,13 @@ beforeEach(async () => {
   imports = [];
   exportCalls = 0;
 
-  const phone = { article: 'PHONE', title: { uk: 'Розумний телефон' }, condition: newCondition, modifications: [
+  const phone = { article: 'PHONE', title: { uk: 'Розумний телефон' }, condition: newCondition,
+    description: { ua: originalHtml, ru: secondaryHtml }, modifications: [
     { article: 'PHONE-BLACK', title: { uk: 'Чорний' }, condition: newCondition, price: 1000 },
     { article: 'PHONE-WHITE', title: { uk: 'Білий' }, condition: newCondition, price: 1200 }
   ] };
-  const headset = { article: 'HEADSET', title: { uk: 'Бездротові навушники' }, condition: usedCondition };
+  const headset = { article: 'HEADSET', title: { uk: 'Бездротові навушники' }, condition: usedCondition,
+    description: { ua: originalHtml } };
   const cable = { article: 'CABLE', title: { uk: 'Кабель USB' }, condition: '' };
   remote = [phone, headset, cable];
 
@@ -92,6 +97,12 @@ beforeEach(async () => {
     importCatalog: async (_token, payload) => {
       imports.push(...structuredClone(payload));
       for (const update of payload) {
+        if (Object.hasOwn(update, 'description')) {
+          const product = remote.find(({ article }) => article === update.article);
+          assert.ok(product, `Unexpected product ${update.article}`);
+          product.description = { ...product.description, ...update.description };
+          continue;
+        }
         const offer = remote.flatMap((product) => product.modifications || [product]).find(({ article }) => article === update.article);
         assert.ok(offer, `Unexpected article ${update.article}`);
         offer.condition = update.condition;
@@ -205,8 +216,71 @@ test('product condition operations require an allowed value and tool permission'
   const editor = request.agent(app);
   await editor.post('/api/auth/login').send({ email, password: process.env.ADMIN_PASSWORD }).expect(200);
   await editor.get(`${base}/catalog`).expect(403);
+  await editor.get(`${base}/description-block`).expect(403);
   await editor.post(`${base}/operations/preview`).send({ productIds: [phoneId], condition: usedCondition }).expect(403);
   await pool.query("INSERT INTO user_tool_access (user_id, tool_id) VALUES ($1, 'horoshop_product_fields')", [editorId]);
   await editor.get(`${base}/catalog`).expect(200);
   assert.equal(imports.length, 0);
+});
+
+test('confirmed condition changes add and remove the styled block without modifying the original HTML', async () => {
+  const path = `${base}/description-block`;
+  const initial = (await admin.get(path).expect(200)).body.data;
+  assert.equal(initial.enabled, false);
+  const settings = { ...initial, enabled: true, text: 'Стан <Б/В> & комплект', backgroundColor: '#ffcc00', paddingY: 8 };
+  await admin.put(path).send({ ...settings, backgroundColor: 'red; display:none' }).expect(422);
+  assert.deepEqual((await admin.put(path).send(settings).expect(200)).body.data, settings);
+
+  const applied = await apply(await preview([phoneId]));
+  assert.equal(applied.status, 'completed', applied.items[0].descriptionBlockMessage);
+  assert.equal(applied.items[0].descriptionBlockStatus, 'updated');
+  assert.deepEqual(imports.slice(0, 2), [
+    { article: 'PHONE-BLACK', condition: usedCondition }, { article: 'PHONE-WHITE', condition: usedCondition }
+  ]);
+  const html = remote[0].description.ua;
+  assert.match(html, /^<p class="mt-workspace-product-condition-note" style="[^"]*background-color:#ffcc00[^"]*">Стан &lt;Б\/В&gt; &amp; комплект<\/p>/u);
+  assert.equal(html.slice(html.indexOf('</p>') + 4), originalHtml);
+  assert.deepEqual(imports.slice(2), [{ article: 'PHONE', description: { ua: html } }]);
+  assert.equal(remote[0].description.ru, secondaryHtml);
+
+  const removed = await apply(await preview([phoneId], newCondition));
+  assert.equal(removed.items[0].descriptionBlockStatus, 'updated');
+  assert.deepEqual(remote[0].description, { ua: originalHtml, ru: secondaryHtml });
+});
+
+test('description-only reconciliation keeps the approved style and the latest product description', async () => {
+  const path = `${base}/description-block`;
+  await admin.post(`${path}/preview`).send({ productIds: [headsetId] }).expect(409);
+  const first = { ...defaultDescriptionBlockSettings, enabled: true, text: 'Вживаний товар', fontSize: 17 };
+  const changed = { ...first, text: 'Стан товару: вживаний (Б/В)', fontSize: 15 };
+  await admin.put(path).send(first).expect(200);
+  const draft = (await admin.post(`${path}/preview`).send({ productIds: [headsetId] }).expect(201)).body.data;
+  assert.equal(draft.mode, 'description_block');
+  assert.deepEqual(draft.descriptionBlockSettings, first);
+  assert.deepEqual(draft.items[0].before, draft.items[0].target);
+  await admin.put(path).send(changed).expect(200);
+  const editorHtml = `${originalHtml}<p>Новий абзац редактора</p>`;
+  remote[1].description.ua = editorHtml;
+  const applied = await apply(draft);
+  assert.equal(applied.status, 'completed', applied.items[0].descriptionBlockMessage);
+  assert.match(remote[1].description.ua, /font-size:17px">Вживаний товар<\/p>/u);
+  assert.ok(remote[1].description.ua.endsWith(editorHtml));
+
+  const updatedDraft = (await admin.post(`${path}/preview`).send({ productIds: [headsetId] }).expect(201)).body.data;
+  assert.equal((await apply(updatedDraft)).items[0].descriptionBlockStatus, 'updated');
+  assert.match(remote[1].description.ua, /font-size:15px">Стан товару: вживаний \(Б\/В\)<\/p>/u);
+  assert.equal(remote[1].description.ua.match(/mt-workspace-product-condition-note/gu)?.length, 1);
+  assert.ok(remote[1].description.ua.endsWith(editorHtml));
+  assert.ok(imports.every((item) => !Object.hasOwn(item, 'condition')));
+  assert.equal(remote[1].condition, usedCondition);
+});
+
+test('unavailable product HTML is reported separately after a confirmed condition change', async () => {
+  await admin.put(`${base}/description-block`).send({ ...defaultDescriptionBlockSettings, enabled: true }).expect(200);
+  delete remote[0].description;
+  const result = await apply(await preview([phoneId]));
+  assert.equal(result.status, 'partial');
+  assert.equal(result.items[0].status, 'succeeded');
+  assert.equal(result.items[0].descriptionBlockStatus, 'failed');
+  assert.ok(imports.every((item) => !Object.hasOwn(item, 'description')));
 });
