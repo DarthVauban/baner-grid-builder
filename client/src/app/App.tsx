@@ -21,6 +21,7 @@ import { getSmartSearchReturnPath } from '../search/smart-search-auth';
 
 const ThematicCampaignsPage = lazy(() => import('../pages/ThematicCampaignsPage'));
 const HoroshopFeedsPage = lazy(() => import('../pages/HoroshopFeedsPage').then((module) => ({ default: module.HoroshopFeedsPage })));
+const HoroshopProductFieldsPage = lazy(() => import('../search/product-fields/HoroshopProductFieldsPage').then((module) => ({ default: module.HoroshopProductFieldsPage })));
 const HoroshopStickersPage = lazy(() => import('../pages/HoroshopStickersPage').then((module) => ({ default: module.HoroshopStickersPage })));
 const HoroshopPopularityPage = lazy(() => import('../pages/HoroshopPopularityPage').then((module) => ({ default: module.HoroshopPopularityPage })));
 const HoroshopWidgetsPage = lazy(() => import('../pages/HoroshopWidgetsPage').then((module) => ({ default: module.HoroshopWidgetsPage })));
@@ -273,6 +274,9 @@ export function App() {
           </Route>
           <Route element={<ToolAccessRoute tool="horoshop_feeds" />}>
             <Route path="tools/horoshop-feeds" element={<Suspense fallback={<LoadingScreen />}><HoroshopFeedsPage /></Suspense>} />
+          </Route>
+          <Route element={<ToolAccessRoute tool="horoshop_product_fields" />}>
+            <Route path="tools/horoshop-product-fields" element={<Suspense fallback={<LoadingScreen />}><HoroshopProductFieldsPage /></Suspense>} />
           </Route>
           <Route element={<ToolAccessRoute tool="horoshop_popularity" />}>
             <Route path="tools/horoshop-popularity" element={<Suspense fallback={<LoadingScreen />}><HoroshopPopularityPage /></Suspense>} />

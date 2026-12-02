@@ -1,4 +1,4 @@
-export const maximumFeedSelection = 5000;
+export { maximumCatalogSelection as maximumFeedSelection } from './catalog-selection.domain.js';
 export const feedNames = Object.freeze({ google: 'Google Feed for Merchant Center', facebook: 'Facebook Feed' });
 
 // Missing/unsupported data is unknown, never an empty selection.

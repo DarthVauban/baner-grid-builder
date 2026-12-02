@@ -1,6 +1,7 @@
 import { pool as defaultPool } from '../../../db/pool.js';
 import { AppError } from '../../../lib/app-error.js';
 import { HoroshopCatalogRepository } from './catalog.repository.js';
+import { addCatalogSearch, catalogProductScope } from './catalog-selection.repository.js';
 import { maximumFeedSelection, marketplaceNames, feedState } from './feeds.domain.js';
 
 function objectValue(value) {
@@ -53,15 +54,7 @@ export class HoroshopFeedRepository {
   }
 
   predicate(connection, filters = {}, scopeIds = null) {
-    const values = [connection.id, connection.generation];
-    const clauses = ['product.connection_id = $1', 'product.generation = $2', 'product.active = TRUE'];
-    const add = (value) => { values.push(value); return `$${values.length}`; };
-    if (scopeIds !== null) {
-      const uniqueIds = [...new Set(scopeIds)];
-      clauses.push(uniqueIds.length
-        ? `product.id IN (${uniqueIds.map((id) => add(id)).join(', ')})`
-        : 'FALSE');
-    }
+    const { values, clauses, add } = catalogProductScope(connection, scopeIds);
     if (filters.category) clauses.push(`product.category_external_id = ${add(filters.category)}`);
     if (filters.brands?.length) {
       const matches = filters.brands.map((brand) => add(brand.toLocaleLowerCase('uk-UA')));
@@ -75,16 +68,7 @@ export class HoroshopFeedRepository {
           AND modification.generation = $2 AND modification.active = TRUE
           AND LOWER(COALESCE(modification.availability, '')) = ${match}))`);
     }
-    if (filters.search) {
-      const match = add(`%${filters.search.toLocaleLowerCase('uk-UA')}%`);
-      clauses.push(`(LOWER(COALESCE(product.sku, '')) LIKE ${match}
-        OR LOWER(product.titles::text) LIKE ${match}
-        OR EXISTS (SELECT 1 FROM search_horoshop_modifications AS modification
-          WHERE modification.product_id = product.id AND modification.connection_id = $1
-            AND modification.generation = $2 AND modification.active = TRUE
-            AND (LOWER(COALESCE(modification.sku, '')) LIKE ${match}
-              OR LOWER(modification.titles::text) LIKE ${match})))`);
-    }
+    addCatalogSearch(clauses, add, filters.search);
     return { values, where: clauses.join(' AND ') };
   }
 

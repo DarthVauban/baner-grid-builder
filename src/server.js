@@ -12,6 +12,7 @@ import { startHoroshopCatalogWorker } from './modules/search/horoshop/catalog.wo
 import { startHoroshopStickerWorker } from './modules/search/horoshop/sticker.service.js';
 import { startHoroshopPopularityWorker } from './modules/search/horoshop/popularity.service.js';
 import { startHoroshopFeedWorker } from './modules/search/horoshop/feeds.service.js';
+import { startHoroshopProductFieldsWorker } from './modules/search/horoshop/product-fields.service.js';
 import { startSmartSearchSsoCleanupWorker } from './modules/search/smart-search-sso.worker.js';
 import { syncTelegramLocalApiRuntimeCredentials } from './modules/integrations/integration.service.js';
 
@@ -33,6 +34,7 @@ const stopHoroshopCatalogWorker = env.NODE_ENV === 'test' ? () => {} : startHoro
 const stopHoroshopStickerWorker = env.NODE_ENV === 'test' ? async () => {} : startHoroshopStickerWorker();
 const stopHoroshopPopularityWorker = env.NODE_ENV === 'test' ? async () => {} : startHoroshopPopularityWorker();
 const stopHoroshopFeedWorker = env.NODE_ENV === 'test' ? async () => {} : startHoroshopFeedWorker();
+const stopHoroshopProductFieldsWorker = env.NODE_ENV === 'test' ? async () => {} : startHoroshopProductFieldsWorker();
 const stopSmartSearchSsoCleanupWorker = env.NODE_ENV === 'test' ? () => {} : startSmartSearchSsoCleanupWorker();
 
 async function shutdown(signal) {
@@ -46,6 +48,7 @@ async function shutdown(signal) {
   await stopHoroshopStickerWorker();
   await stopHoroshopPopularityWorker();
   await stopHoroshopFeedWorker();
+  await stopHoroshopProductFieldsWorker();
   stopSmartSearchSsoCleanupWorker();
   server.close(async () => {
     await pool.end();
