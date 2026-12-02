@@ -64,6 +64,14 @@ export const tools: ToolDefinition[] = [
     category: 'horoshop_api'
   },
   {
+    id: 'horoshop_product_fields',
+    name: 'Службові поля товарів',
+    description: 'Точкова й масова зміна стану товарів Хорошопа.',
+    path: '/tools/horoshop-product-fields',
+    icon: 'edit',
+    category: 'horoshop_api'
+  },
+  {
     id: 'horoshop_popularity',
     name: 'Популярність товарів',
     description: 'Точкова й масова зміна популярності товарів Хорошопа з перевіркою та історією операцій.',

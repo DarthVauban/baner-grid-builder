@@ -1,3 +1,5 @@
+export const maximumCatalogSelection = 5000;
+
 export function normalizeCatalogSearch(value) {
   return String(value ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('uk-UA');
 }
@@ -6,7 +8,7 @@ function normalizeCatalogTitle(value) {
   return normalizeCatalogSearch(value).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim().replace(/\s+/gu, ' ');
 }
 
-function titleOf(titles, fallback = '') {
+export function titleOf(titles, fallback = '') {
   const source = titles && typeof titles === 'object' ? titles : {};
   return String(source.uk || source.ua || source.ru || source.en || Object.values(source)[0] || fallback).trim();
 }
