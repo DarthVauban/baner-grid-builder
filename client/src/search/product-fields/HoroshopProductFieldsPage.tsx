@@ -29,7 +29,7 @@ const itemLabels = {
   failed: 'Не підтверджено', conflict: 'Конфлікт', cancelled: 'Не записано'
 };
 const descriptionBlockLabels = {
-  updated: 'Оновлено', unchanged: 'Без змін', skipped: 'Пропущено', failed: 'Не оновлено'
+  updated: 'Оновлено', unchanged: 'Без змін', skipped: 'Пропущено', failed: 'Не підтверджено'
 };
 const completedStatuses = ['succeeded', 'unchanged', 'failed', 'conflict', 'cancelled'] as const;
 const number = (value: number) => value.toLocaleString('uk-UA');

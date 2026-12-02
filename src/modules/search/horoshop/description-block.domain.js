@@ -1,6 +1,6 @@
 import { z } from 'zod';
+import { hasUnmarkedLeadingDescriptionText, managedDescriptionBlockClass as marker } from './description-html.js';
 
-const marker = 'mt-workspace-product-condition-note';
 const hexColor = z.string().regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu).nullable();
 const spacing = z.number().int().min(0).max(64);
 const nonemptyText = (max) => z.string().trim().min(1).max(max).refine((value) => !value.includes('\0'));
@@ -39,7 +39,6 @@ export const defaultDescriptionBlockSettings = Object.freeze({
 
 const tags = /<!--[\s\S]*?(?:-->|$)|<(?<raw>script|style)(?=\s|>)(?:[^<>"']|"[^"]*"|'[^']*')*>[\s\S]*?(?:<\/\k<raw>\s*>|$)|<(?<element>[a-z][a-z\d:-]*)(?=\s|[/>]|$)(?<attributes>(?:[^<>"']|"[^"]*"|'[^']*')*)(?:>|(?=<|$))/giu;
 const textAndClosingTag = /^[^<]*<\/p\s*>/iu;
-const plainParagraph = /^\s*<p>(?<text>[^<]*)<\/p>/iu;
 const attribute = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>\x60=]+)))?/gu;
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -86,7 +85,7 @@ export function planDescriptionBlock(descriptionHtml, settings, include) {
   if (include) {
     const validated = descriptionBlockSettingsInput.parse(settings);
     const escapedText = validated.text.replace(/[&<>"']/gu, (character) => entities[character]);
-    if (!managed && plainParagraph.exec(descriptionHtml)?.groups.text === escapedText) {
+    if (!managed && hasUnmarkedLeadingDescriptionText(descriptionHtml, validated.text)) {
       return { html: descriptionHtml, changed: false };
     }
     block = renderBlock(validated, escapedText);

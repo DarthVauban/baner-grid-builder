@@ -1,6 +1,8 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { pool as defaultPool } from '../../../db/pool.js';
 import { AppError } from '../../../lib/app-error.js';
 import { defaultDescriptionBlockSettings, descriptionBlockSettingsInput, planDescriptionBlock } from './description-block.domain.js';
+import { equivalentDescriptionHtml } from './description-html.js';
 import { horoshopCatalogExportPageSize } from './horoshop.client.js';
 
 const batchSize = 100;
@@ -8,6 +10,8 @@ const ukrainianKeys = ['ua', 'uk'];
 const unavailableDescription = 'Хорошоп не повернув однозначний український опис батьківського товару.';
 const exportFailedMessage = 'Не вдалося прочитати описи вибраних товарів із Хорошопа.';
 const verificationFailedMessage = 'Хорошоп не підтвердив збереження блоку й решти опису.';
+const translationsChangedMessage = 'Хорошоп повернув змінений опис іншою мовою після оновлення.';
+const readbackDelays = [0, 500, 1_000];
 
 function readDescription(value) {
   // Legacy exports can return a single description. Imports always use the localized form.
@@ -15,7 +19,7 @@ function readDescription(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
 
   const ukrainian = ukrainianKeys.filter((key) => Object.hasOwn(value, key)).map((key) => value[key]);
-  if (!ukrainian.length || typeof ukrainian[0] !== 'string' || ukrainian.some((html) => html !== ukrainian[0])) {
+  if (!ukrainian.length || ukrainian.some((html) => !equivalentDescriptionHtml(ukrainian[0], html))) {
     return null;
   }
   const otherLanguages = Object.entries(value).filter(([key]) => !ukrainianKeys.includes(key));
@@ -23,11 +27,18 @@ function readDescription(value) {
   return { html: ukrainian[0], otherLanguages: new Map(otherLanguages) };
 }
 
-function descriptionsMatch(expectedHtml, before, after) {
-  if (!after || after.html !== expectedHtml) return false;
-  if (before.otherLanguages === null) return true;
-  if (after.otherLanguages?.size !== before.otherLanguages.size) return false;
-  return [...before.otherLanguages].every(([key, html]) => after.otherLanguages.get(key) === html);
+function verificationIssue(expectedHtml, before, after) {
+  if (!after) return 'Хорошоп не повернув український опис для перевірки після запису.';
+  if (!equivalentDescriptionHtml(expectedHtml, after.html)) return verificationFailedMessage;
+  if (before.otherLanguages === null) return null;
+  const observed = after.otherLanguages ?? new Map();
+  const languages = new Set([...before.otherLanguages.keys(), ...observed.keys()]);
+  for (const language of languages) {
+    if (!equivalentDescriptionHtml(before.otherLanguages.get(language) ?? '', observed.get(language) ?? '')) {
+      return translationsChangedMessage;
+    }
+  }
+  return null;
 }
 
 async function exportDescriptions(client, token, articles) {
@@ -104,7 +115,7 @@ export class HoroshopDescriptionBlockService {
         try {
           const shouldInclude = typeof include === 'function' ? include(itemsByArticle.get(article)) : include;
           const plan = planDescriptionBlock(before.html, settings, shouldInclude);
-          if (plan.changed) changes.push({ article, before, html: plan.html });
+          if (plan.changed && !equivalentDescriptionHtml(plan.html, before.html)) changes.push({ article, before, html: plan.html });
           else results.set(article, { status: 'unchanged', message: 'Опис уже відповідає налаштуванню.' });
         } catch {
           results.set(article, { status: 'failed', message: 'Не вдалося безпечно підготувати блок в описі.' });
@@ -120,17 +131,23 @@ export class HoroshopDescriptionBlockService {
         // A failed transport may already have committed the import. Confirm with a fresh export.
       }
 
-      let verified;
-      try {
-        verified = await exportDescriptions(client, token, changes.map(({ article }) => article));
-      } catch {
-        verified = new Map();
-      }
-      for (const { article, before, html } of changes) {
-        const result = descriptionsMatch(html, before, verified.get(article))
-          ? { status: 'updated', message: 'Український опис оновлено й перевірено.' }
-          : { status: 'failed', message: verificationFailedMessage };
-        results.set(article, result);
+      let pending = changes;
+      for (const milliseconds of readbackDelays) {
+        if (!pending.length) break;
+        if (milliseconds) await delay(milliseconds);
+        let verified;
+        try {
+          verified = await exportDescriptions(client, token, pending.map(({ article }) => article));
+        } catch {
+          for (const { article } of pending) results.set(article, { status: 'failed', message: exportFailedMessage });
+          continue;
+        }
+        pending = pending.filter(({ article, before, html }) => {
+          const message = verificationIssue(html, before, verified.get(article));
+          results.set(article, message ? { status: 'failed', message }
+            : { status: 'updated', message: 'Український опис оновлено й перевірено.' });
+          return message !== null;
+        });
       }
     }
     return results;

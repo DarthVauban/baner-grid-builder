@@ -57,6 +57,64 @@ test('updates only the parent Ukrainian description byte-for-byte around the man
   assert.deepEqual(catalog.writes[1], [{ article: 'PHONE', description: { ua: originalHtml } }]);
 });
 
+test('confirms equivalent HTML serialization and avoids rewriting the same block again', async () => {
+  const service = new HoroshopDescriptionBlockService();
+  const styled = {
+    ...settings,
+    text: 'Стан товару: вживаний (Б/В) & комплект',
+    fontSize: 15,
+    textColor: '#ffcc00',
+    backgroundColor: '#000000',
+    borderRadius: 10,
+    paddingX: 12,
+    paddingY: 8,
+    marginBottom: 6
+  };
+  const source = '<div id="details" class="details"><p>Опис &amp; фото</p></div>';
+  const storedNote = '<p style="padding: 8px 12px; border-radius: 10px; background-color: rgb(0, 0, 0);'
+    + ' color: rgb(255, 204, 0); font-size: 15px; margin: 0 0 6px; font-weight: bold;"'
+    + ' class=\'mt-workspace-product-condition-note\'>Стан товару: вживаний (Б/В) &#38; комплект</p>';
+  const storedBody = '<div class="details" id="details"><p>Опис &#38; фото</p></div>';
+  const catalog = mockCatalog([{ ...product, description: { ua: source } }], (html) =>
+    html.replace(/^<p class="mt-workspace-product-condition-note"[^>]*>[^<]*<\/p>/u, storedNote).replace(source, storedBody));
+
+  const added = await service.syncGroups(catalog.client, 'test-token', [product], styled, true);
+  assert.equal(added.get('PHONE').status, 'updated');
+  assert.equal(catalog.products.get('PHONE').description.ua, storedNote + storedBody);
+  assert.equal(catalog.writes[0][0].description.ua, planDescriptionBlock(source, styled, true).html);
+
+  const repeated = await service.syncGroups(catalog.client, 'test-token', [product], styled, true);
+  assert.equal(repeated.get('PHONE').status, 'unchanged');
+  assert.equal(catalog.writes.length, 1);
+
+  const removed = await service.syncGroups(catalog.client, 'test-token', [product], styled, false);
+  assert.equal(removed.get('PHONE').status, 'updated');
+  assert.equal(catalog.products.get('PHONE').description.ua, storedBody);
+});
+
+test('rechecks only an article with stale readback without submitting the import again', async () => {
+  const service = new HoroshopDescriptionBlockService();
+  const ready = { article: 'READY' };
+  const catalog = mockCatalog([product, ready].map(({ article }) => ({ article, description: { ua: originalHtml } })));
+  const read = catalog.client.exportCatalog;
+  catalog.client.exportCatalog = async (...args) => {
+    const result = await read(...args);
+    if (catalog.reads.length === 2) {
+      result.products.find(({ article }) => article === product.article).description.ua = originalHtml;
+    }
+    return result;
+  };
+
+  const result = await service.syncGroups(catalog.client, 'test-token', [product, ready], settings, true);
+
+  assert.equal(result.get('PHONE').status, 'updated');
+  assert.equal(result.get('READY').status, 'updated');
+  assert.deepEqual(catalog.reads, [['PHONE', 'READY'], ['PHONE', 'READY'], ['PHONE']]);
+  const expectedDescription = { ua: planDescriptionBlock(originalHtml, settings, true).html };
+  assert.deepEqual(catalog.writes, [[{ article: 'PHONE', description: expectedDescription },
+    { article: 'READY', description: expectedDescription }]]);
+});
+
 test('writes explicit empty descriptions while refusing missing or ambiguous Ukrainian content', async () => {
   const service = new HoroshopDescriptionBlockService();
   const catalog = mockCatalog([
@@ -74,18 +132,47 @@ test('writes explicit empty descriptions while refusing missing or ambiguous Ukr
   assert.deepEqual(catalog.writes, [[{ article: 'EMPTY', description: { ua: planDescriptionBlock('', settings, true).html } }]]);
 });
 
-test('reports failed verification if Horoshop removes the managed class or changes any original HTML', async () => {
+test('reports failed verification if Horoshop removes the marker or changes the displayed block or original body', async () => {
   const service = new HoroshopDescriptionBlockService();
-  const catalog = mockCatalog([
-    { article: 'STRIPPED', description: { ua: originalHtml } },
-    { article: 'REWRITTEN', description: { ua: originalHtml } }
-  ], (html, article) => article === 'STRIPPED'
-    ? html.replace(/ class="mt-workspace-product-condition-note"/u, '')
-    : html.replace('Опис &amp; фото', 'Змінено сервером'));
+  const changes = {
+    STRIPPED: (html) => html.replace(/ class="mt-workspace-product-condition-note"/u, ''),
+    REWRITTEN: (html) => html.replace('Опис &amp; фото', 'Змінено сервером'),
+    RESTYLED: (html) => html.replace('font-weight:bold', 'font-weight:normal'),
+    REMARKED: (html) => html.replace(settings.text, 'Стан товару: новий'),
+    RESTRUCTURED: (html) => html.replace('<div class="details">', '<div class="other-details">'),
+    BODY_STYLE_CHANGED: (html) => html.replace('.details{padding:5px}', '.details{padding:50px}')
+  };
+  const rows = Object.keys(changes).map((article) => ({ article, description: { ua: originalHtml } }));
+  const catalog = mockCatalog(rows, (html, article) => changes[article](html));
   const result = await service.syncGroups(catalog.client, 'test-token', [...catalog.products.values()], settings, true);
-  assert.equal(result.get('STRIPPED').status, 'failed');
-  assert.equal(result.get('REWRITTEN').status, 'failed');
+  for (const article of Object.keys(changes)) assert.equal(result.get(article).status, 'failed', article);
   assert.equal(catalog.writes.length, 1);
+
+  await service.syncGroups(catalog.client, 'test-token', [{ article: 'STRIPPED' }], settings, true);
+  assert.equal(catalog.writes.length, 1, 'a visible note without the marker is not duplicated');
+});
+
+test('rejects a changed translation and accepts equivalent serialization of another language', async () => {
+  const service = new HoroshopDescriptionBlockService();
+  const rows = [
+    { article: 'CHANGED', description: { ua: originalHtml, ru: '<p>Телефон в комплекте</p>' } },
+    { article: 'NORMALIZED', description: { ua: originalHtml, fr: '<p>Étui &amp; téléphone</p>' } }
+  ];
+  const catalog = mockCatalog(rows);
+  const write = catalog.client.importCatalog;
+  catalog.client.importCatalog = async (...args) => {
+    await write(...args);
+    catalog.products.get('CHANGED').description.ru = '<p>Телефон без комплекта</p>';
+    catalog.products.get('NORMALIZED').description.fr = '<p>Étui &#38; téléphone</p>';
+  };
+
+  const result = await service.syncGroups(catalog.client, 'test-token', rows, settings, true);
+
+  assert.equal(result.get('CHANGED').status, 'failed');
+  assert.match(result.get('CHANGED').message, /іншою мовою/u);
+  assert.equal(result.get('NORMALIZED').status, 'updated');
+  assert.equal(catalog.writes.length, 1);
+  assert.ok(catalog.writes[0].every(({ description }) => Object.keys(description).join() === 'ua'));
 });
 
 test('settings default to disabled and are persisted per active connection generation', async () => {
