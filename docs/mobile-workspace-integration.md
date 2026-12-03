@@ -130,6 +130,47 @@ POST /api/auth/login/mobile/cancel
 lease, повторює transient Firebase errors з exponential backoff і очищає невалідний FCM token без
 відкликання пристрою. Основна транзакція notification не залежить від успішності push.
 
+## Кнопки запиту на вхід: push contract v1
+
+Реєстрація залишається `PUT /api/mobile/devices/:deviceId/push-token` з Bearer-токеном
+**цього пристрою**. JSON: `token`, `platform` (`android` або `ios`, як під час pairing),
+опційні `installationId`, `supportChatContractVersion` та нове `loginRequestActionsContractVersion: 1`.
+Реєстрація для іншого device повертає 404; невідповідна платформа — 422
+`DEVICE_PLATFORM_MISMATCH`. Версія зберігається лише на цьому device, незалежно від спільного
+FCM token/installation або іншого акаунта. Відсутня версія, `0` та невідома невід’ємна ціла
+версія (до 2147483647) означають legacy `0`; некоректний тип, дроби й від’ємні числа — 422.
+Повторна legacy-реєстрація скидає capability до 0, зокрема після downgrade APK.
+Відповідь лишається 204 без body; чинна серіалізація device/feed не змінюється.
+Після оновлення сервера APK повторює реєстрацію push-токена, щоб оголосити capability.
+
+Тільки Android-пристрої v1 отримують додаткові string-поля `schemaVersion: "1"` та UTC ISO8601
+`expiresAt` разом із чинними `kind: "login_request"`, `requestId`, `deploymentId`,
+`environment`, `targetDeviceId`. Push не містить IP, User-Agent, email, токенів або секретів.
+
+- Android v1: data-only, `android.priority: high`, TTL до `expiresAt` (не більше 5 хвилин).
+  APK негайно показує локальне сповіщення з generic текстом і кнопками; потрібен дозвіл ОС.
+- iOS залишається legacy до окремої реалізації native actions; надіслана iOS версія 1
+  нормалізується до 0. Envelope iOS не змінюється.
+- Legacy та невідомі версії: попередній notification+data envelope без schemaVersion/expiry/category.
+
+Push — лише сигнал для відкриття застосунку та unlock/біометрії, якщо вона налаштована.
+Клієнт звіряє deploymentId, targetDeviceId і акаунт, читає актуальний
+`GET /api/mobile/login-requests` із його Bearer-токеном, знаходить той самий requestId
+у стані pending та перевіряє expiresAt. Для рішення використовуються лише чинні
+`POST /api/mobile/login-requests/:requestId/approve` або `/deny`. Повтор того ж рішення —
+200 без нового audit/побічних дій; протилежне рішення — 409 `LOGIN_REQUEST_ALREADY_DECIDED`;
+прострочений pending — 410 `LOGIN_REQUEST_EXPIRED`; чужий акаунт — 404
+`LOGIN_REQUEST_NOT_FOUND`; відсутній/недійсний Bearer — 401 `INVALID_DEVICE_TOKEN`,
+відкликаний device — 401 `DEVICE_REVOKED`. Невідома клієнтові schemaVersion не повинна
+автоматично виконувати дію. Втрата відповіді потребує refresh стану, а не припущення про успіх.
+
+Worker не надсилає прострочені/вирішені запити, запити іншого акаунта чи push на відкликані
+пристрої. Підписки на робочі сповіщення та suppression підтримки діють як раніше;
+login_request залишається окремим security-сповіщенням. Міграція 120 додає capability
+з legacy default 0. Dev rollout не є дозволом на Prod-реліз.
+
+Транспорт спирається на [Android FCM receive](https://firebase.google.com/docs/cloud-messaging/android/receive-messages).
+
 ## Перевірка й rollout
 
 ```bash

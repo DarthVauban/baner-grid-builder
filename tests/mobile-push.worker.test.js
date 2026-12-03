@@ -1,8 +1,9 @@
 import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 
 process.env.NODE_ENV = 'test';
-process.env.DATABASE_URL = 'pg-mem://mobile-push-worker-tests';
+process.env.DATABASE_URL = process.env.MOBILE_PUSH_WORKER_TEST_DATABASE_URL || 'pg-mem://mobile-push-worker-tests';
 process.env.JWT_SECRET = 'mobile-push-worker-test-secret-123456789';
 process.env.MOBILE_TOKEN_PEPPER = 'mobile-push-worker-pepper-1234567890';
 process.env.MOBILE_PUSH_ENABLED = 'false';
@@ -40,22 +41,25 @@ after(async () => {
   await pool.end();
 });
 
-async function createPushDevice(name, token) {
+async function createPushDevice(name, token, { platform = 'android', actionsVersion = 0, ownerId = userId } = {}) {
   const encrypted = encryptMobileValue(token, 'fcm-token');
   const result = await query(
     `INSERT INTO mobile_devices (
        user_id, name, platform, access_token_hash,
-       fcm_token_ciphertext, fcm_token_iv, fcm_token_tag, fcm_token_hash
-     ) VALUES ($1, $2, 'android', $3, $4, $5, $6, $7)
+       fcm_token_ciphertext, fcm_token_iv, fcm_token_tag, fcm_token_hash,
+       login_request_actions_contract_version
+     ) VALUES ($1, $2, $8, $3, $4, $5, $6, $7, $9)
      RETURNING id`,
     [
-      userId,
+      ownerId,
       name,
       `access-hash-${name}`,
       encrypted.ciphertext,
       encrypted.iv,
       encrypted.tag,
-      hashFcmToken(token)
+      hashFcmToken(token),
+      platform,
+      actionsVersion
     ]
   );
   return result.rows[0].id;
@@ -65,6 +69,14 @@ function firebaseError(code) {
   const error = new Error('Firebase rejected a hidden registration token.');
   error.code = code;
   return error;
+}
+
+async function queueLoginPush(deviceId, { ownerId = userId, expiresAt, status = 'pending' }) {
+  const login = (await query(`INSERT INTO mobile_login_requests (user_id,challenge_hash,expires_at,status)
+    VALUES ($1,$2,$3,$4) RETURNING id`, [ownerId, randomUUID(), expiresAt, status])).rows[0];
+  await query(`INSERT INTO mobile_push_outbox (device_id,kind,login_request_id,payload)
+    VALUES ($1,'login_request',$2,'{}'::JSONB)`, [deviceId, login.id]);
+  return login.id;
 }
 
 test('push worker delivers a safe workspace notification payload', async () => {
@@ -198,6 +210,79 @@ test('login request push contains only request id and respects challenge TTL', a
     },
     android: { priority: 'high', ttl: 240_000 }
   }]);
+});
+
+test('Android actions v1 is data-only with scoped string routing and actual expiry TTL', async () => {
+  const token = 'synthetic-shared-installation-fcm-token';
+  const otherUser = (await query(`INSERT INTO users(name,email,password_hash,role,status)
+    VALUES('Other account','other-actions@test.local','unused','manager','approved') RETURNING id`)).rows[0].id;
+  const first = await createPushDevice('actions-first', token, { actionsVersion: 1 });
+  const second = await createPushDevice('actions-second', token, { actionsVersion: 1, ownerId: otherUser });
+  const now = new Date('2030-08-12T12:00:00.000Z');
+  const expiresAt = new Date(now.getTime() + 123_000);
+  const firstRequest = await queueLoginPush(first, { expiresAt });
+  const secondRequest = await queueLoginPush(second, { expiresAt, ownerId: otherUser });
+  const sent = [];
+  const summary = await processMobilePushOutbox({ now,
+    messaging: { send: async (message) => { sent.push(message); return 'message-id'; } } });
+  assert.equal(summary.delivered, 2);
+  for (const [deviceId, requestId] of [[first, firstRequest], [second, secondRequest]]) {
+    const message = sent.find((item) => item.data.targetDeviceId === deviceId);
+    assert.deepEqual(message, { token, data: {
+      kind: 'login_request', requestId, deploymentId: 'mt-workspace-test', environment: 'test',
+      targetDeviceId: deviceId, schemaVersion: '1', expiresAt: expiresAt.toISOString()
+    }, android: { priority: 'high', ttl: 123_000 } });
+    assert.ok(Object.values(message.data).every((value) => typeof value === 'string'));
+    assert.equal('notification' in message, false);
+  }
+});
+
+test('iOS remains legacy even with an unsupported actions capability on its row', async () => {
+  const token = 'synthetic-ios-legacy-token';
+  const deviceId = await createPushDevice('ios-legacy', token, { platform: 'ios', actionsVersion: 1 });
+  const now = new Date('2030-08-12T12:00:00.000Z');
+  const requestId = await queueLoginPush(deviceId, { expiresAt: new Date(now.getTime() + 900_000) });
+  const sent = [];
+  await processMobilePushOutbox({ now, messaging: { send: async (message) => { sent.push(message); return 'id'; } } });
+  assert.deepEqual(sent, [{ token, data: { kind: 'login_request', requestId,
+    deploymentId: 'mt-workspace-test', environment: 'test', targetDeviceId: deviceId },
+  notification: { title: 'Новий запит на вхід', body: 'Відкрийте MT Workspace, щоб підтвердити або відхилити вхід.' },
+  android: { priority: 'high', ttl: 300_000 } }]);
+});
+
+test('actions pushes suppress expired, decided, revoked and wrong-account targets', async () => {
+  const otherUser = (await query(`INSERT INTO users(name,email,password_hash,role,status)
+    VALUES('Wrong account','wrong-actions@test.local','unused','manager','approved') RETURNING id`)).rows[0].id;
+  const now = new Date('2030-08-12T12:00:00.000Z');
+  const pendingExpiry = new Date(now.getTime() + 120_000);
+  for (const state of ['expired', 'approved', 'denied', 'revoked', 'wrong-account']) {
+    const deviceId = await createPushDevice(`suppressed-${state}`, `synthetic-token-${state}`, { actionsVersion: 1 });
+    if (state === 'revoked') await query('UPDATE mobile_devices SET revoked_at=NOW() WHERE id=$1', [deviceId]);
+    await queueLoginPush(deviceId, { ownerId: state === 'wrong-account' ? otherUser : userId,
+      expiresAt: state === 'expired' ? new Date(now.getTime() - 1) : pendingExpiry,
+      status: ['approved', 'denied'].includes(state) ? state : 'pending' });
+  }
+  let sends = 0;
+  const summary = await processMobilePushOutbox({ now, messaging: { send: async () => { sends += 1; return 'id'; } } });
+  assert.equal(sends, 0);
+  assert.equal(summary.failed, 5);
+  const rows = (await query('SELECT last_error FROM mobile_push_outbox')).rows;
+  assert.equal(rows.filter((row) => row.last_error === 'LOGIN_REQUEST_EXPIRED').length, 3);
+  assert.ok(rows.some((row) => row.last_error === 'DEVICE_REVOKED'));
+  assert.ok(rows.some((row) => row.last_error === 'LOGIN_REQUEST_UNAVAILABLE'));
+});
+
+test('a transient login push retry does not send an action after request expiry', async () => {
+  const deviceId = await createPushDevice('short-expiry', 'synthetic-short-expiry-token', { actionsVersion: 1 });
+  const now = new Date('2030-08-12T12:00:00.000Z');
+  await queueLoginPush(deviceId, { expiresAt: new Date(now.getTime() + 5000) });
+  const first = await processMobilePushOutbox({ now, messaging: { send: async () => { throw firebaseError('messaging/internal-error'); } } });
+  assert.equal(first.retried, 1);
+  let sends = 0;
+  const second = await processMobilePushOutbox({ now: new Date(now.getTime() + 31_000),
+    messaging: { send: async () => { sends += 1; return 'id'; } } });
+  assert.equal(second.failed, 1);
+  assert.equal(sends, 0);
 });
 
 test('disabled push processing does not initialize Firebase', async () => {
