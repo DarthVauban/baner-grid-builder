@@ -92,7 +92,8 @@ export async function setMobileDevicePushToken(
   platform,
   installationId = null,
   dbPool = pool,
-  supportChatContractVersion = 0
+  supportChatContractVersion = 0,
+  loginRequestActionsContractVersion = 0
 ) {
   const client = await dbPool.connect();
   try {
@@ -111,6 +112,7 @@ export async function setMobileDevicePushToken(
     }
 
     const tokenHash = hashFcmToken(token);
+    const actionsVersion = platform === 'android' && loginRequestActionsContractVersion === 1 ? 1 : 0;
     const encrypted = encryptMobileValue(token, 'fcm-token');
     const installationIdHash = installationId ? hashInstallationId(installationId) : null;
     await client.query(
@@ -118,15 +120,18 @@ export async function setMobileDevicePushToken(
        SET fcm_token_ciphertext = $1, fcm_token_iv = $2,
            fcm_token_tag = $3, fcm_token_hash = $4,
            installation_id_hash = COALESCE($5, installation_id_hash),
-           support_chat_contract_version = $7
+           support_chat_contract_version = $7,
+           login_request_actions_contract_version = $8
        WHERE id = $6`,
-      [encrypted.ciphertext, encrypted.iv, encrypted.tag, tokenHash, installationIdHash, deviceId, supportChatContractVersion]
+      [encrypted.ciphertext, encrypted.iv, encrypted.tag, tokenHash, installationIdHash, deviceId,
+        supportChatContractVersion, actionsVersion]
     );
     await recordMobileSecurityEvent(client, {
       userId,
       deviceId,
       eventType: 'fcm_token_linked',
-      metadata: { platform, installationIdProvided: Boolean(installationId) }
+      metadata: { platform, installationIdProvided: Boolean(installationId),
+        loginRequestActionsContractVersion: actionsVersion }
     });
     await client.query('COMMIT');
   } catch (error) {

@@ -52,7 +52,9 @@ const pushTokenSchema = z.object({
   token: z.string().trim().min(20, 'Push token недійсний.').max(4096),
   platform: z.enum(['android', 'ios']),
   installationId: z.string().uuid('Ідентифікатор інсталяції недійсний.').optional(),
-  supportChatContractVersion: z.union([z.literal(0), z.literal(1)]).optional().default(0)
+  supportChatContractVersion: z.union([z.literal(0), z.literal(1)]).optional().default(0),
+  loginRequestActionsContractVersion: z.number().int().min(0).max(2147483647)
+    .optional().default(0).transform((version) => version === 1 ? 1 : 0)
 });
 const authKeyRegistrationSchema = authKeySchema.extend({
   totpCode: z.string().trim().min(6, 'Вкажіть код 2FA.').max(20, 'Код 2FA завеликий.')
@@ -124,7 +126,8 @@ router.put('/devices/:deviceId/push-token', requireMobileDeviceAuth, asyncHandle
     input.platform,
     input.installationId || null,
     undefined,
-    input.supportChatContractVersion
+    input.supportChatContractVersion,
+    input.loginRequestActionsContractVersion
   );
   res.status(204).end();
 }));

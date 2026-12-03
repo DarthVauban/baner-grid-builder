@@ -74,11 +74,14 @@ async function claimOutboxRows({ dbPool, now, batchSize, lockRows }) {
       `SELECT outbox.*,
               devices.revoked_at AS device_revoked_at,
               devices.user_id AS device_user_id,
+              devices.platform AS device_platform,
+              devices.login_request_actions_contract_version,
               devices.fcm_token_ciphertext, devices.fcm_token_iv, devices.fcm_token_tag,
               devices.fcm_token_hash,
               notifications.title AS notification_title,
               notifications.message AS notification_message,
               login_requests.status AS login_request_status,
+               login_requests.user_id AS login_request_user_id,
                login_requests.expires_at AS login_request_expires_at,
                support_messages.conversation_id AS support_conversation_id
        FROM mobile_push_outbox AS outbox
@@ -116,7 +119,10 @@ function pushData(row) {
     targetDeviceId: String(row.device_id)
   };
   if (row.kind === 'login_request') {
-    return { kind: 'login_request', requestId: String(row.login_request_id), ...routing };
+    return { kind: 'login_request', requestId: String(row.login_request_id), ...routing,
+      ...(row.device_platform === 'android' && row.login_request_actions_contract_version === 1 ? {
+        schemaVersion: '1', expiresAt: new Date(row.login_request_expires_at).toISOString()
+      } : {}) };
   }
   if (row.kind === 'workspace_notification') {
     return { kind: 'workspace_notification', notificationId: String(row.notification_id), ...routing };
@@ -133,10 +139,13 @@ function buildFirebaseMessage(row, token, now) {
   if (row.kind === 'login_request') {
     const expiresAt = new Date(row.login_request_expires_at);
     const ttl = Math.max(0, Math.min(5 * 60 * 1000, expiresAt.getTime() - now.getTime()));
-    message.notification = {
-      title: 'Новий запит на вхід',
-      body: 'Відкрийте MT Workspace, щоб підтвердити або відхилити вхід.'
-    };
+    const actionsSupported = row.device_platform === 'android' && row.login_request_actions_contract_version === 1;
+    if (!actionsSupported) {
+      message.notification = {
+        title: 'Новий запит на вхід',
+        body: 'Відкрийте MT Workspace, щоб підтвердити або відхилити вхід.'
+      };
+    }
     message.android = { priority: 'high', ttl };
   } else if (row.kind === 'workspace_notification') {
     message.notification = {
@@ -211,8 +220,13 @@ async function deliverOutboxRow(row, messaging, now, dbPool) {
     await finishOutboxRow(dbPool, row, { status: 'failed', errorCode: 'FCM_NOT_CONFIGURED' }, now);
     return 'failed';
   }
+  if (row.kind === 'login_request' && row.login_request_user_id !== row.device_user_id) {
+    await finishOutboxRow(dbPool, row, { status: 'failed', errorCode: 'LOGIN_REQUEST_UNAVAILABLE' }, now);
+    return 'failed';
+  }
   if (row.kind === 'login_request' && (
     row.login_request_status !== 'pending'
+    || !Number.isFinite(new Date(row.login_request_expires_at).getTime())
     || new Date(row.login_request_expires_at).getTime() <= now.getTime()
   )) {
     await finishOutboxRow(dbPool, row, { status: 'failed', errorCode: 'LOGIN_REQUEST_EXPIRED' }, now);
