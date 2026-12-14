@@ -18,6 +18,7 @@ const settings = {
   id: 'site-internal',
   publicId: '11111111-1111-4111-8111-111111111111',
   name: 'Mobile Trend Support',
+  operatorDisplayName: null,
   enabled: true,
   allowedOrigins: [],
   accentColor: '#ffe000',

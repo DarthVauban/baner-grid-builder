@@ -32,6 +32,7 @@ export interface SupportChatSettings {
   id: string;
   publicId: string;
   name: string;
+  operatorDisplayName: string | null;
   enabled: boolean;
   allowedOrigins: string[];
   accentColor: string;
@@ -129,6 +130,7 @@ export interface SupportConversationDetail {
 
 export interface SupportChatSettingsInput {
   name: string;
+  operatorDisplayName: string | null;
   enabled: boolean;
   allowedOrigins: string[];
   accentColor: string;

@@ -33,6 +33,7 @@ const workingHoursScheduleSchema = z.object(Object.fromEntries(
 const settingsSchema = z.object({
   name: z.string().trim().min(1).max(160),
   enabled: z.boolean(),
+  operatorDisplayName: z.string().trim().min(1, 'Вкажіть спільне ім’я для відповідей.').max(160).nullable().optional(),
   allowedOrigins: z.array(z.string().trim().max(500)).max(50).transform((values) => (
     [...new Set(values.map(normalizeSupportOrigin).filter(Boolean))]
   )),
@@ -64,8 +65,9 @@ router.put('/settings', asyncHandler(async (req, res) => {
          contact_form_enabled = $7, contact_form_prompt = $8,
          working_hours_enabled = $9, working_hours_timezone = $10,
          working_hours_schedule = $11::JSONB, offline_reply_text = $12,
-         updated_by = $13, updated_at = NOW()
-     WHERE id = $14
+         updated_by = $13, updated_at = NOW(),
+         operator_display_name = CASE WHEN $14::BOOLEAN THEN $15 ELSE operator_display_name END
+     WHERE id = $16
      RETURNING *`,
     [
       input.name,
@@ -81,10 +83,12 @@ router.put('/settings', asyncHandler(async (req, res) => {
       JSON.stringify(input.workingHoursSchedule),
       input.offlineReplyText,
       req.user.id,
+      input.operatorDisplayName !== undefined,
+      input.operatorDisplayName ?? null,
       current.id
     ]
   );
-  publishSupportChatUpdate({ type: 'settings' });
+  publishSupportChatUpdate({ type: 'settings', siteId: current.id });
   res.json({ data: serializeSupportSettings(result.rows[0]) });
 }));
 

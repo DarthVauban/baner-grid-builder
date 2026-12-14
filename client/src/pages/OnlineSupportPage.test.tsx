@@ -58,6 +58,7 @@ const settings: SupportChatSettings = {
   id: '00000000-0000-4000-8000-000000000020',
   publicId: '00000000-0000-4000-8000-000000000021',
   name: 'Mobile Trend',
+  operatorDisplayName: null,
   enabled: true,
   allowedOrigins: [],
   accentColor: '#ffe000',
@@ -179,6 +180,35 @@ describe('OnlineSupportPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Налаштування' }));
     expect(await screen.findByRole('checkbox', { name: 'Підписка на сповіщення підтримки' })).not.toBeChecked();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('saves a shared widget name and can return to workspace names', async () => {
+    vi.spyOn(api.auth, 'me').mockResolvedValue(user);
+    vi.spyOn(api.onlineSupport, 'conversations').mockResolvedValue([]);
+    let saved = settings;
+    vi.spyOn(api.onlineSupport, 'settings').mockImplementation(async () => saved);
+    const save = vi.spyOn(api.onlineSupport, 'saveSettings').mockImplementation(async (input) => {
+      saved = { ...saved, ...input };
+      return saved;
+    });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Налаштування' }));
+    const select = await screen.findByRole('button', { name: 'Підпис відповідей у віджеті' });
+    expect(select).toHaveTextContent('Ім’я менеджера з робочого простору');
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole('option', { name: 'Спільне ім’я для всіх менеджерів' }));
+    const displayName = screen.getByRole('textbox', { name: 'Ім’я, яке бачитимуть клієнти' });
+    expect(displayName).toBeRequired();
+    fireEvent.change(displayName, { target: { value: 'Команда Mobile Trend' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ operatorDisplayName: 'Команда Mobile Trend' }), expect.anything()));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Зберегти налаштування' })).toBeEnabled());
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole('option', { name: 'Ім’я менеджера з робочого простору' }));
+    expect(displayName).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ operatorDisplayName: null }), expect.anything()));
   });
 
   it('uses the current server version for explicit opt-in', async () => {
