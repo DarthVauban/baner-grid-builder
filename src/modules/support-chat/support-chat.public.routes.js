@@ -125,6 +125,7 @@ function settingsFromVisitor(visitor) {
     id: visitor.site_id,
     public_id: visitor.public_id,
     name: visitor.site_name,
+    operator_display_name: visitor.operator_display_name,
     enabled: visitor.enabled,
     allowed_origins: visitor.allowed_origins,
     accent_color: visitor.accent_color,
@@ -148,8 +149,10 @@ async function loadPublicConversation(visitorId) {
   const conversation = conversationResult.rows[0];
   if (!conversation) return null;
   const messages = await query(
-    `SELECT message.*, users.name AS sender_name
+    `SELECT message.*, users.name AS sender_name, site.operator_display_name
      FROM support_chat_messages AS message
+     JOIN support_chat_conversations AS conversation ON conversation.id = message.conversation_id
+     JOIN support_chat_sites AS site ON site.id = conversation.site_id
      LEFT JOIN users ON users.id = message.sender_user_id
      WHERE message.conversation_id = $1
       ORDER BY message.message_sequence DESC NULLS LAST, message.created_at DESC, message.id DESC
@@ -160,7 +163,13 @@ async function loadPublicConversation(visitorId) {
   return {
     id: conversation.id,
     status: conversation.status,
-    messages: hydratedMessages.map(serializeSupportMessage),
+    messages: hydratedMessages.map((row) => {
+      const message = serializeSupportMessage(row);
+      if (message.senderType === 'operator' && row.operator_display_name) {
+        return { ...message, senderUserId: null, senderName: row.operator_display_name };
+      }
+      return message;
+    }),
     createdAt: conversation.created_at,
     updatedAt: conversation.updated_at
   };
@@ -238,6 +247,7 @@ router.post('/session', asyncHandler(async (req, res) => {
       ...created.rows[0],
       public_id: site.public_id,
       site_name: site.name,
+      operator_display_name: site.operator_display_name,
       enabled: site.enabled,
       allowed_origins: site.allowed_origins,
       accent_color: site.accent_color,
@@ -449,7 +459,7 @@ router.get('/stream', asyncHandler(async (req, res) => {
       checking = false;
     }
   }
-  const unsubscribe = subscribeToSupportVisitorUpdates(visitor.id, () => { void send(true); });
+  const unsubscribe = subscribeToSupportVisitorUpdates(visitor.id, visitor.site_id, () => { void send(true); });
   const heartbeat = setInterval(() => { void send(); }, 25_000);
   heartbeat.unref();
   res.write('event: connected\ndata: {}\n\n');

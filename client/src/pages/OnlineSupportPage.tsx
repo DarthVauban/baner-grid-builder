@@ -51,6 +51,11 @@ const supportTimezones = [
   { value: 'Europe/Bucharest', label: 'Бухарест (Europe/Bucharest)' }
 ];
 
+const operatorNameOptions = [
+  { value: 'workspace', label: 'Ім’я менеджера з робочого простору' },
+  { value: 'custom', label: 'Спільне ім’я для всіх менеджерів' }
+];
+
 const statusLabels: Record<SupportConversationStatus, string> = {
   NEW: 'Новий',
   OPEN: 'У роботі',
@@ -98,6 +103,7 @@ function SettingsPanel() {
     if (!settings.data) return;
     setDraft({
       name: settings.data.name,
+      operatorDisplayName: settings.data.operatorDisplayName ?? null,
       enabled: settings.data.enabled,
       allowedOrigins: settings.data.allowedOrigins,
       accentColor: settings.data.accentColor,
@@ -181,6 +187,17 @@ function SettingsPanel() {
         <div className="online-support-settings__grid">
           <label className="field"><span>Назва підтримки</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} maxLength={160} required /></label>
           <label className="field online-support-color"><span>Акцентний колір</span><div><input type="color" value={draft.accentColor} onChange={(event) => setDraft({ ...draft, accentColor: event.target.value })} /><input value={draft.accentColor} onChange={(event) => setDraft({ ...draft, accentColor: event.target.value })} pattern="#[0-9a-fA-F]{6}" /></div></label>
+          <div className="field">
+            <span>Підпис відповідей у віджеті</span>
+            <StyledSelect ariaLabel="Підпис відповідей у віджеті" options={operatorNameOptions}
+              value={draft.operatorDisplayName === null ? 'workspace' : 'custom'}
+              onChange={(mode) => setDraft({ ...draft, operatorDisplayName: mode === 'custom' ? draft.operatorDisplayName ?? '' : null })} />
+          </div>
+          {draft.operatorDisplayName !== null && <label className="field">
+            <span>Ім’я, яке бачитимуть клієнти</span>
+            <input value={draft.operatorDisplayName} onChange={(event) => setDraft({ ...draft, operatorDisplayName: event.target.value })}
+              maxLength={160} pattern={String.raw`.*\S.*`} required />
+          </label>}
           <label className="field field--wide"><span>Привітання до першого повідомлення</span><textarea value={draft.welcomeText} onChange={(event) => setDraft({ ...draft, welcomeText: event.target.value })} maxLength={500} required /></label>
           <label className="field field--wide"><span>Автоматична відповідь після першого повідомлення</span><textarea value={draft.autoReplyText} onChange={(event) => setDraft({ ...draft, autoReplyText: event.target.value })} maxLength={1000} required /></label>
           <label className="online-support-check field--wide"><input type="checkbox" checked={draft.contactFormEnabled} onChange={(event) => setDraft({ ...draft, contactFormEnabled: event.target.checked })} /><span><strong>Показувати необов’язкову форму контактів у робочий час</strong><small>Поза робочим часом форма показується завжди й просить обов’язково залишити ім’я та телефон.</small></span></label>

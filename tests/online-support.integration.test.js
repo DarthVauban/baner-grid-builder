@@ -16,6 +16,7 @@ const { default: app } = await import('../src/app.js');
 const { pool } = await import('../src/db/pool.js');
 const { runMigrations } = await import('../src/db/migrate.js');
 const { ensureBootstrapAdmin } = await import('../src/modules/users/user.service.js');
+const { sendSupportOperatorMessage } = await import('../src/modules/support-chat/support-chat.operator.service.js');
 
 const admin = request.agent(app);
 let siteId;
@@ -212,6 +213,50 @@ test('operator can claim, read, reply and change support conversation status', a
     .expect(201);
   const reopened = await admin.get(`/api/support-chat/conversations/${conversationId}`).expect(200);
   assert.equal(reopened.body.data.conversation.status, 'NEW');
+});
+
+test('a shared widget name applies to the history from every operator', async () => {
+  const settings = (await admin.get('/api/support-chat/settings').expect(200)).body.data;
+  assert.equal(settings.operatorDisplayName, null);
+  const secondOperator = (await pool.query(`INSERT INTO users (name, email, password_hash, role, status)
+    VALUES ('Second operator', 'second-operator@test.local', 'test-only', 'manager', 'approved') RETURNING id, name`)).rows[0];
+  await sendSupportOperatorMessage(conversationId, {
+    body: 'Можу допомогти оформити замовлення.',
+    clientMessageId: crypto.randomUUID()
+  }, secondOperator);
+
+  const readPublicMessages = async () => (await request(app).get('/api/public/support-chat/session')
+    .set(visitorAuth()).expect(200)).body.data.conversation.messages;
+  const operatorNames = (messages) => messages.filter((item) => item.senderType === 'operator').map((item) => item.senderName);
+  const actualNames = ['Support Admin', 'Second operator'];
+  assert.deepEqual(operatorNames(await readPublicMessages()), actualNames);
+
+  const invalid = await admin.put('/api/support-chat/settings').send({ ...settings, operatorDisplayName: '   ' }).expect(422);
+  assert.equal(invalid.body.error.details[0].field, 'operatorDisplayName');
+  const sharedName = 'Команда Mobile Trend';
+  try {
+    const updated = await admin.put('/api/support-chat/settings').send({ ...settings, operatorDisplayName: ` ${sharedName} ` }).expect(200);
+    assert.equal(updated.body.data.operatorDisplayName, sharedName);
+    const legacySettings = { ...updated.body.data };
+    delete legacySettings.operatorDisplayName;
+    const legacyUpdate = await admin.put('/api/support-chat/settings').send(legacySettings).expect(200);
+    assert.equal(legacyUpdate.body.data.operatorDisplayName, sharedName);
+
+    const messages = await readPublicMessages();
+    assert.deepEqual(operatorNames(messages), [sharedName, sharedName]);
+    assert.ok(messages.filter((item) => item.senderType === 'operator').every((item) => item.senderUserId === null));
+    assert.equal(messages.find((item) => item.senderType === 'system').senderName, 'Автоматична відповідь');
+
+    const visitorReply = await request(app).post('/api/public/support-chat/messages').set(visitorAuth())
+      .send({ body: 'Дякую за допомогу.', clientMessageId: crypto.randomUUID() }).expect(201);
+    assert.deepEqual(operatorNames(visitorReply.body.data.messages), [sharedName, sharedName]);
+
+    const detail = await admin.get(`/api/support-chat/conversations/${conversationId}`).expect(200);
+    assert.deepEqual(operatorNames(detail.body.data.messages), actualNames);
+  } finally {
+    await admin.put('/api/support-chat/settings').send(settings).expect(200);
+  }
+  assert.deepEqual(operatorNames(await readPublicMessages()), actualNames);
 });
 
 test('allowed origin setting blocks unknown embedding sites', async () => {

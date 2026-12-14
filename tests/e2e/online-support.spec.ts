@@ -14,7 +14,8 @@ for (const surface of [
       } })).ok()).toBe(true);
       const current = (await (await page.request.get('/api/support-chat/settings')).json()).data;
       expect((await page.request.put('/api/support-chat/settings', { data: {
-        ...current, enabled: true, allowedOrigins: [], workingHoursEnabled: false, contactFormEnabled: false
+        ...current, enabled: true, allowedOrigins: [], workingHoursEnabled: false, contactFormEnabled: false,
+        operatorDisplayName: null
       } })).ok()).toBe(true);
       const sessionResponse = page.waitForResponse((response) => response.url().includes('/api/public/support-chat/session') && response.request().method() === 'POST');
       await page.goto(`/support-chat/widget?site=${current.publicId}&open=1`);
@@ -36,12 +37,26 @@ for (const surface of [
         data: { body: reply, clientMessageId: crypto.randomUUID() }
       });
       expect(response.status()).toBe(201);
-      await expect(page.locator('.support-message--operator').getByText(reply)).toBeVisible();
-      await page.reload();
-      await expect(page.locator('.support-message--visitor').getByText(body)).toBeVisible();
-      await expect(page.locator('.support-message--operator').getByText(reply)).toBeVisible();
-      const restored = await page.request.get('/api/public/support-chat/session', { headers: { 'X-Support-Chat-Site': current.publicId } });
-      expect((await restored.json()).data.conversation.id).toBe(conversation.id);
+      const operatorMessage = page.locator('.support-message--operator');
+      await expect(operatorMessage.getByText(reply)).toBeVisible();
+      await expect(operatorMessage.getByText('E2E Admin')).toBeVisible();
+
+      const settings = (await (await page.request.get('/api/support-chat/settings')).json()).data;
+      const sharedName = 'Команда підтримки';
+      try {
+        expect((await page.request.put('/api/support-chat/settings', { data: {
+          ...settings, operatorDisplayName: sharedName
+        } })).ok()).toBe(true);
+        await expect(operatorMessage.getByText(sharedName)).toBeVisible();
+        await page.reload();
+        await expect(page.locator('.support-message--visitor').getByText(body)).toBeVisible();
+        await expect(operatorMessage.getByText(reply)).toBeVisible();
+        await expect(operatorMessage.getByText(sharedName)).toBeVisible();
+        const restored = await page.request.get('/api/public/support-chat/session', { headers: { 'X-Support-Chat-Site': current.publicId } });
+        expect((await restored.json()).data.conversation.id).toBe(conversation.id);
+      } finally {
+        expect((await page.request.put('/api/support-chat/settings', { data: settings })).ok()).toBe(true);
+      }
     });
 
     test('visitor sees a pending message immediately and retries a lost response without duplicates', async ({ page }) => {

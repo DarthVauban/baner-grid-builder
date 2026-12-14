@@ -100,6 +100,7 @@ export function serializeSupportSettings(row) {
     id: row.id,
     publicId: row.public_id,
     name: row.name,
+    operatorDisplayName: row.operator_display_name ?? null,
     enabled: row.enabled === true,
     allowedOrigins: Array.isArray(row.allowed_origins) ? row.allowed_origins : [],
     accentColor: row.accent_color,
@@ -185,7 +186,7 @@ export async function loadSupportVisitorByToken(token, transport) {
     throw new AppError(401, 'SUPPORT_SESSION_REQUIRED', 'Сесію чату не знайдено.');
   }
   const result = await query(
-    `SELECT visitor.*, site.public_id, site.name AS site_name, site.enabled,
+    `SELECT visitor.*, site.public_id, site.name AS site_name, site.enabled, site.operator_display_name,
             site.allowed_origins, site.accent_color, site.welcome_text,
             site.auto_reply_text, site.contact_form_enabled, site.contact_form_prompt,
             site.working_hours_enabled, site.working_hours_timezone,
