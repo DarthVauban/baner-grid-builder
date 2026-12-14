@@ -202,6 +202,7 @@ describe('OnlineSupportPage', () => {
     fireEvent.change(displayName, { target: { value: 'Команда Mobile Trend' } });
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ operatorDisplayName: 'Команда Mobile Trend' }), expect.anything()));
+    expect(save.mock.calls[0][0]).not.toHaveProperty('availabilitySurveyQuestions');
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Зберегти налаштування' })).toBeEnabled());
     fireEvent.click(select);
@@ -224,13 +225,23 @@ describe('OnlineSupportPage', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(true, 0));
   });
 
-  it('saves the configured questions, answers and modes for the availability survey', async () => {
+  it('edits and saves the availability survey in its own tab', async () => {
     vi.spyOn(api.auth, 'me').mockResolvedValue(user);
     vi.spyOn(api.onlineSupport, 'conversations').mockResolvedValue([]);
     vi.spyOn(api.onlineSupport, 'settings').mockResolvedValue(settings);
-    const save = vi.spyOn(api.onlineSupport, 'saveSettings').mockResolvedValue(settings);
+    const saveSettings = vi.spyOn(api.onlineSupport, 'saveSettings').mockResolvedValue(settings);
+    const readSurvey = vi.spyOn(api.onlineSupport, 'availabilitySurvey').mockResolvedValue({ version: 'initial', questions: [] });
+    const save = vi.spyOn(api.onlineSupport, 'saveAvailabilitySurvey').mockImplementation(async (questions) => ({ version: 'saved', questions }));
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Налаштування' }));
+    expect(await screen.findByRole('heading', { name: 'Основні налаштування' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Додати запитання' })).not.toBeInTheDocument();
+    expect(readSurvey).not.toHaveBeenCalled();
+
+    const tab = screen.getByRole('button', { name: 'Опитування про наявність' });
+    fireEvent.click(tab);
+    expect(tab).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Зберегти налаштування' })).not.toBeInTheDocument();
     const addQuestion = await screen.findByRole('button', { name: 'Додати запитання' });
     fireEvent.click(addQuestion);
     fireEvent.click(addQuestion);
@@ -244,11 +255,13 @@ describe('OnlineSupportPage', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Кілька відповідей' }));
     fireEvent.click(second.getByRole('button', { name: 'Додати варіант' }));
     fireEvent.change(second.getByLabelText('Варіант 1'), { target: { value: 'Інший колір' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ availabilitySurveyQuestions: [
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти опитування' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith([
       expect.objectContaining({ prompt: 'Що цікавить?', mode: 'single', options: [expect.objectContaining({ label: 'Дата надходження' })] }),
       expect.objectContaining({ prompt: 'Які альтернативи підійдуть?', mode: 'multiple', options: [expect.objectContaining({ label: 'Інший колір' })] })
-    ] }), expect.anything()));
+    ], expect.anything()));
+    expect(await screen.findByText('Опитування збережено.')).toBeInTheDocument();
+    expect(saveSettings).not.toHaveBeenCalled();
   });
 
   it('keeps the same clientMessageId when retrying a failed operator send', async () => {

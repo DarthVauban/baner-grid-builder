@@ -16,6 +16,7 @@ import {
 } from '../lib/support-desktop-notifications';
 import { useToast } from '../toast/ToastContext';
 import type {
+  SupportAvailabilityQuestion,
   SupportChatSettingsInput,
   SupportCustomerInput,
   SupportConversation,
@@ -81,6 +82,44 @@ function messageTime(value: string) {
   return new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 }
 
+const availabilitySurveyQueryKey = ['online-support-availability-survey'];
+
+function AvailabilitySurveyPanel() {
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const survey = useQuery({ queryKey: availabilitySurveyQueryKey, queryFn: api.onlineSupport.availabilitySurvey });
+  const [draft, setDraft] = useState<SupportAvailabilityQuestion[] | null>(null);
+  const save = useMutation({
+    mutationFn: api.onlineSupport.saveAvailabilitySurvey,
+    onSuccess: (saved, submitted) => {
+      queryClient.setQueryData(availabilitySurveyQueryKey, saved);
+      setDraft((current) => current === submitted ? null : current);
+      showToast('Опитування збережено.', 'success');
+    },
+    onError: (error) => showToast(error instanceof Error ? error.message : 'Не вдалося зберегти опитування.', 'error')
+  });
+  const questions = draft ?? survey.data?.questions;
+
+  if (!questions) {
+    return survey.isError ? <div className="online-support-state online-support-state--error">
+      Не вдалося завантажити опитування.
+      <button className="button button--secondary" type="button" onClick={() => void survey.refetch()}>Повторити завантаження</button>
+    </div> : <div className="online-support-state">Завантажуємо опитування…</div>;
+  }
+
+  return <div className="online-support-survey">
+    <form className="online-support-settings__form" onSubmit={(event) => {
+      event.preventDefault();
+      if (draft && !save.isPending) save.mutate(draft);
+    }}>
+      <SupportAvailabilitySurveySettings questions={questions} onChange={setDraft} />
+      <button className="button button--primary" type="submit" disabled={!draft || save.isPending}>
+        <Icon name="save" size={17} /> {save.isPending ? 'Зберігаємо…' : 'Зберегти опитування'}
+      </button>
+    </form>
+  </div>;
+}
+
 function SettingsPanel() {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -105,7 +144,6 @@ function SettingsPanel() {
     setDraft({
       name: settings.data.name,
       operatorDisplayName: settings.data.operatorDisplayName ?? null,
-      availabilitySurveyQuestions: settings.data.availabilitySurvey?.questions ?? [],
       enabled: settings.data.enabled,
       allowedOrigins: settings.data.allowedOrigins,
       accentColor: settings.data.accentColor,
@@ -206,9 +244,6 @@ function SettingsPanel() {
           {draft.contactFormEnabled && <label className="field field--wide"><span>Текст над email і телефоном</span><textarea value={draft.contactFormPrompt} onChange={(event) => setDraft({ ...draft, contactFormPrompt: event.target.value })} maxLength={500} required /></label>}
         </div>
       </section>
-
-      <SupportAvailabilitySurveySettings questions={draft.availabilitySurveyQuestions}
-        onChange={(availabilitySurveyQuestions) => setDraft({ ...draft, availabilitySurveyQuestions })} />
 
       <section className="online-support-card online-support-hours-card">
         <header><div><p className="eyebrow">Доступність</p><h2>Робочий час</h2></div><label className="online-support-switch"><input type="checkbox" checked={draft.workingHoursEnabled} onChange={(event) => setDraft({ ...draft, workingHoursEnabled: event.target.checked })} /><span />{draft.workingHoursEnabled ? 'Графік увімкнено' : 'Без обмежень'}</label></header>
@@ -560,9 +595,17 @@ function ConversationsPanel() {
 }
 
 export function OnlineSupportPage() {
-  const [tab, setTab] = useState<'chats' | 'settings'>('chats');
+  const [tab, setTab] = useState<'chats' | 'settings' | 'survey'>('chats');
   return <div className={`online-support-page is-${tab}`}>
-    <nav className="online-support-toolbar" aria-label="Розділи онлайн-підтримки"><div className="online-support-tabs"><button className={tab === 'chats' ? 'is-active' : ''} type="button" onClick={() => setTab('chats')}><Icon name="chat" size={17} /> Діалоги</button><button className={tab === 'settings' ? 'is-active' : ''} type="button" onClick={() => setTab('settings')}><Icon name="integrations" size={17} /> Налаштування</button></div></nav>
-    {tab === 'chats' ? <ConversationsPanel /> : <SettingsPanel />}
+    <nav className="online-support-toolbar" aria-label="Розділи онлайн-підтримки">
+      <div className="online-support-tabs">
+        <button className={tab === 'chats' ? 'is-active' : ''} type="button" aria-pressed={tab === 'chats'} onClick={() => setTab('chats')}><Icon name="chat" size={17} /> Діалоги</button>
+        <button className={tab === 'settings' ? 'is-active' : ''} type="button" aria-pressed={tab === 'settings'} onClick={() => setTab('settings')}><Icon name="integrations" size={17} /> Налаштування</button>
+        <button className={`online-support-tabs__survey${tab === 'survey' ? ' is-active' : ''}`} type="button" aria-pressed={tab === 'survey'} onClick={() => setTab('survey')}><Icon name="tasks" size={17} /> Опитування про наявність</button>
+      </div>
+    </nav>
+    {tab === 'chats' && <ConversationsPanel />}
+    {tab === 'settings' && <SettingsPanel />}
+    {tab === 'survey' && <AvailabilitySurveyPanel />}
   </div>;
 }

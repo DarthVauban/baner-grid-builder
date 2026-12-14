@@ -86,13 +86,15 @@
 .online-support-settings { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr) 360px; gap: 18px; align-items: start; overflow-anchor: none; }
 .online-support-settings__form, .online-support-settings__aside { min-width: 0; display: grid; gap: 16px; }
 .online-support-settings__form > .button { justify-self: end; }
+.online-support-survey { min-width: 0; }
+.online-support-survey > form { max-width: 760px; }
 .online-support-card { min-width: 0; display: grid; gap: 15px; border: 1px solid var(--line); border-radius: 18px; padding: 18px; background: var(--surface); box-shadow: var(--shadow-soft); }
 .online-support-card > header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .online-support-card > header > div { display: grid; gap: 3px; }
 .online-support-settings__grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
 .online-support-settings .field textarea { min-height: 92px; resize: vertical; }
-.online-support-settings .field > .custom-select { width: 100%; }
-.online-support-settings .field > .custom-select .custom-select__button { min-height: 42px; background: var(--surface-soft); }
+.online-support-settings .field > .custom-select, .online-support-survey .field > .custom-select { width: 100%; }
+:is(.online-support-settings, .online-support-survey) .field > .custom-select .custom-select__button { min-height: 42px; background: var(--surface-soft); }
 .online-support-settings .field small { color: var(--muted); font-size: 9px; }
 .field--wide { grid-column: 1 / -1; }
 .online-support-color > div { display: grid; grid-template-columns: 48px minmax(0,1fr); gap: 8px; }
@@ -131,7 +133,7 @@
   .page-container:has(> .online-support-page) { height: calc(100vh - var(--workspace-topbar-height, 68px)); height: calc(100dvh - var(--workspace-topbar-height, 68px)); max-width: none; overflow: hidden; padding: 12px 16px 16px; }
   .online-support-page { height: 100%; min-height: 0; grid-template-rows: auto minmax(0,1fr); gap: 10px; padding: 0; }
   .online-support-workspace { height: 100%; min-height: 0; }
-  .online-support-settings { height: 100%; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+  .online-support-settings, .online-support-survey { height: 100%; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 }
 
 @media (max-width: 1450px) {
@@ -158,6 +160,7 @@
   .online-support-page { padding: 12px; }
   .online-support-tabs { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
   .online-support-tabs button { justify-content: center; padding: 0 8px; }
+  .online-support-tabs__survey { grid-column: 1 / -1; }
   .online-support-dialog__header { align-items: stretch; flex-direction: column; }
   .online-support-dialog__header > div:last-child { display: grid; grid-template-columns: 1fr 1fr; }
   .online-support-status-select { width: 100%; }

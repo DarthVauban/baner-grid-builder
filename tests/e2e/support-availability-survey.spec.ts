@@ -115,6 +115,14 @@ for (const surface of storefronts) {
         await expect(card).toContainText('Інша пам’ять');
         await expect(card).toContainText('До 6000 грн');
 
+        if (isMobile) await dashboard.setViewportSize(viewport);
+        await dashboard.getByRole('button', { name: 'Опитування про наявність' }).click();
+        const firstQuestion = dashboard.getByRole('group', { name: 'Запитання 1' }).getByLabel('Текст запитання');
+        await expect(firstQuestion).toHaveValue('Що цікавить?');
+        await firstQuestion.fill('Уточніть, що саме вас цікавить');
+        await dashboard.getByRole('button', { name: 'Зберегти опитування' }).click();
+        await expect(dashboard.getByText('Опитування збережено.')).toBeVisible();
+
         const disabled = await manager.request.put('/api/support-chat/settings', { data: {
           ...current, allowedOrigins: [shopOrigin], enabled: true, availabilitySurveyQuestions: []
         } });

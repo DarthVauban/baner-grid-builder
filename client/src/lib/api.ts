@@ -58,6 +58,8 @@ import type { BlogPostDocument } from '../types/blog-editor';
 import type { MediaAsset, MediaAssetFeed, MediaFolder, MediaFolderFeed } from '../types/media';
 import type { ChatConversation, ChatMessage, ChatPerson } from '../types/chat';
 import type {
+  SupportAvailabilityQuestion,
+  SupportAvailabilitySurvey,
   SupportCustomerInput,
   SupportChatSettings,
   SupportChatSettingsInput,
@@ -576,6 +578,10 @@ export const api = {
     settings: () => request<SupportChatSettings>('/api/support-chat/settings'),
     saveSettings: (input: SupportChatSettingsInput) => request<SupportChatSettings>('/api/support-chat/settings', {
       method: 'PUT', body: jsonBody(input)
+    }),
+    availabilitySurvey: () => request<SupportAvailabilitySurvey>('/api/support-chat/availability-survey'),
+    saveAvailabilitySurvey: (questions: SupportAvailabilityQuestion[]) => request<SupportAvailabilitySurvey>('/api/support-chat/availability-survey', {
+      method: 'PUT', body: jsonBody({ questions })
     }),
     unreadCount: () => request<number>('/api/support-chat/unread-count'),
     conversations: (params: { search?: string; status?: SupportConversationStatus | '' } = {}, signal?: AbortSignal) => request<SupportConversation[]>(

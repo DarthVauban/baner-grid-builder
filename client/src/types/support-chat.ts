@@ -162,7 +162,7 @@ export interface SupportConversationDetail {
 export interface SupportChatSettingsInput {
   name: string;
   operatorDisplayName: string | null;
-  availabilitySurveyQuestions: SupportAvailabilityQuestion[];
+  availabilitySurveyQuestions?: SupportAvailabilityQuestion[];
   enabled: boolean;
   allowedOrigins: string[];
   accentColor: string;

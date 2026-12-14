@@ -7,7 +7,7 @@ import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { AppError } from '../../lib/app-error.js';
 import { requireToolAccess } from '../access/access.service.js';
 import { publishSupportChatUpdate } from './support-chat.events.js';
-import { availabilitySurveyQuestionsSchema } from './support-chat.availability.js';
+import { availabilitySurveyQuestionsSchema, serializeAvailabilitySurvey } from './support-chat.availability.js';
 import { createSupportOperatorRouter, createSupportPreferenceRouter } from './support-chat.operator.routes.js';
 import { loadSupportSite, isValidSupportTimezone, normalizeSupportOrigin,
   serializeSupportSettings, supportChatToolId, supportWorkingDayKeys } from './support-chat.service.js';
@@ -31,6 +31,7 @@ const workingHoursDaySchema = z.object({
 const workingHoursScheduleSchema = z.object(Object.fromEntries(
   supportWorkingDayKeys.map((day) => [day, workingHoursDaySchema])
 ));
+const availabilitySurveySchema = z.object({ questions: availabilitySurveyQuestionsSchema });
 const settingsSchema = z.object({
   name: z.string().trim().min(1).max(160),
   enabled: z.boolean(),
@@ -94,6 +95,25 @@ router.put('/settings', asyncHandler(async (req, res) => {
   );
   publishSupportChatUpdate({ type: 'settings', siteId: current.id });
   res.json({ data: serializeSupportSettings(result.rows[0]) });
+}));
+
+router.get('/availability-survey', asyncHandler(async (_req, res) => {
+  const site = await loadSupportSite();
+  res.json({ data: serializeAvailabilitySurvey(site.availability_survey_questions) });
+}));
+
+router.put('/availability-survey', asyncHandler(async (req, res) => {
+  const { questions } = parseInput(availabilitySurveySchema, req.body);
+  const site = await loadSupportSite();
+  const result = await query(
+    `UPDATE support_chat_sites
+     SET availability_survey_questions = $1::JSONB, updated_by = $2, updated_at = NOW()
+     WHERE id = $3
+     RETURNING availability_survey_questions`,
+    [JSON.stringify(questions), req.user.id, site.id]
+  );
+  publishSupportChatUpdate({ type: 'settings', siteId: site.id });
+  res.json({ data: serializeAvailabilitySurvey(result.rows[0].availability_survey_questions) });
 }));
 
 router.post('/conversations/:id/revoke-visitor-session', requireRole('admin'), asyncHandler(async (req, res) => {
