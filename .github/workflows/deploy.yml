@@ -12,7 +12,7 @@ concurrency:
 jobs:
   quality:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     permissions:
       contents: read
     steps:
@@ -24,7 +24,7 @@ jobs:
       - run: npm ci
       - run: npm run verify
       - name: Run E2E in Playwright image
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: bash .github/scripts/run-playwright.sh
 
   build-and-push:

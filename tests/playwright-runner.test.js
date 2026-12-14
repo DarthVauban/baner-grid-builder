@@ -25,9 +25,9 @@ function run({ pullFailures = 0, pullStatus = 1, version = '1.62.1', versionStat
       }
       sleep() { printf 'sleep %s\\n' "$*" >> "$TEST_CALLS"; }
       timeout() {
-        printf 'timeout %s\\n' "$1" >> "$TEST_CALLS"
-        [ "$1" = 180s ] || return 2
-        shift
+        printf 'timeout %s %s\\n' "$1" "$2" >> "$TEST_CALLS"
+        [ "$1" = --kill-after=10s ] || return 2
+        shift 2
         "$@"
       }
       docker() {
@@ -69,16 +69,18 @@ function run({ pullFailures = 0, pullStatus = 1, version = '1.62.1', versionStat
   }
 }
 
-const pullCalls = ['timeout 180s', `docker pull ${image}`];
+const [firstPull, secondPull, thirdPull] = ['10m', '4m', '3m'].map((limit) => [
+  `timeout --kill-after=10s ${limit}`, `docker pull ${image}`
+]);
 const inspectCall = `docker image inspect ${image} --format {{.Id}}`;
 
 test('E2E runs once in the official image matching the installed test dependency', () => {
   const result = run();
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls.slice(0, 3), [...pullCalls, inspectCall]);
-  assert.deepEqual(result.args.slice(0, 5), ['run', '--rm', '--init', '--ipc=host', '--mount']);
-  assert.match(result.args[5], /^type=bind,source=.+,target=\/workspace$/);
-  assert.deepEqual(result.args.slice(6), ['--workdir', '/workspace', '--env', 'CI=true', imageId, 'npm', 'run', 'test:e2e']);
+  assert.deepEqual(result.calls.slice(0, 3), [...firstPull, inspectCall]);
+  assert.deepEqual(result.args.slice(0, 6), ['run', '--pull=never', '--rm', '--init', '--ipc=host', '--mount']);
+  assert.match(result.args[6], /^type=bind,source=.+,target=\/workspace$/);
+  assert.deepEqual(result.args.slice(7), ['--workdir', '/workspace', '--env', 'CI=true', imageId, 'npm', 'run', 'test:e2e']);
   assert.equal(result.calls.at(-1), 'E2E passed');
   assert.equal(result.calls.filter((call) => call.startsWith('docker run ')).length, 1);
   assert.doesNotMatch(runnerScript, /apt-get|install-deps|--privileged|--env-file/);
@@ -93,21 +95,22 @@ test('updating the installed test dependency selects its matching browser image'
 test('transient image pull failures recover with bounded backoff', () => {
   const result = run({ pullFailures: 2 });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls.slice(0, 9), [...pullCalls, 'sleep 10', ...pullCalls, 'sleep 20', ...pullCalls, inspectCall]);
+  assert.deepEqual(result.calls.slice(0, 9), [...firstPull, 'sleep 10', ...secondPull, 'sleep 20', ...thirdPull, inspectCall]);
 });
 
 test('persistent image pull failures stop before container execution', () => {
   const result = run({ pullFailures: 3 });
   assert.notEqual(result.status, 0);
-  assert.deepEqual(result.calls, [...pullCalls, 'sleep 10', ...pullCalls, 'sleep 20', ...pullCalls]);
+  assert.deepEqual(result.calls, [...firstPull, 'sleep 10', ...secondPull, 'sleep 20', ...thirdPull]);
   assert.deepEqual(result.args, []);
   assert.match(result.stderr, /Playwright image pull failed after 3 attempts/);
 });
 
-test('pull timeouts use the same bounded retry and stop before E2E', () => {
+test('pull timeouts report the attempt limits and stop before E2E', () => {
   const result = run({ pullFailures: 3, pullStatus: 124 });
   assert.notEqual(result.status, 0);
-  assert.equal(result.calls.filter((call) => call === 'timeout 180s').length, 3);
+  assert.deepEqual(result.calls, [...firstPull, 'sleep 10', ...secondPull, 'sleep 20', ...thirdPull]);
+  for (const limit of ['10m', '4m', '3m']) assert.match(result.stderr, new RegExp(`timed out after ${limit} \\(exit 124\\)`));
   assert.deepEqual(result.args, []);
 });
 
@@ -123,7 +126,7 @@ test('failed inspection or an invalid image ID stops before E2E', () => {
   for (const options of [{ inspectStatus: 1 }, { inspectedId: '' }, { inspectedId: 'latest' }]) {
     const result = run(options);
     assert.notEqual(result.status, 0);
-    assert.deepEqual(result.calls, [...pullCalls, inspectCall]);
+    assert.deepEqual(result.calls, [...firstPull, inspectCall]);
     assert.deepEqual(result.args, []);
   }
 });
@@ -141,8 +144,8 @@ test('CI and deploy share containerized E2E and keep their quality gates', () =>
     const steps = workflow.split(/\n(?= {2}[a-z][\w-]*:\n)/u).find((section) => section.startsWith(`  ${job}:\n`));
     assert.ok(steps, `${file} must contain ${job}`);
     assert.match(steps, /runs-on: ubuntu-24\.04/);
-    assert.match(steps, /timeout-minutes: 30/);
-    assert.match(steps, /name: Run E2E in Playwright image\n\s+timeout-minutes: 20\n\s+run: bash \.github\/scripts\/run-playwright\.sh/);
+    assert.match(steps, job === 'e2e' ? /timeout-minutes: 30/ : /timeout-minutes: 35/);
+    assert.match(steps, /name: Run E2E in Playwright image\n\s+timeout-minutes: 25\n\s+run: bash \.github\/scripts\/run-playwright\.sh/);
     assert.match(steps, /npm ci[\s\S]*run-playwright\.sh/);
     assert.doesNotMatch(steps, /continue-on-error|install-playwright|install --with-deps/);
     if (job === 'e2e') assert.match(steps, /needs: verify/);
