@@ -205,3 +205,22 @@
   .horoshop-photo-target__source input { grid-column: 1 / -1; }
   .horoshop-photo-target__states { grid-column: auto; }
 }
+.horoshop-photo-codex__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.horoshop-photo-codex__settings,
+.horoshop-photo-codex__targets li {
+  display: grid;
+  gap: .4rem;
+}
+
+.horoshop-photo-codex__targets {
+  display: grid;
+  max-height: 18rem;
+  gap: .8rem;
+  overflow: auto;
+  padding-inline-start: 1rem;
+}

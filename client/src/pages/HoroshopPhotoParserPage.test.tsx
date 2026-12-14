@@ -194,6 +194,25 @@ beforeEach(() => {
 });
 
 describe('HoroshopPhotoParserPage', () => {
+  it('shows Codex preview readiness separately from photos sent to Workspace', async () => {
+    vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
+    vi.spyOn(api.horoshopPhotos, 'selection').mockResolvedValue(selection);
+    vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
+    const progress = vi.spyOn(api.horoshopPhotos, 'codexSelection').mockResolvedValue({
+      id: selection.id, name: selection.name, targets: [{
+        productId: 'product-1', modificationId: 'modification-black', title: 'Example One Black', sku: 'PHONE-1-BLACK',
+        status: 'ready_for_review', sourceUrl: 'https://comfy.ua/example-black', reason: 'Збіг моделі й кольору',
+        previewCount: 3, previewErrorCount: 1, transferredCount: 0
+      }]
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Прогрес Codex' }));
+    expect(await screen.findByText('1 до перегляду у Фото Парсері · 0 у робочому просторі')).toBeInTheDocument();
+    expect(screen.getByText('До перегляду · 3 фото · Без прев’ю 1')).toBeInTheDocument();
+    expect(progress).toHaveBeenCalledWith(selection.id);
+  });
+
   it('shows verified cleanup and retained failed photos in publication history', async () => {
     vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([]);
     const entry = { id: 'history-1', article: 'PHONE-SUCCESS', targetType: 'images' as const,

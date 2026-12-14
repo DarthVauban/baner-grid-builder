@@ -8,6 +8,7 @@ import { requireAuth } from '../../../middleware/auth.js';
 import { requireToolAccess } from '../../access/access.service.js';
 import { horoshopCatalogService } from './catalog.service.js';
 import { horoshopPhotoDesktopService } from './photo-desktop.service.js';
+import { horoshopPhotoMcpService } from './photo-mcp.service.js';
 import { horoshopPhotoService } from './photo.service.js';
 
 const router = Router();
@@ -95,6 +96,25 @@ router.post('/catalog/sync', asyncHandler(async (req, res) => {
 
 router.get('/desktop/devices', asyncHandler(async (req, res) => {
   res.json({ data: await horoshopPhotoDesktopService.listDevices(req.user.id) });
+}));
+
+router.get('/mcp/token', asyncHandler(async (req, res) => {
+  res.json({ data: await horoshopPhotoMcpService.tokenStatus(req.user.id) });
+}));
+
+router.post('/mcp/token', asyncHandler(async (req, res) => {
+  if (!req.is('application/json')) throw new AppError(415, 'PHOTO_MCP_MEDIA_TYPE', 'Потрібне тіло application/json.');
+  res.status(201).json({ data: await horoshopPhotoMcpService.issueToken(req.user.id) });
+}));
+
+router.delete('/mcp/token', asyncHandler(async (req, res) => {
+  await horoshopPhotoMcpService.revokeToken(req.user.id);
+  res.status(204).end();
+}));
+
+router.get('/selections/:id/mcp', asyncHandler(async (req, res) => {
+  const { id } = parseInput(uuidParams, req.params);
+  res.json({ data: await horoshopPhotoMcpService.selection(req.user.id, id) });
 }));
 
 router.post('/desktop/pairings', asyncHandler(async (req, res) => {

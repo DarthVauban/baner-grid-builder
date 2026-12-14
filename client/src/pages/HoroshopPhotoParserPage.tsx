@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { HoroshopCatalogSyncProgress } from '../components/HoroshopCatalogSyncProgress';
+import { HoroshopPhotoCodexPanel } from '../components/HoroshopPhotoCodexPanel';
 import { Icon } from '../components/Icon';
 import { DateTimePicker } from '../components/DateTimePicker';
 import { StyledSelect } from '../components/StyledSelect';
@@ -909,6 +910,7 @@ export function HoroshopPhotoParserPage() {
       {selectionId && <button className="button button--danger button--small" type="button" onClick={() => void removeCurrentSelection()}><Icon name="delete" size={16} /> Видалити</button>}
     </section>
 
+    <HoroshopPhotoCodexPanel selectionId={selectionId} />
     {displayedBatch && <BatchProgress batch={displayedBatch} />}
     {publishProgress && publishBusy && <section className="horoshop-photo-progress is-publishing">
       <header><div><strong>{publishProgress.stage === 'authenticating' ? 'Авторизація у Хорошопі' : 'Передаємо фотографії'}</strong><span>{publishProgress.currentArticle || 'Готуємо пакет'}</span></div><b>{publishProgress.percentage}%</b></header>

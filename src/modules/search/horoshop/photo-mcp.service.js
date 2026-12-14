@@ -1,0 +1,202 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { pool } from '../../../db/pool.js';
+import { AppError } from '../../../lib/app-error.js';
+import { assertUserPhotoAccess } from './photo-desktop.service.js';
+import { horoshopPhotoService, targetKey } from './photo.service.js';
+
+export const photoSourceDomains = ['rozetka.com.ua', 'comfy.ua', 'allo.ua', 'foxtrot.com.ua', 'prom.ua'];
+
+export function normalizePhotoMcpSource(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.pathname === '/') return null;
+    if (!photoSourceDomains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return null;
+    url.hash = '';
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^(?:utm_|fbclid$|gclid$)/iu.test(key)) url.searchParams.delete(key);
+    }
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+function tokenHash(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+export class HoroshopPhotoMcpService {
+  constructor({ database = pool, photos = horoshopPhotoService } = {}) {
+    this.db = database;
+    this.photos = photos;
+  }
+
+  async tokenStatus(userId) {
+    const { rows } = await this.db.query(`
+      SELECT expires_at FROM search_horoshop_photo_mcp_tokens WHERE user_id = $1 AND expires_at > NOW()
+    `, [userId]);
+    return { expiresAt: rows[0]?.expires_at ?? null };
+  }
+
+  async issueToken(userId) {
+    const token = `mtphoto_${randomBytes(32).toString('base64url')}`;
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1_000);
+    await this.db.query(`
+      INSERT INTO search_horoshop_photo_mcp_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)
+      ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
+    `, [userId, tokenHash(token), expiresAt]);
+    return { token, expiresAt };
+  }
+
+  async revokeToken(userId) {
+    await this.db.query('DELETE FROM search_horoshop_photo_mcp_tokens WHERE user_id = $1', [userId]);
+  }
+
+  async authenticate(authorization) {
+    const token = /^Bearer (mtphoto_[\w-]{43})$/iu.exec(authorization || '')?.[1];
+    if (token) {
+      const { rows } = await this.db.query(`
+        SELECT user_id FROM search_horoshop_photo_mcp_tokens WHERE token_hash = $1 AND expires_at > NOW()
+      `, [tokenHash(token)]);
+      if (rows[0]) {
+        await assertUserPhotoAccess(this.db, rows[0].user_id);
+        return rows[0].user_id;
+      }
+    }
+    throw new AppError(401, 'PHOTO_MCP_INVALID_TOKEN', 'Потрібен чинний токен Codex для фото Хорошоп.');
+  }
+
+  async selection(userId, selectionId) {
+    const connection = await this.photos.connection();
+    const owner = await this.photos.assertSelection(selectionId, connection);
+    if (owner.created_by !== userId) {
+      throw new AppError(404, 'HOROSHOP_PHOTO_SELECTION_NOT_FOUND', 'Вибірку товарів не знайдено.');
+    }
+    const selection = await this.photos.selection(selectionId);
+    const { rows } = await this.db.query(`
+      SELECT run.id, run.status, run.source_url, run.codex_source, run.progress, run.error_message,
+             run.saved_count, run.lease_expires_at, draft.target_key
+      FROM search_horoshop_photo_runs AS run
+      INNER JOIN search_horoshop_photo_batches AS batch ON batch.id = run.batch_id
+      INNER JOIN search_horoshop_photo_drafts AS draft ON draft.id = run.draft_id
+      WHERE batch.selection_id = $1 AND batch.created_by = $2 AND run.executor = 'desktop'
+      ORDER BY CASE WHEN run.status IN ('queued', 'running') THEN 0 ELSE 1 END,
+               run.created_at DESC, run.id DESC
+    `, [selectionId, userId]);
+    const byTarget = new Map();
+    for (const row of rows) {
+      if (!byTarget.has(row.target_key)) byTarget.set(row.target_key, row);
+    }
+    const targets = selection.products.flatMap((product) => {
+      const details = { productId: product.id, productTitle: product.title, productSku: product.sku };
+      return product.commonDraft
+        ? [{ ...details, modificationId: null, title: product.title, sku: product.sku }]
+        : product.modifications.map((variant) => ({
+          ...details, modificationId: variant.id, title: variant.title, sku: variant.sku
+        }));
+    }).map((target) => {
+      const run = byTarget.get(targetKey(target.productId, target.modificationId));
+      const candidate = run?.codex_source;
+      let status = 'needs_source';
+      if (run?.status === 'failed' || (candidate && !candidate.sourceUrl)) status = 'needs_attention';
+      if (candidate?.sourceUrl && run.status === 'queued') status = 'queued';
+      if (run?.status === 'running') {
+        const leased = run.lease_expires_at && new Date(run.lease_expires_at).getTime() > Date.now();
+        const hasPreview = run.progress?.phase === 'photo_review' && Number(run.progress.current) > 0;
+        status = !leased ? 'queued' : hasPreview ? 'ready_for_review' : 'parsing';
+      }
+      if (run?.status === 'success' || run?.status === 'partial') status = run.status === 'success' ? 'transferred' : 'partially_transferred';
+      return {
+        ...target, status, runId: run?.id ?? null, sourceUrl: candidate?.sourceUrl || run?.source_url || '',
+        reason: run?.error_message || candidate?.reason || '',
+        previewCount: status === 'ready_for_review' ? Number(run.progress.current || 0) : 0,
+        previewErrorCount: status === 'ready_for_review' ? Math.max(0, Number(run.progress.total || 0) - Number(run.progress.current || 0)) : 0,
+        transferredCount: Number(run?.saved_count || 0)
+      };
+    });
+    return { id: selection.id, name: selection.name, targets };
+  }
+
+  async submitSources(userId, selectionId, sources) {
+    const before = await this.selection(userId, selectionId);
+    const existing = new Map(before.targets.map((target) => [targetKey(target.productId, target.modificationId), target]));
+    const candidates = new Map();
+    for (const source of sources) {
+      const key = targetKey(source.productId, source.modificationId);
+      const sourceUrl = source.sourceUrl ? normalizePhotoMcpSource(source.sourceUrl) : null;
+      if (!existing.has(key) || candidates.has(key) || (source.sourceUrl && !sourceUrl)) {
+        throw new AppError(422, 'PHOTO_MCP_INVALID_SOURCE', 'Перевірте належність позицій до вибірки, дублікати та домени посилань.');
+      }
+      candidates.set(key, { sourceUrl, reason: source.reason });
+    }
+    const missing = [...candidates.keys()].filter((key) => !existing.get(key).runId);
+    if (missing.length) {
+      try {
+        await this.photos.createBatch({ selectionId, userId, targetKeys: missing, executor: 'desktop' });
+      } catch (error) {
+        if (error.code !== 'HOROSHOP_PHOTO_BATCH_EMPTY' && error.code !== '23505') throw error;
+      }
+    }
+    const current = missing.length ? await this.selection(userId, selectionId) : before;
+    const updated = [];
+    for (const target of current.targets) {
+      const key = targetKey(target.productId, target.modificationId);
+      const candidate = candidates.get(key);
+      if (!candidate || !target.runId) continue;
+      if (await this.saveCandidate(target.runId, candidate)) updated.push(key);
+    }
+    const selection = await this.selection(userId, selectionId);
+    return {
+      updated,
+      targets: selection.targets.filter((target) => candidates.has(targetKey(target.productId, target.modificationId)))
+    };
+  }
+
+  async saveCandidate(runId, candidate) {
+    const db = await this.db.connect();
+    try {
+      await db.query('BEGIN');
+      const result = await db.query(`
+        SELECT id, status, source_url, codex_source, draft_id, batch_id
+        FROM search_horoshop_photo_runs WHERE id = $1 FOR UPDATE
+      `, [runId]);
+      const run = result.rows[0];
+      let saved = false;
+      if (run?.status === 'queued' && (!run.codex_source?.sourceUrl || run.codex_source.sourceUrl === candidate.sourceUrl)) {
+        await db.query(`
+          UPDATE search_horoshop_photo_runs SET codex_source = $2::jsonb, source_url = COALESCE($3, source_url) WHERE id = $1
+        `, [runId, JSON.stringify(candidate), candidate.sourceUrl]);
+        saved = true;
+      }
+      if (run?.status === 'failed' && candidate.sourceUrl && candidate.sourceUrl !== normalizePhotoMcpSource(run.source_url)) {
+        const active = await db.query(`
+          SELECT id FROM search_horoshop_photo_runs WHERE draft_id = $1 AND status IN ('queued', 'running')
+        `, [run.draft_id]);
+        if (!active.rows.length) {
+          await db.query(`
+            UPDATE search_horoshop_photo_runs
+            SET codex_source = $2::jsonb, source_url = $3, status = 'queued', progress = '{}'::jsonb,
+                started_at = NULL, completed_at = NULL, error_message = '', error_details = '[]'::jsonb
+            WHERE id = $1
+          `, [runId, JSON.stringify(candidate), candidate.sourceUrl]);
+          await db.query(`
+            UPDATE search_horoshop_photo_drafts SET parse_status = 'queued', error_message = '', error_details = '[]'::jsonb
+            WHERE id = $1
+          `, [run.draft_id]);
+          await this.photos.refreshBatch(run.batch_id, db);
+          saved = true;
+        }
+      }
+      await db.query('COMMIT');
+      return saved;
+    } catch (error) {
+      await db.query('ROLLBACK');
+      if (error.code === '23505') return false;
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+}
+
+export const horoshopPhotoMcpService = new HoroshopPhotoMcpService();

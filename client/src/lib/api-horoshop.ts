@@ -18,6 +18,7 @@ import type {
 } from '../types/horoshop-accessory';
 import type {
   HoroshopPhotoBatch,
+  HoroshopPhotoCodexSelection,
   HoroshopPhotoDesktopDevice,
   HoroshopPhotoDesktopPairing,
   HoroshopPhotoPublicationMode,
@@ -104,6 +105,13 @@ export const horoshopApi = {
     )
   },
   horoshopPhotos: {
+    codexSelection: (id: string) => request<HoroshopPhotoCodexSelection>(
+      `/api/search/horoshop/photos/selections/${encodeURIComponent(id)}/mcp`
+    ),
+    codexToken: () => request<{ expiresAt: string | null }>('/api/search/horoshop/photos/mcp/token'),
+    issueCodexToken: () => request<{ token: string; expiresAt: string }>('/api/search/horoshop/photos/mcp/token',
+      { method: 'POST', body: jsonBody({}) }),
+    revokeCodexToken: () => request<void>('/api/search/horoshop/photos/mcp/token', { method: 'DELETE' }),
     history: () => request<HoroshopPhotoPublication[]>('/api/search/horoshop/photos/publications'),
     catalogSyncStatus: () => request<{ integration: HoroshopIntegration }>(
       '/api/search/horoshop/photos/catalog/sync'

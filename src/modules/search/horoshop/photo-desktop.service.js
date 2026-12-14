@@ -68,7 +68,7 @@ function cleanError(error, fallback = 'Не вдалося обробити фо
   return String(error?.message || fallback).replace(/\s+/gu, ' ').trim().slice(0, 1_000);
 }
 
-async function assertUserPhotoAccess(db, userId) {
+export async function assertUserPhotoAccess(db, userId) {
   const result = await db.query(`
     SELECT users.id, users.status, users.role, users.two_factor_enabled,
            COALESCE(requirement.requires_two_factor, FALSE) AS requires_two_factor,
@@ -496,6 +496,7 @@ export class HoroshopPhotoDesktopService {
       imageUrl: row.modification_image_url || row.primary_image_url || '',
       canonicalUrl: row.canonical_url || '',
       sourceUrl: row.source_url || '',
+      ...(row.codex_source ? { codexSource: jsonObject(row.codex_source) } : {}),
       progress: jsonObject(row.progress),
       deviceId: row.device_id || null,
       leaseExpiresAt: row.lease_expires_at || null,

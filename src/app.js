@@ -41,6 +41,7 @@ import horoshopProductFieldsRoutes from './modules/search/horoshop/product-field
 import horoshopAccessoryRoutes from './modules/search/horoshop/accessory.routes.js';
 import horoshopPhotoRoutes from './modules/search/horoshop/photo.routes.js';
 import horoshopPhotoDesktopRoutes from './modules/search/horoshop/photo-desktop.routes.js';
+import horoshopPhotoMcpRoutes from './modules/search/horoshop/photo-mcp.routes.js';
 import supportChatRoutes from './modules/support-chat/support-chat.routes.js';
 import publicSupportChatRoutes from './modules/support-chat/support-chat.public.routes.js';
 import { loadSupportSite } from './modules/support-chat/support-chat.service.js';
@@ -212,6 +213,7 @@ const publicEmbedCors = cors({
   allowedHeaders: ['Content-Type', 'Authorization']
 });
 
+app.use('/mcp', express.json({ limit: '128kb' }), horoshopPhotoMcpRoutes);
 app.use(express.json({ limit: '25mb' }));
 app.use(cookieParser());
 

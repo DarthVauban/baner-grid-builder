@@ -170,3 +170,19 @@ export interface HoroshopPhotoDesktopPairing {
   createdAt?: string;
   device?: HoroshopPhotoDesktopDevice | null;
 }
+export interface HoroshopPhotoCodexSelection {
+  id: string;
+  name: string;
+  targets: {
+    productId: string;
+    modificationId: string | null;
+    title: string;
+    sku: string;
+    status: 'needs_source' | 'needs_attention' | 'queued' | 'parsing' | 'ready_for_review' | 'transferred' | 'partially_transferred';
+    sourceUrl: string;
+    reason: string;
+    previewCount: number;
+    previewErrorCount: number;
+    transferredCount: number;
+  }[];
+}
