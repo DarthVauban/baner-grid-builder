@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialogProvider } from '../dialogs/ConfirmDialogContext';
@@ -194,6 +195,43 @@ beforeEach(() => {
 });
 
 describe('HoroshopPhotoParserPage', () => {
+  it('keeps MCP credentials in their own tab and preserves the selection form when switching back', async () => {
+    vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([]);
+    const credentials = vi.spyOn(api.horoshopPhotos, 'codexToken').mockResolvedValue({ expiresAt: null });
+    const issue = vi.spyOn(api.horoshopPhotos, 'issueCodexToken').mockResolvedValue({ token: 'test-copy-token', expiresAt: '2027-01-14T10:00:00Z' });
+    const revoke = vi.spyOn(api.horoshopPhotos, 'revokeCodexToken').mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    renderPage();
+
+    expect(screen.getByRole('tab', { name: 'Вибірки', selected: true })).toBeVisible();
+    expect(screen.queryByLabelText('Адреса MCP')).not.toBeInTheDocument();
+    expect(credentials).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('Назва вибірки'), 'Робоча вибірка');
+
+    await user.click(screen.getByRole('tab', { name: 'Підключення MCP' }));
+    expect(screen.getByRole('tabpanel', { name: 'Підключення MCP' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Створити вибірку' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Адреса MCP')).toHaveValue(`${window.location.origin}/mcp`);
+    await user.click(screen.getByRole('button', { name: 'Скопіювати адресу' }));
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/mcp`);
+
+    await screen.findByText('Токен не створено');
+    await user.click(screen.getByRole('button', { name: 'Створити токен' }));
+    expect(await screen.findByLabelText('Новий токен')).toHaveAttribute('type', 'password');
+    await user.click(screen.getByRole('button', { name: 'Скопіювати токен' }));
+    expect(writeText).toHaveBeenCalledWith('test-copy-token');
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Замінити токен' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Відкликати токен' }));
+    expect(await screen.findByText('Токен не створено')).toBeVisible();
+    expect(revoke).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('tab', { name: 'Вибірки' }));
+    expect(screen.getByLabelText('Назва вибірки')).toHaveValue('Робоча вибірка');
+    expect(screen.queryByLabelText('Новий токен')).not.toBeInTheDocument();
+  });
+
   it('shows Codex preview readiness separately from photos sent to Workspace', async () => {
     vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
     vi.spyOn(api.horoshopPhotos, 'selection').mockResolvedValue(selection);

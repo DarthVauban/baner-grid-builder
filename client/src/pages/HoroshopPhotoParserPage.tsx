@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Tabs } from '@base-ui/react/tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { HoroshopCatalogSyncProgress } from '../components/HoroshopCatalogSyncProgress';
-import { HoroshopPhotoCodexPanel } from '../components/HoroshopPhotoCodexPanel';
+import { HoroshopPhotoCodexPanel, HoroshopPhotoMcpSettings } from '../components/HoroshopPhotoCodexPanel';
 import { Icon } from '../components/Icon';
 import { DateTimePicker } from '../components/DateTimePicker';
 import { StyledSelect } from '../components/StyledSelect';
@@ -298,6 +299,7 @@ export function HoroshopPhotoParserPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const confirm = useConfirmDialog();
+  const [activeTab, setActiveTab] = useState<Tabs.Tab.Value>('selections');
   const [selectionId, setSelectionId] = useState('');
   const [selectionMode, setSelectionMode] = useState<'list' | 'filter'>('list');
   const [selectionName, setSelectionName] = useState('');
@@ -756,45 +758,12 @@ export function HoroshopPhotoParserPage() {
     && !dismissedResolutionIds.has(selection.data.id)
     && (selection.data.resolution.ambiguous.length > 0 || selection.data.resolution.unmatched.length > 0));
 
-  if (selections.isError) return <div className="horoshop-photo-page">
-    <section className="task-list-state task-list-state--error">
-      <Icon name="storefront" size={32} />
-      <h1>Каталог Хорошоп недоступний</h1>
-      <p>{selections.error instanceof Error ? selections.error.message : 'Підключіть магазин та виконайте синхронізацію каталогу.'}</p>
-      <Link className="button button--primary" to="/admin/integrations">Відкрити інтеграції</Link>
-    </section>
-  </div>;
-
-  return <div className="horoshop-photo-page">
-    <header className="horoshop-photo-header">
-      <div>
-        <p className="eyebrow">Каталог Хорошоп</p>
-        <h1>Фото товарів</h1>
-        <p>Створюйте вибірки, обробляйте їх десктопним парсером і передавайте перевірені фото у Хорошоп.</p>
-      </div>
-      <div className="horoshop-photo-header__actions">
-        <StyledSelect
-          value={publicationMode}
-          options={[
-            { value: 'replace', label: 'Замінити наявні фото' },
-            { value: 'append', label: 'Додати до наявних фото' }
-          ]}
-          onChange={(value) => setPublicationMode(value as HoroshopPhotoPublicationMode)}
-          ariaLabel="Режим публікації фотографій"
-          compact
-        />
-        <button className="button button--secondary" type="button" disabled={syncCatalog.isPending || catalogSyncTracking} onClick={() => void synchronizeCatalog()}>
-          <Icon name="refresh" size={17} /> {syncCatalog.isPending ? 'Запускаємо…' : catalogSyncTracking ? 'Синхронізуємо…' : 'Синхронізувати каталог'}
-        </button>
-        <button className="button button--secondary" type="button" disabled={!selectionId || !connectedDevices.length || parserBusy || parseSelection.isPending} onClick={() => void runSelectionParse()}>
-          <Icon name="refresh" size={17} /> Передати в парсер
-        </button>
-        <button className="button button--primary" type="button" disabled={!selectionId || publishBusy || busyDraftIds.size > 0 || publishableCount === 0} onClick={() => void runSelectionPublish()}>
-          <Icon name="upload" size={17} /> Передати готові
-        </button>
-      </div>
-    </header>
-
+  const selectionContent = selections.isError ? <section className="task-list-state task-list-state--error">
+    <Icon name="storefront" size={32} />
+    <h2>Каталог Хорошоп недоступний</h2>
+    <p>{selections.error instanceof Error ? selections.error.message : 'Підключіть магазин та виконайте синхронізацію каталогу.'}</p>
+    <Link className="button button--primary" to="/admin/integrations">Відкрити інтеграції</Link>
+  </section> : <>
     {catalogSyncIntegration && <HoroshopCatalogSyncProgress integration={catalogSyncIntegration} />}
 
     <section className="horoshop-photo-desktop">
@@ -910,7 +879,7 @@ export function HoroshopPhotoParserPage() {
       {selectionId && <button className="button button--danger button--small" type="button" onClick={() => void removeCurrentSelection()}><Icon name="delete" size={16} /> Видалити</button>}
     </section>
 
-    <HoroshopPhotoCodexPanel selectionId={selectionId} />
+    <HoroshopPhotoCodexPanel selectionId={selectionId} active={activeTab === 'selections'} />
     {displayedBatch && <BatchProgress batch={displayedBatch} />}
     {publishProgress && publishBusy && <section className="horoshop-photo-progress is-publishing">
       <header><div><strong>{publishProgress.stage === 'authenticating' ? 'Авторизація у Хорошопі' : 'Передаємо фотографії'}</strong><span>{publishProgress.currentArticle || 'Готуємо пакет'}</span></div><b>{publishProgress.percentage}%</b></header>
@@ -983,5 +952,52 @@ export function HoroshopPhotoParserPage() {
       />)}
       <TargetPager page={targetPage} pageCount={targetPageCount} total={photoTargets.length} onChange={setTargetPage} />
     </section>
-  </div>;
+  </>;
+
+  return <Tabs.Root className="horoshop-photo-page" value={activeTab} onValueChange={setActiveTab}>
+    <header className="horoshop-photo-header">
+      <div>
+        <p className="eyebrow">Каталог Хорошоп</p>
+        <h1>Фото товарів</h1>
+        <p>Створюйте вибірки, обробляйте їх десктопним парсером і передавайте перевірені фото у Хорошоп.</p>
+      </div>
+      {activeTab === 'selections' && !selections.isError && <div className="horoshop-photo-header__actions">
+        <StyledSelect
+          value={publicationMode}
+          options={[
+            { value: 'replace', label: 'Замінити наявні фото' },
+            { value: 'append', label: 'Додати до наявних фото' }
+          ]}
+          onChange={(value) => setPublicationMode(value as HoroshopPhotoPublicationMode)}
+          ariaLabel="Режим публікації фотографій"
+          compact
+        />
+        <button className="button button--secondary" type="button" disabled={syncCatalog.isPending || catalogSyncTracking} onClick={() => void synchronizeCatalog()}>
+          <Icon name="refresh" size={17} /> {syncCatalog.isPending ? 'Запускаємо…' : catalogSyncTracking ? 'Синхронізуємо…' : 'Синхронізувати каталог'}
+        </button>
+        <button className="button button--secondary" type="button" disabled={!selectionId || !connectedDevices.length || parserBusy || parseSelection.isPending} onClick={() => void runSelectionParse()}>
+          <Icon name="refresh" size={17} /> Передати в парсер
+        </button>
+        <button className="button button--primary" type="button" disabled={!selectionId || publishBusy || busyDraftIds.size > 0 || publishableCount === 0} onClick={() => void runSelectionPublish()}>
+          <Icon name="upload" size={17} /> Передати готові
+        </button>
+      </div>}
+    </header>
+
+    <Tabs.List className="horoshop-tool-tabs horoshop-photo-tabs" aria-label="Розділи інструмента фото товарів">
+      <Tabs.Tab value="selections" className={({ active }) => active ? 'is-active' : undefined}>
+        <Icon name="productSelection" size={17} /> Вибірки
+      </Tabs.Tab>
+      <Tabs.Tab value="mcp" className={({ active }) => active ? 'is-active' : undefined}>
+        <Icon name="integrations" size={17} /> Підключення MCP
+      </Tabs.Tab>
+    </Tabs.List>
+
+    <Tabs.Panel className="horoshop-photo-selections" value="selections" keepMounted>
+      {selectionContent}
+    </Tabs.Panel>
+    <Tabs.Panel className="horoshop-photo-mcp" value="mcp">
+      <HoroshopPhotoMcpSettings />
+    </Tabs.Panel>
+  </Tabs.Root>;
 }
