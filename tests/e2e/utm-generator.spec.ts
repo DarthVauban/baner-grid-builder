@@ -1,10 +1,29 @@
 import { readFile } from 'node:fs/promises';
-import { devices, expect } from '@playwright/test';
+import { devices, expect, type Page } from '@playwright/test';
 import QRCode from 'qrcode';
 import { adminTest } from './support/admin-session';
 
 const heading = 'Генератор UTM-міток';
 const route = '/tools/utm-generator';
+
+async function expectQrToEncode(page: Page, actualImage: string, link: string) {
+  const expectedQr = await QRCode.toDataURL(link, { width: 1024, margin: 4 });
+  // Compare rendered pixels since the browser and Node encode identical PNG pixels differently.
+  const samePixels = await page.evaluate(async (images) => {
+    const normalized = await Promise.all(images.map(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext('2d')?.drawImage(image, 0, 0);
+      return canvas.toDataURL();
+    }));
+    return normalized[0] === normalized[1];
+  }, [actualImage, expectedQr]);
+  expect(samePixels).toBe(true);
+}
 
 adminTest('opens from workspace tools and copies and downloads the tagged address', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -38,23 +57,49 @@ adminTest('opens from workspace tools and copies and downloads the tagged addres
   const png = await readFile(await download.path());
   const downloadedQr = `data:image/png;base64,${png.toString('base64')}`;
   await expect(preview).toHaveAttribute('src', downloadedQr);
+  await expectQrToEncode(page, downloadedQr, expectedLink);
+});
 
-  // Compare rendered pixels since the browser and Node encode identical PNG pixels differently.
-  const expectedQr = await QRCode.toDataURL(expectedLink, { width: 1024, margin: 4 });
-  const samePixels = await page.evaluate(async (images) => {
-    const normalized = await Promise.all(images.map(async (src) => {
-      const image = new Image();
-      image.src = src;
-      await image.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = image.width;
-      canvas.height = image.height;
-      canvas.getContext('2d')?.drawImage(image, 0, 0);
-      return canvas.toDataURL();
-    }));
-    return normalized[0] === normalized[1];
-  }, [downloadedQr, expectedQr]);
-  expect(samePixels).toBe(true);
+adminTest('saves a tracked QR, downloads the short link and shows guest redirects in the library', async ({ page, playwright }) => {
+  await page.goto(route);
+  const destination = 'https://example.com/poster?lang=uk&utm_source=print#offer';
+  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill('https://example.com/poster?lang=uk#offer');
+  await page.getByLabel('Джерело (utm_source)').fill('print');
+  await page.getByRole('button', { name: 'Згенерувати' }).click();
+  await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Зберегти QR-код' });
+  await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill('Тестовий QR для плаката');
+  await expect(dialog.getByRole('checkbox', { name: 'Відстежувати переходи' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Зберегти', exact: true }).click();
+
+  const detail = page.getByRole('region', { name: 'Тестовий QR для плаката' });
+  await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText(destination);
+  const trackedAddress = detail.getByLabel('Посилання для QR-коду');
+  await expect(trackedAddress).toHaveText(/\/q\/[a-f\d-]+$/u);
+  const trackingLink = (await trackedAddress.textContent()) ?? '';
+  const pngLink = detail.getByRole('link', { name: 'Завантажити PNG' });
+  await expect(pngLink).toHaveAttribute('download', /^utm-qr-[a-f\d]+\.png$/u);
+  await expectQrToEncode(page, await pngLink.getAttribute('href') ?? '', trackingLink);
+
+  const stats = page.getByRole('region', { name: 'Статистика переходів' });
+  await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 0');
+  const guest = await playwright.request.newContext();
+  try {
+    const redirect = await guest.get(trackingLink, { maxRedirects: 0 });
+    expect(redirect.status()).toBe(302);
+    expect(redirect.headers().location).toBe(destination);
+  } finally {
+    await guest.dispose();
+  }
+
+  await stats.getByRole('button', { name: 'Оновити' }).click();
+  await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 1');
+  await expect(stats.getByRole('row').nth(1).getByRole('cell').last()).toHaveText('1');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Тестовий QR для плаката' })).toBeVisible();
+  await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 1');
+  await page.getByRole('textbox', { name: 'Пошук QR-кодів' }).fill('для плаката');
+  await expect(page.getByRole('button', { name: /Тестовий QR для плаката/ })).toBeVisible();
 });
 
 adminTest.describe('on mobile', () => {
@@ -86,5 +131,22 @@ adminTest.describe('on mobile', () => {
     await expect(page.getByLabel('Вміст (utm_content)')).toHaveValue('');
     await expect(page.getByRole('button', { name: 'Скопіювати' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Завантажити PNG' })).toBeDisabled();
+  });
+
+  adminTest('saves a direct PNG in the responsive library', async ({ page }) => {
+    await page.goto(route);
+    await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill('https://example.com');
+    await page.getByLabel('Вміст (utm_content)').fill('leaflet');
+    await page.getByRole('button', { name: 'Згенерувати' }).click();
+    await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Зберегти QR-код' });
+    await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill('Тестовий прямий QR');
+    await dialog.getByRole('checkbox', { name: 'Відстежувати переходи' }).uncheck();
+    await dialog.getByRole('button', { name: 'Зберегти', exact: true }).click();
+    const detail = page.getByRole('region', { name: 'Тестовий прямий QR' });
+    await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText('https://example.com/?utm_content=leaflet');
+    await expect(detail.getByRole('link', { name: 'Завантажити PNG' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Статистика переходів' })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
   });
 });

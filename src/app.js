@@ -50,6 +50,7 @@ import promoCodeRoutes from './modules/promo-codes/promo-code.routes.js';
 import siteThemeRoutes from './modules/site-themes/site-theme.routes.js';
 import publicSiteThemeRoutes from './modules/site-themes/site-theme.public.routes.js';
 import productSelectionRoutes from './modules/product-selections/product-selection.routes.js';
+import utmQrRoutes, { publicUtmQrRoutes } from './modules/utm-qr/utm-qr.routes.js';
 import publicProductSelectionRoutes from './modules/product-selections/product-selection.public.routes.js';
 import { campaignRoutes, publicCampaignRoutes } from './modules/product-selections/campaign.routes.js';
 import horoshopCatalogMenuRoutes from './modules/horoshop-catalog-menu/catalog-menu.routes.js';
@@ -181,6 +182,7 @@ app.use(asyncHandler(async (req, res, next) => {
 
 // Isolated server-to-server transport: no credentialed CORS or global JSON parser.
 app.use('/api/integrations/smart-search', cookieParser(), smartSearchSsoRoutes);
+app.use('/q', publicUtmQrRoutes);
 
 if (env.APP_ORIGIN) {
   app.use((req, res, next) => {
@@ -257,6 +259,7 @@ app.use('/api/popup-banners', popupBannerRoutes);
 app.use('/api/promo-codes', promoCodeRoutes);
 app.use('/api/site-themes', siteThemeRoutes);
 app.use('/api/product-selections', productSelectionRoutes);
+app.use('/api/utm-qr', utmQrRoutes);
 app.use('/api/thematic-campaigns', campaignRoutes);
 app.use('/api/horoshop-catalog-menu', horoshopCatalogMenuRoutes);
 app.use('/api/horoshop-cart-theme', horoshopCartThemeRoutes);
