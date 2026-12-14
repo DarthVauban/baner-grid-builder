@@ -74,21 +74,31 @@ for (const surface of storefronts) {
         await expect(page.getByText(originalLabel)).toBeVisible();
         await page.locator('#stock').evaluate((node) => node.setAttribute('href', 'https://schema.org/OutOfStock'));
 
+        const embed = page.locator('iframe[title="Онлайн-підтримка"]');
         const chat = page.frameLocator('iframe[title="Онлайн-підтримка"]');
         await chat.getByRole('button', { name: 'Відкрити онлайн-підтримку' }).click();
         await expect(chat.getByPlaceholder('Напишіть повідомлення…')).toBeVisible();
         await expect(chat.getByRole('heading', { name: 'Запит про наявність' })).toHaveCount(0);
         await chat.getByRole('button', { name: 'Згорнути чат' }).click();
+        await expect(embed).toHaveCSS('width', '76px');
         await openSurvey.click();
         await expect(chat.getByRole('heading', { name: 'Запит про наявність' })).toBeVisible();
+        if (isMobile) {
+          await expect(embed).toHaveCSS('width', `${viewport.width}px`);
+          await expect(embed).toHaveCSS('height', `${viewport.height}px`);
+          await expect(embed).toHaveCSS('transition-duration', '0s');
+        }
         const custom = chat.getByRole('textbox', { name: 'Свій варіант' });
         await expect(custom).toHaveCount(2);
-        const single = chat.getByRole('radio', { name: 'Дата надходження' });
-        await single.check();
+        async function chooseAnswer(role: 'radio' | 'checkbox', name: string) {
+          await chat.getByText(name, { exact: true }).click();
+          await expect(chat.getByRole(role, { name })).toBeChecked();
+        }
+        await chooseAnswer('radio', 'Дата надходження');
         await custom.nth(0).fill('Чи можна забронювати?');
-        await expect(single).not.toBeChecked();
-        await chat.getByRole('checkbox', { name: 'Інший колір' }).check();
-        await chat.getByRole('checkbox', { name: 'Інша пам’ять' }).check();
+        await expect(chat.getByRole('radio', { name: 'Дата надходження' })).not.toBeChecked();
+        await chooseAnswer('checkbox', 'Інший колір');
+        await chooseAnswer('checkbox', 'Інша пам’ять');
         await custom.nth(1).fill('До 6000 грн');
         await chat.getByRole('button', { name: 'Надіслати менеджеру' }).click();
         await expect(chat.locator('.support-availability-card').getByText('Чи можна забронювати?', { exact: false })).toBeVisible();

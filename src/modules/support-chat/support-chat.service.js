@@ -227,6 +227,7 @@ export function supportWidgetEmbedScript(origin) {
   let open = false;
   const widgetOrigin = ${JSON.stringify(origin)};
   const safePage = ${normalizeSupportPageUrl.toString()};
+  const frameTransition = 'width 180ms ease, height 180ms ease, right 180ms ease, bottom 180ms ease';
   const frame = document.createElement('iframe');
   const widgetUrl = new URL('/support-chat/widget', widgetOrigin);
   if (siteId) widgetUrl.searchParams.set('site', siteId);
@@ -244,7 +245,7 @@ export function supportWidgetEmbedScript(origin) {
   frame.style.border = '0';
   frame.style.background = 'transparent';
   frame.style.colorScheme = 'light';
-  frame.style.transition = 'width 180ms ease, height 180ms ease, right 180ms ease, bottom 180ms ease';
+  frame.style.transition = frameTransition;
   frame.setAttribute('allow', 'clipboard-write');
   (document.body || document.documentElement).appendChild(frame);
   const setAvailabilityReady = (${installHoroshopAvailabilityButton.toString()})(window, (product) => {
@@ -255,6 +256,7 @@ export function supportWidgetEmbedScript(origin) {
   floatingLayout.subscribe((bottomInset) => {
     const smallScreen = window.matchMedia('(max-width: 600px)').matches;
     const mobile = open && smallScreen;
+    frame.style.transition = mobile ? 'none' : frameTransition;
     frame.style.right = mobile ? '0' : '16px';
     frame.style.bottom = mobile ? '0' : open ? '16px' : bottomInset > 0 ? bottomInset + 'px'
       : smallScreen ? 'calc(16px + env(safe-area-inset-bottom, 0px))' : '16px';
