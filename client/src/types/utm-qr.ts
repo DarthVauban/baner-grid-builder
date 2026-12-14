@@ -3,7 +3,6 @@ export interface UtmQrCode {
   title: string;
   destinationUrl: string;
   trackingEnabled: boolean;
-  trackingUrl: string | null;
   totalVisits: number;
   createdAt: string;
 }
@@ -14,7 +13,7 @@ export interface UtmQrLibraryPage {
 }
 
 export interface UtmQrStats extends UtmQrCode {
-  trackingStoreOrigin: string | null;
+  trackingUrl: string | null;
   daily: Array<{ date: string; visits: number }>;
 }
 

@@ -22,15 +22,16 @@ const admin = request.agent(app);
 const member = request.agent(app);
 const visitor = request(app);
 const endpoint = '/api/utm-qr';
-const testDomain = 'test-shop.example.test';
-const mainDomain = 'shop.example.test';
-const destinationUrl = 'https://shop.example.test/products?color=black&utm_source=print#details';
+const destinationOrigin = 'https://shop.example.test';
+const destinationUrl = `${destinationOrigin}/products?color=black&utm_source=print#details`;
+const probedDomains = [];
 let memberId;
 
 before(async () => {
   mock.method(HoroshopClient.prototype, 'headStorePath', async function (path, headers) {
     assert.equal(path, '/q/_mt-qr-check');
-    if (![testDomain, mainDomain].includes(this.storeDomain)) {
+    probedDomains.push(this.storeDomain);
+    if (this.baseUrl.origin !== destinationOrigin) {
       return new Response(null, { status: 204, headers: { 'X-MT-QR-Proof': 'other-deployment' } });
     }
     const proof = await visitor.head(path).set(headers).expect(204);
@@ -55,31 +56,26 @@ after(async () => {
   await pool.end();
 });
 
-test('tracked codes redirect guests to the exact destination and summarize visits by date', async () => {
+test('tracked QR codes use the entered origin without a connected store and retain their visits', async () => {
   const input = { requestId: randomUUID(), title: 'Winter promotion', destinationUrl, trackVisits: true };
   await visitor.post(endpoint).send(input).expect(401);
   await member.get(endpoint).expect(403);
-  const missingStore = await admin.post(endpoint).send(input).expect(409);
-  assert.equal(missingStore.body.error.code, 'QR_STORE_NOT_CONNECTED');
-  await pool.query(
-    'INSERT INTO search_horoshop_connections (store_domain, encrypted_credentials) VALUES ($1, $2)',
-    ['unrouted-shop.example.test', 'fixture']
-  );
-  const wrongUpstream = await admin.post(endpoint).send(input).expect(409);
-  assert.equal(wrongUpstream.body.error.code, 'QR_STORE_ROUTE_UNAVAILABLE');
-  await pool.query('UPDATE search_horoshop_connections SET store_domain = $1', [testDomain]);
   await admin.post(endpoint).send({ ...input, destinationUrl: `${process.env.APP_ORIGIN}/tools` }).expect(422);
 
   const created = await admin.post(endpoint).send(input).expect(201);
   const qr = created.body.data;
-  assert.equal(qr.trackingUrl, `https://${testDomain}/q/${qr.id}`);
+  assert.equal(qr.destinationUrl, destinationUrl);
   assert.equal(qr.trackingEnabled, true);
   assert.equal(qr.totalVisits, 0);
+  assert.deepEqual(probedDomains, []);
   const retry = await admin.post(endpoint).send(input).expect(201);
   assert.equal(retry.body.data.id, qr.id);
   await admin.post(endpoint).send({ ...input, title: 'Different request' }).expect(409);
 
-  const redirectPath = new URL(qr.trackingUrl).pathname;
+  const trackingUrl = `${destinationOrigin}/q/${qr.id}`;
+  const initialDetail = (await admin.get(`${endpoint}/${qr.id}`).expect(200)).body.data;
+  assert.equal(initialDetail.trackingUrl, trackingUrl);
+  const redirectPath = new URL(trackingUrl).pathname;
   await visitor.head(redirectPath).expect(302).expect('Location', destinationUrl);
   await visitor.get(redirectPath).set('Sec-Purpose', 'prefetch;prerender').expect(302);
   await visitor.get(redirectPath).set('User-Agent', 'Twitterbot/1.0').expect(302);
@@ -98,12 +94,16 @@ test('tracked codes redirect guests to the exact destination and summarize visit
   assert.match(detail.daily.at(-1).date, /^\d{4}-\d{2}-\d{2}$/u);
   assert.equal(detail.totalVisits, 7);
 
-  // QR codes created before storefront routing keep their ID and statistics.
+  // Old records and an unrelated integration cannot override the destination in the generator.
   await pool.query('UPDATE utm_qr_codes SET tracking_origin = $1 WHERE id = $2', [process.env.APP_ORIGIN, qr.id]);
-  await pool.query('UPDATE search_horoshop_connections SET store_domain = $1', [mainDomain]);
+  await pool.query(
+    'INSERT INTO search_horoshop_connections (store_domain, encrypted_credentials) VALUES ($1, $2)',
+    ['connected-shop.example.test', 'fixture']
+  );
   const reissued = (await admin.get(`${endpoint}/${qr.id}`).expect(200)).body.data;
-  assert.equal(reissued.trackingUrl, `https://${mainDomain}/q/${qr.id}`);
+  assert.equal(reissued.trackingUrl, trackingUrl);
   assert.equal(reissued.totalVisits, 7);
+  assert.deepEqual(probedDomains, ['shop.example.test']);
 
   const library = (await admin.get(endpoint).query({ search: 'winter' }).expect(200)).body.data;
   assert.deepEqual(library.items.map(({ id, totalVisits }) => ({ id, totalVisits })), [{ id: qr.id, totalVisits: 7 }]);
@@ -112,12 +112,19 @@ test('tracked codes redirect guests to the exact destination and summarize visit
   await member.get(`${endpoint}/${qr.id}`).expect(404);
   const otherLibrary = (await member.get(endpoint).expect(200)).body.data;
   assert.equal(otherLibrary.items.length, 0);
+});
 
-  await pool.query('DELETE FROM search_horoshop_connections');
-  const unavailable = (await admin.get(`${endpoint}/${qr.id}`).expect(200)).body.data;
+test('an unverified route allows saving and leaves the exact destination available', async () => {
+  const destination = 'https://unrouted-shop.example.test/catalog?utm_medium=qr&utm_source=print#offer';
+  const saved = await admin.post(endpoint).send({
+    requestId: randomUUID(), title: 'Unrouted QR', destinationUrl: destination, trackVisits: true
+  }).expect(201);
+  const unavailable = (await admin.get(`${endpoint}/${saved.body.data.id}`).expect(200)).body.data;
   assert.equal(unavailable.trackingEnabled, true);
   assert.equal(unavailable.trackingUrl, null);
-  assert.equal(unavailable.totalVisits, 7);
+  assert.equal(unavailable.destinationUrl, destination);
+  assert.equal(unavailable.totalVisits, 0);
+  assert.equal(probedDomains.at(-1), 'unrouted-shop.example.test');
 });
 
 test('direct codes are saved without a redirect and invalid destinations are rejected', async () => {
@@ -126,9 +133,9 @@ test('direct codes are saved without a redirect and invalid destinations are rej
   const qr = response.body.data;
   assert.equal(qr.destinationUrl, destinationUrl);
   assert.equal(qr.trackingEnabled, false);
-  assert.equal(qr.trackingUrl, null);
   await visitor.get(`/q/${qr.id}`).expect(404);
   const detail = (await admin.get(`${endpoint}/${qr.id}`).expect(200)).body.data;
+  assert.equal(detail.trackingUrl, null);
   assert.deepEqual(detail.daily, []);
 
   await admin.post(endpoint).send({ ...input, requestId: randomUUID(), destinationUrl: 'javascript:alert(1)' }).expect(422);

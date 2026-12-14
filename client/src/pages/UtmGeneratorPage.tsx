@@ -96,7 +96,7 @@ export function UtmGeneratorPage() {
       requestId: crypto.randomUUID(),
       title: new URL(link).searchParams.get('utm_campaign')?.slice(0, 120) ?? '',
       destinationUrl: link,
-      trackVisits: true
+      trackVisits: false
     });
   }
 
@@ -207,7 +207,7 @@ export function UtmGeneratorPage() {
         <span>Відстежувати переходи</span>
       </label>
       <p id="utm-qr-tracking-hint" className="utm-qr-save__hint">
-        Завантажте PNG із бібліотеки після збереження. QR-код із відстеженням відкриватиметься через домен підключеного магазину Хорошоп.
+        Прямий QR-код відкриває введену адресу з UTM-мітками. Для відстеження потрібен маршрут /q/… на домені цієї адреси.
       </p>
       {save.isError && <p className="form-message form-message--error" role="alert">{save.error.message}</p>}
     </ModalDialog>}

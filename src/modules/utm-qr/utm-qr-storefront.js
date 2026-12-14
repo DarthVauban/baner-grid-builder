@@ -1,8 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { env } from '../../config/env.js';
-import { query } from '../../db/pool.js';
-import { AppError } from '../../lib/app-error.js';
-import { HoroshopClient, normalizeHoroshopStoreDomain } from '../search/horoshop/horoshop.client.js';
+import { HoroshopClient } from '../search/horoshop/horoshop.client.js';
 
 export const qrRouteCheckPath = '/_mt-qr-check';
 export const qrChallengeHeader = 'X-MT-QR-Challenge';
@@ -21,20 +19,6 @@ export function qrProxyProof(challenge) {
   return createHmac('sha256', env.JWT_SECRET).update(`utm-qr-route-v1:${workspaceOrigin}:${challenge}`).digest('hex');
 }
 
-async function connectedStoreOrigin() {
-  const { rows } = await query(
-    `SELECT store_domain FROM search_horoshop_connections
-     WHERE singleton = TRUE AND status IN ('connected', 'syncing', 'error')`
-  );
-  if (!rows[0]?.store_domain) return null;
-  try {
-    const origin = normalizeHoroshopStoreDomain(rows[0].store_domain).origin;
-    return isQrWorkspaceUrl(origin) ? null : origin;
-  } catch {
-    return null;
-  }
-}
-
 async function probeQrRoute(origin) {
   const challenge = randomUUID();
   try {
@@ -48,7 +32,8 @@ async function probeQrRoute(origin) {
   }
 }
 
-async function routeIsReady(origin) {
+export async function isQrTrackingRouteReady(origin) {
+  if (!origin.startsWith('https://') || isQrWorkspaceUrl(origin)) return false;
   if (lastProbe?.origin === origin && lastProbe.expiresAt > Date.now()) return lastProbe.result;
 
   const entry = { origin, expiresAt: Infinity, result: probeQrRoute(origin) };
@@ -56,21 +41,4 @@ async function routeIsReady(origin) {
   const ready = await entry.result;
   entry.expiresAt = Date.now() + (ready ? 60_000 : 15_000);
   return ready;
-}
-
-export async function getQrStorefront({ required = false } = {}) {
-  const origin = await connectedStoreOrigin();
-  if (!origin) {
-    if (required) throw new AppError(409, 'QR_STORE_NOT_CONNECTED', 'Для QR-кодів із відстеженням підключіть магазин Хорошоп.');
-    return { origin: null, ready: false };
-  }
-
-  const ready = await routeIsReady(origin);
-  if (required && !ready) {
-    throw new AppError(409, 'QR_STORE_ROUTE_UNAVAILABLE', `Маршрут /q/… на домені ${new URL(origin).hostname} ще не підключено до цього робочого простору.`);
-  }
-  if (required && origin !== await connectedStoreOrigin()) {
-    throw new AppError(409, 'QR_STORE_CHANGED', 'Підключений магазин змінився. Повторіть збереження.');
-  }
-  return { origin, ready };
 }

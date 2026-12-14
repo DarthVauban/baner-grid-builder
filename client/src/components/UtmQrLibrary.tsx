@@ -94,17 +94,14 @@ export function UtmQrLibrary({ selectedId, onSelect, onGenerate, onCopy }: UtmQr
             <span>Посилання для QR-коду</span>
             <output className="code-output utm-generator__link" aria-label="Посилання для QR-коду" tabIndex={0}>{code.trackingUrl}</output>
           </div>}
-          {code.trackingEnabled && !code.trackingUrl
-            ? <p className="form-message form-message--error" role="status">
-              {code.trackingStoreOrigin
-                ? `Завантаження QR-коду стане доступним, коли маршрут /q/… на домені ${new URL(code.trackingStoreOrigin).hostname} підключиться до цього робочого простору.`
-                : 'Для завантаження QR-коду з відстеженням підключіть магазин Хорошоп.'}
-            </p>
-            : <UtmQrPreview address={code.trackingUrl ?? code.destinationUrl} filename={`utm-qr-${code.id.slice(0, 8)}.png`}>
-              <button className="button button--secondary" type="button" onClick={() => onCopy(code.trackingUrl ?? code.destinationUrl)}>
-                <Icon name="copy" size={17} /> Скопіювати посилання
-              </button>
-            </UtmQrPreview>}
+          {code.trackingEnabled && !code.trackingUrl && <p className="utm-qr-save__hint" role="status">
+            Маршрут /q/… на домені введеного посилання ще не підтверджено. QR-код нижче відкриває кінцеву адресу напряму.
+          </p>}
+          <UtmQrPreview address={code.trackingUrl ?? code.destinationUrl} filename={`utm-qr-${code.id.slice(0, 8)}.png`}>
+            <button className="button button--secondary" type="button" onClick={() => onCopy(code.trackingUrl ?? code.destinationUrl)}>
+              <Icon name="copy" size={17} /> Скопіювати посилання
+            </button>
+          </UtmQrPreview>
         </div>
       </section>}
       {code?.trackingEnabled && <section className="tool-panel" aria-labelledby="utm-qr-visits-heading">
