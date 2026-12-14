@@ -207,7 +207,9 @@ export function UtmGeneratorPage() {
         <span>Відстежувати переходи</span>
       </label>
       <p id="utm-qr-tracking-hint" className="utm-qr-save__hint">
-        Прямий QR-код відкриває введену адресу з UTM-мітками. Для відстеження потрібен маршрут /q/… на домені цієї адреси.
+        {draft.trackVisits
+          ? 'QR-код використовує коротку адресу робочого простору. Після відкриття лічильник зарахує перехід і відкриє введене посилання з UTM-мітками.'
+          : 'Прямий QR-код відкриває введену адресу з UTM-мітками.'}
       </p>
       {save.isError && <p className="form-message form-message--error" role="alert">{save.error.message}</p>}
     </ModalDialog>}

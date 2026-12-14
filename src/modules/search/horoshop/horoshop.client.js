@@ -263,21 +263,6 @@ export class HoroshopClient {
     return this.baseUrl.hostname;
   }
 
-  async headStorePath(path, headers) {
-    const endpoint = new URL(path, this.baseUrl);
-    if (endpoint.origin !== this.baseUrl.origin) throw new HoroshopApiError('invalid_store_path');
-    if (this.lookupImplementation && isIP(this.hostname) === 0) {
-      const addresses = await this.lookupImplementation(this.hostname);
-      if (!addresses.length || addresses.some((entry) => !publicNetworkAddress(entry.address))) throw unsafeResolutionError();
-    }
-    return this.fetchImplementation(endpoint, {
-      method: 'HEAD',
-      headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(Math.min(this.timeoutMilliseconds, 4500))
-    });
-  }
-
   async authenticate(login, password) {
     const response = await this.post('auth', { login, password });
     const source = response !== null && typeof response === 'object' ? response : {};

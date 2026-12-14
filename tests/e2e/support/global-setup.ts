@@ -36,12 +36,10 @@ export default async function globalSetup() {
   await userModule.ensureBootstrapAdmin();
   const { createFeedFixtureApplication } = await import('./horoshop-feeds-fixture.js');
   const { withZeroBlockFixture } = await import('./zero-block-fixture.js');
-  const { createQrStorefrontFixtureApplication } = await import('./utm-qr-fixture.js');
   const fixture = createFeedFixtureApplication(appModule.default);
-  const qrFixture = createQrStorefrontFixtureApplication(withZeroBlockFixture(fixture.app));
 
   const server = await new Promise<Server>((resolve, reject) => {
-    const instance = qrFixture.app.listen(port, () => resolve(instance));
+    const instance = withZeroBlockFixture(fixture.app).listen(port, () => resolve(instance));
     instance.once('error', reject);
   });
 
@@ -51,7 +49,6 @@ export default async function globalSetup() {
     });
     await poolModule.pool.end();
     fixture.restore();
-    qrFixture.restore();
     await rm(mediaDir, { recursive: true, force: true });
   };
 }

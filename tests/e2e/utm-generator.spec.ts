@@ -60,10 +60,10 @@ adminTest('opens from workspace tools and copies and downloads the tagged addres
   await expectQrToEncode(page, downloadedQr, expectedLink);
 });
 
-adminTest('saves a tracked QR, downloads the short link and shows guest redirects in the library', async ({ page, playwright }) => {
+adminTest('saves a tracked QR on the workspace and shows guest redirects in the library', async ({ page, playwright }) => {
   await page.goto(route);
-  const destination = 'https://qr-storefront.example.test/poster?lang=uk&utm_source=print#offer';
-  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill('https://qr-storefront.example.test/poster?lang=uk#offer');
+  const destination = 'https://example.com/poster?lang=uk&utm_source=print#offer';
+  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill('https://example.com/poster?lang=uk#offer');
   await page.getByLabel('Джерело (utm_source)').fill('print');
   await page.getByRole('button', { name: 'Згенерувати' }).click();
   await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
@@ -75,20 +75,18 @@ adminTest('saves a tracked QR, downloads the short link and shows guest redirect
   const detail = page.getByRole('region', { name: 'Тестовий QR для плаката' });
   await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText(destination);
   const trackedAddress = detail.getByLabel('Посилання для QR-коду');
-  await expect(trackedAddress).toHaveText(/^https:\/\/qr-storefront\.example\.test\/q\/[a-f\d-]+$/u);
+  await expect(trackedAddress).toHaveText(/\/q\/[a-f\d-]+$/u);
   const trackingLink = (await trackedAddress.textContent()) ?? '';
+  expect(new URL(trackingLink).origin).toBe(new URL(page.url()).origin);
   const pngLink = detail.getByRole('link', { name: 'Завантажити PNG' });
   await expect(pngLink).toHaveAttribute('download', /^utm-qr-[a-f\d]+\.png$/u);
   await expectQrToEncode(page, await pngLink.getAttribute('href') ?? '', trackingLink);
 
   const stats = page.getByRole('region', { name: 'Статистика переходів' });
   await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 0');
-  const guest = await playwright.request.newContext({ baseURL: new URL(page.url()).origin });
+  const guest = await playwright.request.newContext();
   try {
-    const publicAddress = new URL(trackingLink);
-    const redirect = await guest.get(publicAddress.pathname, {
-      headers: { Host: publicAddress.host }, maxRedirects: 0
-    });
+    const redirect = await guest.get(trackingLink, { maxRedirects: 0 });
     expect(redirect.status()).toBe(302);
     expect(redirect.headers().location).toBe(destination);
   } finally {
@@ -103,28 +101,6 @@ adminTest('saves a tracked QR, downloads the short link and shows guest redirect
   await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 1');
   await page.getByRole('textbox', { name: 'Пошук QR-кодів' }).fill('для плаката');
   await expect(page.getByRole('button', { name: /Тестовий QR для плаката/ })).toBeVisible();
-});
-
-adminTest('saves the exact entered URL as a direct PNG when tracking routing is unavailable', async ({ page }) => {
-  await page.goto(route);
-  const address = 'https://qr-unrouted.example.test/products?color=black';
-  const expected = `${address}&utm_source=print`;
-  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill(address);
-  await page.getByLabel('Джерело (utm_source)').fill('print');
-  await page.getByRole('button', { name: 'Згенерувати' }).click();
-  await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Зберегти QR-код' });
-  await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill('QR без проксі');
-  await dialog.getByRole('checkbox', { name: 'Відстежувати переходи' }).check();
-  await dialog.getByRole('button', { name: 'Зберегти', exact: true }).click();
-
-  const detail = page.getByRole('region', { name: 'QR без проксі' });
-  await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText(expected);
-  await expect(detail.getByLabel('Посилання для QR-коду')).toHaveCount(0);
-  await expect(detail.getByRole('status').filter({ hasText: 'QR-код нижче' })).toBeVisible();
-  const download = detail.getByRole('link', { name: 'Завантажити PNG' });
-  await expect(download).toBeVisible();
-  await expectQrToEncode(page, (await download.getAttribute('href')) ?? '', expected);
 });
 
 adminTest.describe('on mobile', () => {

@@ -4,8 +4,7 @@ import { asyncHandler } from '../../lib/async-handler.js';
 import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
-import { createUtmQrCode, getUtmQrCode, getUtmQrDestination, listUtmQrCodes, recordUtmQrVisit } from './utm-qr.service.js';
-import { isQrWorkspaceUrl, qrChallengeHeader, qrProofHeader, qrProxyProof, qrRedirectHeader, qrRouteCheckPath } from './utm-qr-storefront.js';
+import { createUtmQrCode, getUtmQrCode, getUtmQrDestination, isQrWorkspaceUrl, listUtmQrCodes, recordUtmQrVisit } from './utm-qr.service.js';
 
 const router = Router();
 export const publicUtmQrRoutes = Router();
@@ -68,17 +67,13 @@ const redirect = asyncHandler(async (req, res) => {
       console.error(JSON.stringify({ event: 'utm_qr_visit_write_failed', code: error.code }));
     }
   }
-  res.set(qrRedirectHeader, '1').redirect(302, destination);
+  // Existing storefront proxies use this header for QR codes issued before the switch.
+  res.set('X-MT-QR-Redirect', '1').redirect(302, destination);
 });
 
 publicUtmQrRoutes.use(noStore, (req, res, next) => {
   res.set('Referrer-Policy', 'no-referrer');
   next();
-});
-publicUtmQrRoutes.head(qrRouteCheckPath, (req, res) => {
-  const challenge = idSchema.safeParse(req.get(qrChallengeHeader));
-  if (!challenge.success) return res.status(404).end();
-  res.set(qrProofHeader, qrProxyProof(challenge.data)).status(204).end();
 });
 publicUtmQrRoutes.route('/:id').head(redirect).get(redirect);
 publicUtmQrRoutes.use((req, res) => res.status(404).type('text').send('QR-код не знайдено.'));

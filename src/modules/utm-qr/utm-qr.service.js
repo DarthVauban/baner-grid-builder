@@ -1,18 +1,27 @@
 import QRCode from 'qrcode';
+import { env } from '../../config/env.js';
 import { query } from '../../db/pool.js';
 import { AppError } from '../../lib/app-error.js';
-import { isQrTrackingRouteReady, isQrWorkspaceUrl } from './utm-qr-storefront.js';
 
+const workspaceOrigin = new URL(env.APP_ORIGIN || env.mobilePublicOrigin).origin;
+const workspaceHostname = new URL(workspaceOrigin).hostname;
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv', dateStyle: 'short' });
 const pageSize = 20;
 const statsDays = 30;
 
+export function isQrWorkspaceUrl(value) {
+  return new URL(value).hostname === workspaceHostname;
+}
+
 function serialize(row, totalVisits = 0) {
+  // Older tracked records may contain a storefront origin. Reissue their links with the same ID.
+  const trackingEnabled = Boolean(row.tracking_origin);
   return {
     id: row.id,
     title: row.title,
     destinationUrl: row.destination_url,
-    trackingEnabled: Boolean(row.tracking_origin),
+    trackingEnabled,
+    trackingUrl: trackingEnabled ? new URL(`/q/${row.id}`, workspaceOrigin).href : null,
     totalVisits,
     createdAt: row.created_at
   };
@@ -30,7 +39,7 @@ export async function createUtmQrCode(ownerId, { requestId, title, destinationUr
   if (trackVisits && isQrWorkspaceUrl(destinationUrl)) {
     throw new AppError(422, 'QR_WORKSPACE_DESTINATION', 'Для QR-коду з відстеженням вкажіть публічну адресу призначення.');
   }
-  const trackingOrigin = trackVisits ? new URL(destinationUrl).origin : null;
+  const trackingOrigin = trackVisits ? workspaceOrigin : null;
   if (!trackVisits) validateDirectQr(destinationUrl);
 
   const inserted = await query(
@@ -94,26 +103,20 @@ export async function getUtmQrCode(ownerId, id) {
   const result = await query('SELECT * FROM utm_qr_codes WHERE owner_id = $1 AND id = $2', [ownerId, id]);
   const row = result.rows[0];
   if (!row) throw new AppError(404, 'QR_CODE_NOT_FOUND', 'QR-код не знайдено.');
-  if (!row.tracking_origin) return { ...serialize(row), trackingUrl: null, daily: [] };
+  if (!row.tracking_origin) return { ...serialize(row), daily: [] };
 
-  // Older records may still store the former workspace or integration origin.
-  const origin = new URL(row.destination_url).origin;
   const days = recentDays();
-  const [visits, trackingReady] = await Promise.all([
-    query(
-      `SELECT to_char(day::timestamptz, 'YYYY-MM-DD') AS day, visit_count
-       FROM utm_qr_daily_visits WHERE qr_code_id = $1 AND day >= $2::date
-       UNION ALL
-       SELECT NULL::text AS day, COALESCE(SUM(visit_count), 0) AS visit_count
-       FROM utm_qr_daily_visits WHERE qr_code_id = $1`,
-      [id, days[0]]
-    ),
-    isQrTrackingRouteReady(origin)
-  ]);
+  const visits = await query(
+    `SELECT to_char(day::timestamptz, 'YYYY-MM-DD') AS day, visit_count
+     FROM utm_qr_daily_visits WHERE qr_code_id = $1 AND day >= $2::date
+     UNION ALL
+     SELECT NULL::text AS day, COALESCE(SUM(visit_count), 0) AS visit_count
+     FROM utm_qr_daily_visits WHERE qr_code_id = $1`,
+    [id, days[0]]
+  );
   const counts = new Map(visits.rows.map(({ day, visit_count: count }) => [day?.slice(0, 10) ?? null, Number(count)]));
   return {
     ...serialize(row, counts.get(null)),
-    trackingUrl: trackingReady ? new URL(`/q/${row.id}`, origin).href : null,
     daily: days.map((date) => ({ date, visits: counts.get(date) ?? 0 }))
   };
 }

@@ -94,9 +94,6 @@ export function UtmQrLibrary({ selectedId, onSelect, onGenerate, onCopy }: UtmQr
             <span>Посилання для QR-коду</span>
             <output className="code-output utm-generator__link" aria-label="Посилання для QR-коду" tabIndex={0}>{code.trackingUrl}</output>
           </div>}
-          {code.trackingEnabled && !code.trackingUrl && <p className="utm-qr-save__hint" role="status">
-            Маршрут /q/… на домені введеного посилання ще не підтверджено. QR-код нижче відкриває кінцеву адресу напряму.
-          </p>}
           <UtmQrPreview address={code.trackingUrl ?? code.destinationUrl} filename={`utm-qr-${code.id.slice(0, 8)}.png`}>
             <button className="button button--secondary" type="button" onClick={() => onCopy(code.trackingUrl ?? code.destinationUrl)}>
               <Icon name="copy" size={17} /> Скопіювати посилання
