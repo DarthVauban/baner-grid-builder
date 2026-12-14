@@ -50,7 +50,7 @@ import promoCodeRoutes from './modules/promo-codes/promo-code.routes.js';
 import siteThemeRoutes from './modules/site-themes/site-theme.routes.js';
 import publicSiteThemeRoutes from './modules/site-themes/site-theme.public.routes.js';
 import productSelectionRoutes from './modules/product-selections/product-selection.routes.js';
-import utmQrRoutes, { publicUtmQrRoutes } from './modules/utm-qr/utm-qr.routes.js';
+import utmQrRoutes, { publicUtmQrApiRoutes, publicUtmQrRoutes } from './modules/utm-qr/utm-qr.routes.js';
 import publicProductSelectionRoutes from './modules/product-selections/product-selection.public.routes.js';
 import { campaignRoutes, publicCampaignRoutes } from './modules/product-selections/campaign.routes.js';
 import horoshopCatalogMenuRoutes from './modules/horoshop-catalog-menu/catalog-menu.routes.js';
@@ -200,6 +200,7 @@ if (env.APP_ORIGIN) {
     if (req.path.startsWith('/api/public/horoshop-cart-theme')) return next();
     if (req.path.startsWith('/api/public/horoshop-checkout-telegram')) return next();
     if (req.path.startsWith('/api/public/horoshop-widgets')) return next();
+    if (req.path.startsWith('/api/public/utm-qr')) return next();
     if (req.path.startsWith('/api/storefront')) return next();
     return cors({ origin: env.APP_ORIGIN, credentials: true })(req, res, next);
   });
@@ -295,6 +296,7 @@ app.use('/api/public/horoshop-title-labels', publicEmbedCors, publicHoroshopTitl
 app.use('/api/public/horoshop-checkout-telegram', publicEmbedCors, publicHoroshopCheckoutTelegramRoutes);
 app.use('/api/horoshop-widgets', horoshopWidgetReleaseRoutes);
 app.use('/api/public/horoshop-widgets', publicEmbedCors, publicHoroshopWidgetRoutes);
+app.use('/api/public/utm-qr', publicEmbedCors, publicUtmQrApiRoutes);
 app.use('/api', notFoundHandler);
 
 app.use('/media/catalog', express.static(catalogMediaDir, {

@@ -1,12 +1,16 @@
 import { useDeferredValue, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useConfirmDialog } from '../dialogs/ConfirmDialogContext';
 import { api } from '../lib/api';
+import { useToast } from '../toast/ToastContext';
+import type { UtmQrCode } from '../types/utm-qr';
 import { Icon } from './Icon';
 import { UtmQrPreview } from './UtmQrPreview';
 
 interface UtmQrLibraryProps {
   selectedId: string;
   onSelect: (id: string) => void;
+  onDeleted: (id: string) => void;
   onGenerate: () => void;
   onCopy: (link: string) => void;
 }
@@ -14,7 +18,10 @@ interface UtmQrLibraryProps {
 const numberFormat = new Intl.NumberFormat('uk-UA');
 const dateFormat = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'medium', timeZone: 'Europe/Kyiv' });
 
-export function UtmQrLibrary({ selectedId, onSelect, onGenerate, onCopy }: UtmQrLibraryProps) {
+export function UtmQrLibrary({ selectedId, onSelect, onDeleted, onGenerate, onCopy }: UtmQrLibraryProps) {
+  const confirm = useConfirmDialog();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const deferredSearch = useDeferredValue(search.trim());
@@ -28,6 +35,26 @@ export function UtmQrLibrary({ selectedId, onSelect, onGenerate, onCopy }: UtmQr
     enabled: Boolean(selectedId)
   });
   const code = details.data;
+  const remove = useMutation({
+    mutationFn: api.utmQr.remove,
+    onSuccess: (result, id) => {
+      onDeleted(id);
+      if (page > 1 && library.data?.items.length === 1 && library.data.items[0].id === id) setPage(page - 1);
+      queryClient.removeQueries({ queryKey: ['utm-qr', 'detail', id] });
+      void queryClient.invalidateQueries({ queryKey: ['utm-qr', 'library'] });
+      showToast('QR-код видалено.', 'success');
+    },
+    onError: (error) => showToast(error.message, 'error')
+  });
+
+  async function confirmRemoval(item: UtmQrCode) {
+    const message = item.trackingMode === 'redirect'
+      ? `QR-код «${item.title}» буде видалено разом із лічильником. Його коротке посилання перестане працювати.`
+      : `QR-код «${item.title}» буде видалено з бібліотеки разом із даними про переходи.`;
+    if (await confirm({ title: 'Видалити QR-код?', message, confirmLabel: 'Видалити QR-код', tone: 'danger' })) {
+      remove.mutate(item.id);
+    }
+  }
 
   return <div className="utm-generator__layout">
     <section className="tool-panel" aria-labelledby="utm-qr-library-heading">
@@ -74,7 +101,7 @@ export function UtmQrLibrary({ selectedId, onSelect, onGenerate, onCopy }: UtmQr
     <div className="utm-generator__stack">
       {!selectedId && <div className="task-list-state">
         <span className="task-list-state__icon"><Icon name="qrCode" size={28} /></span>
-        <p>Виберіть QR-код, щоб переглянути посилання, PNG і статистику.</p>
+        <p>Виберіть QR-код, щоб переглянути посилання та завантажити PNG.</p>
       </div>}
       {selectedId && details.isPending && <div className="task-list-state" role="status"><span className="loading-screen__pulse" /><p>Завантажуємо QR-код…</p></div>}
       {selectedId && details.isError && <div className="task-list-state task-list-state--error" role="alert">
@@ -99,29 +126,20 @@ export function UtmQrLibrary({ selectedId, onSelect, onGenerate, onCopy }: UtmQr
               <Icon name="copy" size={17} /> Скопіювати посилання
             </button>
           </UtmQrPreview>
+          <div className="utm-generator__actions">
+            <button className="button button--danger" type="button" disabled={remove.isPending} onClick={() => void confirmRemoval(code)}>
+              <Icon name="delete" size={17} /> {remove.isPending ? 'Видаляємо…' : 'Видалити QR-код'}
+            </button>
+          </div>
         </div>
       </section>}
       {code?.trackingEnabled && <section className="tool-panel" aria-labelledby="utm-qr-visits-heading">
         <header className="tool-panel__header">
-          <div>
-            <h2 id="utm-qr-visits-heading">Статистика переходів</h2>
-            <p>Останні 30 днів за київським часом</p>
-          </div>
+          <h2 id="utm-qr-visits-heading">Статистика переходів</h2>
           <button className="button button--secondary button--small" type="button" disabled={details.isFetching}
             onClick={() => { void details.refetch(); void library.refetch(); }}>Оновити</button>
         </header>
-        <div className="utm-generator__stack">
-          <output aria-label="Усього переходів">Усього переходів <strong>{numberFormat.format(code.totalVisits)}</strong></output>
-          <div className="utm-qr-library__visits">
-            <table className="analytics-table" aria-label="Переходи за днями">
-              <thead><tr><th scope="col">Дата</th><th scope="col">Переходи</th></tr></thead>
-              <tbody>{[...code.daily].reverse().map(({ date, visits }) => <tr key={date}>
-                <td><time dateTime={date}>{dateFormat.format(new Date(`${date}T12:00:00Z`))}</time></td>
-                <td>{numberFormat.format(visits)}</td>
-              </tr>)}</tbody>
-            </table>
-          </div>
-        </div>
+        <output aria-label="Усього переходів">Усього переходів <strong>{numberFormat.format(code.totalVisits)}</strong></output>
       </section>}
     </div>
   </div>;

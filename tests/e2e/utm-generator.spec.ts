@@ -60,52 +60,91 @@ adminTest('opens from workspace tools and copies and downloads the tagged addres
   await expectQrToEncode(page, downloadedQr, expectedLink);
 });
 
-adminTest('saves a tracked QR on the workspace and shows guest redirects in the library', async ({ page, playwright }) => {
+async function verifyStorefrontQr(page: Page, title: string) {
   await page.goto(route);
-  const destination = 'https://example.com/poster?lang=uk&utm_source=print#offer';
-  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill('https://example.com/poster?lang=uk#offer');
+  const workspace = new URL(page.url());
+  const storefront = new URL('/poster?lang=uk#offer', workspace);
+  storefront.hostname = '127.0.0.1';
+  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill(storefront.href);
+  storefront.searchParams.set('utm_source', 'print');
   await page.getByLabel('Джерело (utm_source)').fill('print');
   await page.getByRole('button', { name: 'Згенерувати' }).click();
   await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
   const dialog = page.getByRole('dialog', { name: 'Зберегти QR-код' });
-  await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill('Тестовий QR для плаката');
+  await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill(title);
   await dialog.getByRole('checkbox', { name: 'Відстежувати переходи' }).check();
   await dialog.getByRole('button', { name: 'Зберегти', exact: true }).click();
 
-  const detail = page.getByRole('region', { name: 'Тестовий QR для плаката' });
-  await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText(destination);
+  const detail = page.getByRole('region', { name: title });
+  await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText(storefront.href);
   const trackedAddress = detail.getByLabel('Посилання для QR-коду');
-  await expect(trackedAddress).toHaveText(/\/q\/[a-f\d-]+$/u);
+  await expect(trackedAddress).toHaveText(/&mt_qr=[a-f\d-]+#offer$/u);
   const trackingLink = (await trackedAddress.textContent()) ?? '';
-  expect(new URL(trackingLink).origin).toBe(new URL(page.url()).origin);
+  const qrLink = new URL(trackingLink);
+  const id = qrLink.searchParams.get('mt_qr');
+  expect(id).toMatch(/^[a-f\d-]{36}$/u);
+  qrLink.searchParams.delete('mt_qr');
+  expect(qrLink.href).toBe(storefront.href);
   const pngLink = detail.getByRole('link', { name: 'Завантажити PNG' });
   await expect(pngLink).toHaveAttribute('download', /^utm-qr-[a-f\d]+\.png$/u);
   await expectQrToEncode(page, await pngLink.getAttribute('href') ?? '', trackingLink);
 
   const stats = page.getByRole('region', { name: 'Статистика переходів' });
   await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 0');
-  const guest = await playwright.request.newContext();
+  await expect(stats.getByRole('table')).toHaveCount(0);
+  // The test storefront uses a separate origin and talks to a local workspace server.
+  await page.context().grantPermissions(['local-network-access'], { origin: storefront.origin });
+  const shop = await page.context().newPage();
   try {
-    const redirect = await guest.get(trackingLink, { maxRedirects: 0 });
-    expect(redirect.status()).toBe(302);
-    expect(redirect.headers().location).toBe(destination);
+    const script = `${workspace.origin}/api/public/utm-qr/embed.js`;
+    await shop.route(`${storefront.origin}/poster?*`, (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><h1>Картка товару</h1><script src="${script}"></script><script src="${script}"></script>`
+    }));
+    const visitPath = `/api/public/utm-qr/visits/${id}`;
+    const [response] = await Promise.all([
+      shop.waitForResponse((response) => new URL(response.url()).pathname === visitPath, { timeout: 10_000 }),
+      shop.goto(trackingLink)
+    ]);
+    expect(response.status()).toBe(204);
+    expect((await response.request().allHeaders()).cookie).toBeUndefined();
+    await expect(shop).toHaveURL(trackingLink);
+    await shop.reload();
   } finally {
-    await guest.dispose();
+    await shop.close();
   }
 
   await stats.getByRole('button', { name: 'Оновити' }).click();
   await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 1');
-  await expect(stats.getByRole('row').nth(1).getByRole('cell').last()).toHaveText('1');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Тестовий QR для плаката' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: title })).toBeVisible();
   await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 1');
-  await page.getByRole('textbox', { name: 'Пошук QR-кодів' }).fill('для плаката');
-  await expect(page.getByRole('button', { name: /Тестовий QR для плаката/ })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Пошук QR-кодів' }).fill(title);
+  const item = page.getByRole('button', { name: new RegExp(title, 'u') });
+  await expect(item).toBeVisible();
+
+  await detail.getByRole('button', { name: 'Видалити QR-код' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Видалити QR-код?' });
+  await confirmation.getByRole('button', { name: 'Скасувати' }).click();
+  await expect(item).toBeVisible();
+  await detail.getByRole('button', { name: 'Видалити QR-код' }).click();
+  await confirmation.getByRole('button', { name: 'Видалити QR-код' }).click();
+  await expect(item).toHaveCount(0);
+  await expect(page).toHaveURL(/\?tab=library$/u);
+  await expect(detail).toHaveCount(0);
+}
+
+adminTest('saves a direct storefront QR, counts a guest visit and deletes it from the library', async ({ page }) => {
+  await verifyStorefrontQr(page, 'Тестовий QR для плаката');
 });
 
 adminTest.describe('on mobile', () => {
   const { viewport, userAgent, isMobile, hasTouch } = devices['Pixel 7'];
   adminTest.use({ viewport, userAgent, isMobile, hasTouch });
+
+  adminTest('tracks a guest storefront visit and deletes the saved QR from mobile', async ({ page }) => {
+    await verifyStorefrontQr(page, 'Тестовий QR для мобільної вітрини');
+  });
 
   adminTest('validates inputs, stacks the result panels and clears the result', async ({ page }) => {
     await page.goto(route);

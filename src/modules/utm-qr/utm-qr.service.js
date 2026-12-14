@@ -1,28 +1,44 @@
+import { randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
 import { env } from '../../config/env.js';
 import { query } from '../../db/pool.js';
 import { AppError } from '../../lib/app-error.js';
 
 const workspaceOrigin = new URL(env.APP_ORIGIN || env.mobilePublicOrigin).origin;
-const workspaceHostname = new URL(workspaceOrigin).hostname;
-const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv', dateStyle: 'short' });
 const pageSize = 20;
-const statsDays = 30;
+export const utmQrParameter = 'mt_qr';
 
-export function isQrWorkspaceUrl(value) {
-  return new URL(value).hostname === workspaceHostname;
+function storefrontOrigin(url) {
+  const origin = new URL(url.origin);
+  origin.hostname = origin.hostname.replace(/^www\./u, '');
+  if (origin.protocol === 'http:' && !origin.port) origin.protocol = 'https:';
+  return origin.origin;
 }
 
-function serialize(row, totalVisits = 0) {
-  // Older tracked records may contain a storefront origin. Reissue their links with the same ID.
-  const trackingEnabled = Boolean(row.tracking_origin);
+export function isQrWorkspaceUrl(value) {
+  const hostname = (url) => new URL(url).hostname.replace(/^www\./u, '');
+  return hostname(value) === hostname(workspaceOrigin);
+}
+
+function storefrontTrackingUrl(destinationUrl, id) {
+  const url = new URL(destinationUrl);
+  url.search += `${url.search ? '&' : '?'}${utmQrParameter}=${id}`;
+  return url.href;
+}
+
+function serialize(row) {
+  const trackingMode = row.storefront_tracking ? 'storefront' : row.tracking_origin ? 'redirect' : null;
+  const trackingUrl = row.storefront_tracking
+    ? storefrontTrackingUrl(row.destination_url, row.id)
+    : row.tracking_origin ? new URL(`/q/${row.id}`, workspaceOrigin).href : null;
   return {
     id: row.id,
     title: row.title,
     destinationUrl: row.destination_url,
-    trackingEnabled,
-    trackingUrl: trackingEnabled ? new URL(`/q/${row.id}`, workspaceOrigin).href : null,
-    totalVisits,
+    trackingEnabled: Boolean(trackingMode),
+    trackingMode,
+    trackingUrl,
+    totalVisits: Number(row.total_visits),
     createdAt: row.created_at
   };
 }
@@ -31,7 +47,7 @@ function validateDirectQr(destinationUrl) {
   try {
     QRCode.create(destinationUrl);
   } catch {
-    throw new AppError(422, 'QR_DESTINATION_TOO_LONG', 'Скоротіть посилання або увімкніть відстеження, щоб зберегти QR-код.');
+    throw new AppError(422, 'QR_DESTINATION_TOO_LONG', 'Скоротіть посилання, щоб зберегти QR-код.');
   }
 }
 
@@ -39,15 +55,18 @@ export async function createUtmQrCode(ownerId, { requestId, title, destinationUr
   if (trackVisits && isQrWorkspaceUrl(destinationUrl)) {
     throw new AppError(422, 'QR_WORKSPACE_DESTINATION', 'Для QR-коду з відстеженням вкажіть публічну адресу призначення.');
   }
-  const trackingOrigin = trackVisits ? workspaceOrigin : null;
-  if (!trackVisits) validateDirectQr(destinationUrl);
+  const destination = new URL(destinationUrl);
+  if (destination.searchParams.has(utmQrParameter)) destination.searchParams.delete(utmQrParameter);
+  const trackingOrigin = trackVisits ? storefrontOrigin(destination) : null;
+  const id = randomUUID();
+  validateDirectQr(trackVisits ? storefrontTrackingUrl(destination.href, id) : destination.href);
 
   const inserted = await query(
-    `INSERT INTO utm_qr_codes (owner_id, request_id, title, destination_url, tracking_origin)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO utm_qr_codes (id, owner_id, request_id, title, destination_url, tracking_origin, storefront_tracking)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (owner_id, request_id) DO NOTHING
      RETURNING *`,
-    [ownerId, requestId, title, destinationUrl, trackingOrigin]
+    [id, ownerId, requestId, title, destination.href, trackingOrigin, trackVisits]
   );
   let row = inserted.rows[0];
   if (!row) {
@@ -57,7 +76,7 @@ export async function createUtmQrCode(ownerId, { requestId, title, destinationUr
     );
     row = existing.rows[0];
   }
-  if (!row || row.title !== title || row.destination_url !== destinationUrl || Boolean(row.tracking_origin) !== trackVisits) {
+  if (!row || row.title !== title || row.destination_url !== destination.href || Boolean(row.tracking_origin) !== trackVisits) {
     throw new AppError(409, 'QR_SAVE_CONFLICT', 'Цей запит уже використано. Відкрийте форму збереження повторно.');
   }
   return serialize(row);
@@ -71,70 +90,44 @@ export async function listUtmQrCodes(ownerId, { search, page }) {
      LIMIT $3 OFFSET $4`,
     [ownerId, search, pageSize + 1, (page - 1) * pageSize]
   );
-  const rows = result.rows.slice(0, pageSize);
-  const trackedIds = rows.filter((row) => row.tracking_origin).map((row) => row.id);
-  const totals = new Map();
-  if (trackedIds.length) {
-    const placeholders = trackedIds.map((_, index) => `$${index + 1}`).join(', ');
-    const counts = await query(
-      `SELECT qr_code_id, SUM(visit_count) AS total
-       FROM utm_qr_daily_visits WHERE qr_code_id IN (${placeholders})
-       GROUP BY qr_code_id`,
-      trackedIds
-    );
-    for (const row of counts.rows) totals.set(row.qr_code_id, Number(row.total));
-  }
   return {
-    items: rows.map((row) => serialize(row, totals.get(row.id))),
+    items: result.rows.slice(0, pageSize).map(serialize),
     hasNext: result.rows.length > pageSize
   };
-}
-
-function recentDays() {
-  const today = new Date(`${dateFormat.format(new Date())}T00:00:00Z`);
-  return Array.from({ length: statsDays }, (_, index) => {
-    const day = new Date(today);
-    day.setUTCDate(today.getUTCDate() + index - statsDays + 1);
-    return day.toISOString().slice(0, 10);
-  });
 }
 
 export async function getUtmQrCode(ownerId, id) {
   const result = await query('SELECT * FROM utm_qr_codes WHERE owner_id = $1 AND id = $2', [ownerId, id]);
   const row = result.rows[0];
   if (!row) throw new AppError(404, 'QR_CODE_NOT_FOUND', 'QR-код не знайдено.');
-  if (!row.tracking_origin) return { ...serialize(row), daily: [] };
+  return serialize(row);
+}
 
-  const days = recentDays();
-  const visits = await query(
-    `SELECT to_char(day::timestamptz, 'YYYY-MM-DD') AS day, visit_count
-     FROM utm_qr_daily_visits WHERE qr_code_id = $1 AND day >= $2::date
-     UNION ALL
-     SELECT NULL::text AS day, COALESCE(SUM(visit_count), 0) AS visit_count
-     FROM utm_qr_daily_visits WHERE qr_code_id = $1`,
-    [id, days[0]]
-  );
-  const counts = new Map(visits.rows.map(({ day, visit_count: count }) => [day?.slice(0, 10) ?? null, Number(count)]));
-  return {
-    ...serialize(row, counts.get(null)),
-    daily: days.map((date) => ({ date, visits: counts.get(date) ?? 0 }))
-  };
+export async function deleteUtmQrCode(ownerId, id) {
+  const result = await query('DELETE FROM utm_qr_codes WHERE owner_id = $1 AND id = $2 RETURNING id', [ownerId, id]);
+  if (!result.rows.length) throw new AppError(404, 'QR_CODE_NOT_FOUND', 'QR-код не знайдено.');
 }
 
 export async function getUtmQrDestination(id) {
   const result = await query(
-    'SELECT destination_url FROM utm_qr_codes WHERE id = $1 AND tracking_origin IS NOT NULL',
+    'SELECT destination_url FROM utm_qr_codes WHERE id = $1 AND tracking_origin IS NOT NULL AND storefront_tracking = FALSE',
     [id]
   );
   return result.rows[0]?.destination_url ?? null;
 }
 
-export async function recordUtmQrVisit(id) {
+export async function recordUtmQrVisit(id, origin = null) {
   await query(
-    `INSERT INTO utm_qr_daily_visits (qr_code_id, day, visit_count)
-     VALUES ($1, $2::date, 1)
-     ON CONFLICT (qr_code_id, day) DO UPDATE
-     SET visit_count = utm_qr_daily_visits.visit_count + 1`,
-    [id, dateFormat.format(new Date())]
+    `UPDATE utm_qr_codes SET total_visits = total_visits + 1
+     WHERE id = $1 AND storefront_tracking = $2 AND tracking_origin IS NOT NULL
+       AND ($3::text IS NULL OR tracking_origin = $3)`,
+    [id, origin !== null, origin]
   );
+}
+
+export async function recordUtmQrStorefrontVisit(id, originHeader) {
+  if (!originHeader) return;
+  const origin = URL.parse(originHeader);
+  if (!origin || originHeader !== origin.origin || !['http:', 'https:'].includes(origin.protocol)) return;
+  await recordUtmQrVisit(id, storefrontOrigin(origin));
 }

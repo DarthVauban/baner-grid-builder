@@ -1,6 +1,8 @@
 import { query } from '../../db/pool.js';
 import { siteThemeEmbedPath } from '../site-themes/site-theme.embed.js';
 import { getPublishedSiteThemeAppearance } from '../site-themes/site-theme.service.js';
+import { utmQrEmbedPath } from '../utm-qr/utm-qr.embed.js';
+import { utmQrParameter } from '../utm-qr/utm-qr.service.js';
 
 export const horoshopWidgetEmbedPath = '/api/public/horoshop-widgets/embed.js';
 
@@ -58,7 +60,8 @@ export async function loadHoroshopWidgetManifest(db = { query }) {
   ]);
   const widgets = [
     { id: 'popup-banners', path: '/api/public/popup-banners/embed.js' },
-    { id: 'product-promo', path: '/api/public/product-selections/promo-loader.js', when: 'promo-token' }
+    { id: 'product-promo', path: '/api/public/product-selections/promo-loader.js', when: 'promo-token' },
+    { id: 'utm-qr', path: utmQrEmbedPath, when: 'utm-qr-token' }
   ];
   if (siteThemeAppearance) widgets.push({ id: 'site-themes', path: siteThemeEmbedPath });
   publishedWidgets.forEach((widget, index) => {
@@ -95,8 +98,10 @@ export function horoshopWidgetLoaderScript({ storeDomain, widgets }, origin) {
   if (window.__mtHoroshopWidgetsV1) return;
   window.__mtHoroshopWidgetsV1 = true;
   const install = () => {
+    const params = new URLSearchParams(location.search);
     for (const widget of config.widgets) {
-      if (widget.when === 'promo-token' && !new URLSearchParams(location.search).has('mt_promo')) continue;
+      if (widget.when === 'promo-token' && !params.has('mt_promo')) continue;
+      if (widget.when === 'utm-qr-token' && !params.has(${JSON.stringify(utmQrParameter)})) continue;
       let site = '';
       if (widget.sites) {
         const exact = widget.sites.find((candidate) => candidate.allowedOrigins.includes(location.origin));

@@ -3,6 +3,7 @@ export interface UtmQrCode {
   title: string;
   destinationUrl: string;
   trackingEnabled: boolean;
+  trackingMode: 'storefront' | 'redirect' | null;
   trackingUrl: string | null;
   totalVisits: number;
   createdAt: string;
@@ -11,10 +12,6 @@ export interface UtmQrCode {
 export interface UtmQrLibraryPage {
   items: UtmQrCode[];
   hasNext: boolean;
-}
-
-export interface UtmQrStats extends UtmQrCode {
-  daily: Array<{ date: string; visits: number }>;
 }
 
 export interface SaveUtmQrCodeInput {

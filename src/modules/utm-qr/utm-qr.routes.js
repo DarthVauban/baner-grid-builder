@@ -1,13 +1,19 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
-import { createUtmQrCode, getUtmQrCode, getUtmQrDestination, isQrWorkspaceUrl, listUtmQrCodes, recordUtmQrVisit } from './utm-qr.service.js';
+import { utmQrEmbedScript } from './utm-qr.embed.js';
+import {
+  createUtmQrCode, deleteUtmQrCode, getUtmQrCode, getUtmQrDestination, isQrWorkspaceUrl, listUtmQrCodes,
+  recordUtmQrStorefrontVisit, recordUtmQrVisit
+} from './utm-qr.service.js';
 
 const router = Router();
 export const publicUtmQrRoutes = Router();
+export const publicUtmQrApiRoutes = Router();
 
 const idSchema = z.string().uuid();
 const listSchema = z.object({
@@ -47,12 +53,30 @@ router.post('/', asyncHandler(async (req, res) => {
 router.get('/:id', asyncHandler(async (req, res) => {
   res.json({ data: await getUtmQrCode(req.user.id, parseInput(idSchema, req.params.id)) });
 }));
+router.delete('/:id', asyncHandler(async (req, res) => {
+  await deleteUtmQrCode(req.user.id, parseInput(idSchema, req.params.id));
+  res.status(204).end();
+}));
 
 function isPreviewRequest(req) {
   const purposes = ['sec-purpose', 'purpose', 'x-purpose'].map((header) => req.get(header)).join(' ');
   return /prefetch|preview|prerender/iu.test(purposes)
     || /bot\b|crawler|spider|facebookexternalhit|slack-imgproxy/iu.test(req.get('User-Agent') ?? '');
 }
+
+publicUtmQrApiRoutes.get('/embed.js', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60').type('application/javascript').send(utmQrEmbedScript());
+});
+publicUtmQrApiRoutes.post('/visits/:id', noStore, rateLimit({
+  windowMs: 60_000,
+  limit: 240,
+  standardHeaders: true,
+  legacyHeaders: false
+}), asyncHandler(async (req, res) => {
+  const id = idSchema.safeParse(req.params.id);
+  if (id.success && !isPreviewRequest(req)) await recordUtmQrStorefrontVisit(id.data, req.get('Origin'));
+  res.status(204).end();
+}));
 
 const redirect = asyncHandler(async (req, res) => {
   const id = idSchema.safeParse(req.params.id);

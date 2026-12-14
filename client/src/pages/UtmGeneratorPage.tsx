@@ -64,6 +64,7 @@ export function UtmGeneratorPage() {
       setError('address');
       return;
     }
+    if (url.searchParams.has('mt_qr')) url.searchParams.delete('mt_qr');
     for (const { key } of fields) {
       const value = tags[key]?.trim();
       if (value) url.searchParams.set(key, value);
@@ -119,6 +120,7 @@ export function UtmGeneratorPage() {
     </nav>
 
     {inLibrary ? <UtmQrLibrary selectedId={params.get('qr') ?? ''} onSelect={openLibrary}
+      onDeleted={(id) => setParams((current) => current.get('qr') === id ? { tab: 'library' } : current, { replace: true })}
       onGenerate={() => setParams({})} onCopy={(value) => void copyLink(value)} />
       : <div className="utm-generator__layout">
       <form className="tool-panel" aria-labelledby="utm-generator-form-heading" onSubmit={generate} noValidate>
@@ -208,7 +210,7 @@ export function UtmGeneratorPage() {
       </label>
       <p id="utm-qr-tracking-hint" className="utm-qr-save__hint">
         {draft.trackVisits
-          ? 'QR-код використовує коротку адресу робочого простору. Після відкриття лічильник зарахує перехід і відкриє введене посилання з UTM-мітками.'
+          ? 'QR-код відкриває введену адресу з UTM-мітками. Переходи зараховуються на сторінках із підключеним єдиним скриптом Хорошопа.'
           : 'Прямий QR-код відкриває введену адресу з UTM-мітками.'}
       </p>
       {save.isError && <p className="form-message form-message--error" role="alert">{save.error.message}</p>}

@@ -8,6 +8,7 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = process.env.HOROSHOP_WIDGETS_TEST_DATABASE_URL || 'pg-mem://horoshop-widgets-tests';
 process.env.JWT_SECRET = 'horoshop-widgets-test-secret-0123456789';
 process.env.APP_ORIGIN = 'https://mt-panel.example.com';
+const qrQuery = 'mt_qr=11111111-1111-4111-8111-111111111111';
 
 const { default: app } = await import('../src/app.js');
 const { pool } = await import('../src/db/pool.js');
@@ -62,7 +63,7 @@ test('one installed script loads only enabled, published widgets for the connect
     'popup-banners/embed.js', 'horoshop-title-labels/embed.js',
     'horoshop-cart-theme/embed.js', 'horoshop-catalog-menu/embed.js',
     'horoshop-checkout-telegram/embed.js', 'support-chat/embed.js',
-    'product-selections/promo-loader.js'
+    'product-selections/promo-loader.js', 'utm-qr/embed.js'
   ]) assert.match(response.text, new RegExp(path.replace('.', '\\.')));
   assert.doesNotMatch(response.text, /encrypted-test-credentials/u);
   assert.doesNotMatch(response.text, /store-map\/embed\.js|application-form-campaigns\/embed\.js/u);
@@ -73,6 +74,7 @@ test('one installed script loads only enabled, published widgets for the connect
   assert.ok(scripts.every((script) => script.src.startsWith('https://mt-panel.example.com/api/public/')));
   assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'support-chat' && script.dataset.site));
   assert.equal(scripts.some((script) => script.dataset.mtHoroshopWidget === 'product-promo'), false);
+  assert.equal(scripts.some((script) => script.dataset.mtHoroshopWidget === 'utm-qr'), false);
   dom.window.eval(response.text);
   assert.equal(dom.window.document.querySelectorAll('script[src]').length, 6);
   dom.window.close();
@@ -87,7 +89,14 @@ test('one installed script loads only enabled, published widgets for the connect
   assert.ok(promo.window.document.querySelector('script[data-mt-product-promo-loader="true"]'));
   promo.window.close();
 
-  const foreign = browser('https://another-shop.example.com/product/', response.text);
+  for (const isMobile of [false, true]) {
+    const qr = browser(`https://shop.example.com/product/?${qrQuery}`, response.text, isMobile);
+    const tracker = qr.window.document.querySelector('[data-mt-horoshop-widget="utm-qr"]');
+    assert.equal(tracker?.src, 'https://mt-panel.example.com/api/public/utm-qr/embed.js');
+    qr.window.close();
+  }
+
+  const foreign = browser(`https://another-shop.example.com/product/?${qrQuery}`, response.text);
   assert.equal(foreign.window.document.querySelectorAll('script[src]').length, 0);
   foreign.window.close();
 });
@@ -179,9 +188,9 @@ test('only an authenticated admin with 2FA can publish immutable assets and retr
   let cart;
   let campaign;
   for (const mobile of [false, true]) {
-    const dom = browser('https://shop.example.com/product/', loader.text, mobile);
+    const dom = browser(`https://shop.example.com/product/?${qrQuery}`, loader.text, mobile);
     const scripts = [...dom.window.document.querySelectorAll('script[data-mt-horoshop-widget]')];
-    assert.ok(scripts.length > 1);
+    assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'utm-qr'));
     for (const script of scripts) {
       assert.match(script.src, /\/horoshop-widgets\/assets\/[a-f0-9]{96}\.js$/u);
       assert.equal(script.crossOrigin, 'anonymous');
@@ -189,6 +198,7 @@ test('only an authenticated admin with 2FA can publish immutable assets and retr
       assert.equal(script.integrity, integrity(asset.text));
       if (script.dataset.mtHoroshopWidget === 'cart-theme') cart = asset.text;
       if (script.dataset.mtHoroshopWidget === 'form-buttons') campaign = asset.text;
+      if (script.dataset.mtHoroshopWidget === 'utm-qr') assert.match(asset.text, /\/api\/public\/utm-qr\/visits\//u);
     }
     dom.window.close();
   }
