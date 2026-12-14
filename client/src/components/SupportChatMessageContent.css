@@ -1,0 +1,9 @@
+.support-availability-card { display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--surface, #fff); color: var(--text, #181818); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.support-availability-card header { display: grid; gap: 3px; }
+.support-availability-card header a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.support-availability-card header small { font-size: 11px; font-weight: 400; opacity: .75; }
+.support-availability-card dl { display: grid; gap: 9px; margin: 0; }
+.support-availability-card dl > div { padding-top: 8px; border-top: 1px solid currentColor; border-top-color: color-mix(in srgb, currentColor 15%, transparent); }
+.support-availability-card dt { margin-bottom: 2px; font-weight: 650; }
+.support-availability-card dd { margin: 0; white-space: pre-wrap; }
+.support-availability-card dd > span { font-size: .84em; font-weight: 650; }

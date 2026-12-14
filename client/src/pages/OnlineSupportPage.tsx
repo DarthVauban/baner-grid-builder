@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
 import { Icon } from '../components/Icon';
 import { StyledSelect } from '../components/StyledSelect';
-import { SupportMessageText, SupportProductCard } from '../components/SupportProductCard';
+import { SupportAvailabilitySurveySettings } from '../components/SupportAvailabilitySurveySettings';
+import { SupportChatMessageContent } from '../components/SupportChatMessageContent';
 import { useConfirmDialog } from '../dialogs/ConfirmDialogContext';
 import { api } from '../lib/api';
 import {
@@ -104,6 +105,7 @@ function SettingsPanel() {
     setDraft({
       name: settings.data.name,
       operatorDisplayName: settings.data.operatorDisplayName ?? null,
+      availabilitySurveyQuestions: settings.data.availabilitySurvey?.questions ?? [],
       enabled: settings.data.enabled,
       allowedOrigins: settings.data.allowedOrigins,
       accentColor: settings.data.accentColor,
@@ -205,6 +207,9 @@ function SettingsPanel() {
         </div>
       </section>
 
+      <SupportAvailabilitySurveySettings questions={draft.availabilitySurveyQuestions}
+        onChange={(availabilitySurveyQuestions) => setDraft({ ...draft, availabilitySurveyQuestions })} />
+
       <section className="online-support-card online-support-hours-card">
         <header><div><p className="eyebrow">Доступність</p><h2>Робочий час</h2></div><label className="online-support-switch"><input type="checkbox" checked={draft.workingHoursEnabled} onChange={(event) => setDraft({ ...draft, workingHoursEnabled: event.target.checked })} /><span />{draft.workingHoursEnabled ? 'Графік увімкнено' : 'Без обмежень'}</label></header>
         <p className="online-support-hours-note">Коли графік увімкнено, повідомлення поза вказаними годинами отримають окрему автовідповідь, а форма попросить ім’я та номер телефону.</p>
@@ -294,10 +299,9 @@ function MessageBubble({ item, delivery, onRetry, retryDisabled }: {
   onRetry?: () => void;
   retryDisabled?: boolean;
 }) {
-  return <article data-message-id={item.id} className={`online-support-message is-${item.senderType}${item.productCards.length ? ' has-product-card' : ''}`}>
+  return <article data-message-id={item.id} className={`online-support-message is-${item.senderType}${item.productCards.length || item.availabilitySurvey ? ' has-product-card' : ''}`}>
     {item.senderType !== 'visitor' && <small>{item.senderName || 'Автоматична відповідь'}</small>}
-    <SupportMessageText body={item.body} productCards={item.productCards} />
-    {item.productCards.map((card) => <SupportProductCard card={card} key={`${item.id}-${card.id}`} />)}
+    <SupportChatMessageContent message={item} />
     {delivery === 'sending' && <span className="online-support-message__delivery" role="status">Надсилання…</span>}
     {delivery === 'failed' && <span className="online-support-message__delivery" role="status">Не надіслано <button type="button" onClick={onRetry} disabled={retryDisabled}>Повторити надсилання</button></span>}
     <time>{messageTime(item.createdAt)}</time>

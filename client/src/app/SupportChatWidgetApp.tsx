@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
-import type { SupportMessage, SupportPublicConversation, SupportPublicSession, SupportVisitor } from '../types/support-chat';
-import { SupportMessageText, SupportProductCard } from '../components/SupportProductCard';
+import type { SupportAvailabilityAnswer, SupportAvailabilityProduct, SupportAvailabilitySurvey, SupportMessage, SupportPublicConversation, SupportPublicSession, SupportVisitor } from '../types/support-chat';
+import { SupportChatMessageContent } from '../components/SupportChatMessageContent';
+import { SupportAvailabilitySurveyForm } from './SupportAvailabilitySurveyForm';
 
-type ApiPayload<T> = { data?: T; error?: { message?: string } };
+type ApiPayload<T> = { data?: T; error?: { message?: string; code?: string } };
 type OutgoingVisitorMessage = {
   input: { body: string; clientMessageId: string; pageUrl: string };
   message: SupportMessage;
@@ -45,7 +46,7 @@ const publicApi = '/api/public/support-chat';
 const sessionEndedMessage = 'Сесію чату завершено. Почніть новий діалог, щоб продовжити.';
 
 class SupportRequestError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
 }
 
 function storedToken(storage: 'sessionStorage' | 'localStorage') {
@@ -74,7 +75,7 @@ function requestHeaders(options: RequestInit, token: string) {
 async function publicRequest<T>(path: string, options: RequestInit = {}, token = ''): Promise<T> {
   const response = await fetch(path, { ...options, credentials: 'same-origin', headers: requestHeaders(options, token) });
   const payload = await response.json().catch(() => ({})) as ApiPayload<T>;
-  if (!response.ok || !payload.data) throw new SupportRequestError(payload.error?.message || 'Не вдалося з’єднатися з підтримкою.', response.status);
+  if (!response.ok || !payload.data) throw new SupportRequestError(payload.error?.message || 'Не вдалося з’єднатися з підтримкою.', response.status, payload.error?.code);
   return payload.data;
 }
 
@@ -119,6 +120,19 @@ function ChatMark() {
   return <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 7.5h20v13H14l-6.5 5v-5H6z" /><path d="M11 13h10M11 17h7" /></svg>;
 }
 
+function availabilityProductFromMessage(value: unknown): SupportAvailabilityProduct | null {
+  const product = value as Partial<SupportAvailabilityProduct> | null;
+  if (!product || typeof product.url !== 'string' || typeof product.title !== 'string' || typeof product.article !== 'string') return null;
+  try {
+    if (new URL(product.url).origin !== embedOrigin) return null;
+  } catch { return null; }
+  return { url: product.url, title: product.title, article: product.article };
+}
+
+function availabilityDraft(product: SupportAvailabilityProduct) {
+  return `Підкажіть, будь ласка, коли ${product.title} буде в наявності?`;
+}
+
 export function SupportChatWidgetApp() {
   const [open, setOpen] = useState(params.get('open') === '1');
   const [session, setSession] = useState<SupportPublicSession | null>(null);
@@ -127,6 +141,8 @@ export function SupportChatWidgetApp() {
   const [sessionAttempt, setSessionAttempt] = useState(0);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [availabilityRequest, setAvailabilityRequest] = useState<{ product: SupportAvailabilityProduct; survey: SupportAvailabilitySurvey } | null>(null);
+  const [surveyNotice, setSurveyNotice] = useState('');
   const [sending, setSending] = useState(false);
   const [outgoing, setOutgoing] = useState<OutgoingVisitorMessage[]>([]);
   const [contactOpen, setContactOpen] = useState(true);
@@ -190,6 +206,7 @@ export function SupportChatWidgetApp() {
     setEmail('');
     setPhone('');
     setContactSaved(false);
+    setAvailabilityRequest(null);
     setSessionEnded(true);
     setError(sessionEndedMessage);
   }, []);
@@ -210,6 +227,35 @@ export function SupportChatWidgetApp() {
     latestOperatorMessageRef.current = latestOperator;
     applySession(next);
   }, [open, applySession]);
+
+  useEffect(() => {
+    if (window.parent === window || !embedOrigin) return undefined;
+    function openAvailability(event: MessageEvent) {
+      if (event.source !== window.parent || event.origin !== embedOrigin || event.data?.type !== 'mt-support-chat:availability-open') return;
+      const product = availabilityProductFromMessage(event.data.product);
+      const current = sessionRef.current;
+      if (!product || !current) return;
+      pageUrlRef.current = product.url;
+      setSurveyNotice('');
+      setOpen(true);
+      const survey = current.settings.availabilitySurvey;
+      if (survey?.questions.length) {
+        setAvailabilityRequest((existing) => existing?.product.url === product.url && existing.product.article === product.article
+          ? existing : { product, survey });
+      } else {
+        setAvailabilityRequest(null);
+        setMessage((currentDraft) => currentDraft || availabilityDraft(product));
+      }
+    }
+    window.addEventListener('message', openAvailability);
+    return () => window.removeEventListener('message', openAvailability);
+  }, []);
+
+  useEffect(() => {
+    if (window.parent !== window && embedOrigin) {
+      window.parent.postMessage({ type: 'mt-support-chat:availability-ready', ready: Boolean(visitorId) }, embedOrigin);
+    }
+  }, [visitorId]);
 
   useEffect(() => {
     if (window.parent !== window && embedOrigin) {
@@ -355,6 +401,41 @@ export function SupportChatWidgetApp() {
     }
   }
 
+  function skipAvailabilitySurvey(product: SupportAvailabilityProduct) {
+    setAvailabilityRequest(null);
+    setMessage((currentDraft) => currentDraft || availabilityDraft(product));
+  }
+
+  async function submitAvailabilitySurvey(answers: SupportAvailabilityAnswer[], clientMessageId: string) {
+    if (!availabilityRequest || !visitorId) return;
+    const { product, survey } = availabilityRequest;
+    const token = tokenRef.current;
+    try {
+      const next = await publicRequest<SupportPublicConversation>(`${publicApi}/messages`, {
+        method: 'POST', body: JSON.stringify({ clientMessageId, availabilitySurvey: { version: survey.version, product, answers } })
+      }, token);
+      if (sessionRef.current?.visitor.id !== visitorId) return;
+      setConversation(next);
+      setAvailabilityRequest((current) => current === availabilityRequest ? null : current);
+    } catch (reason) {
+      if (sessionRef.current?.visitor.id !== visitorId) return;
+      if (reason instanceof SupportRequestError && reason.status === 401) { expireSession(); return; }
+      if (reason instanceof SupportRequestError && reason.code === 'SUPPORT_SURVEY_CHANGED') {
+        const latest = await publicRequest<SupportPublicSession>(`${publicApi}/session`, {}, token);
+        if (sessionRef.current?.visitor.id !== latest.visitor.id) return;
+        applySession(latest);
+        const latestSurvey = latest.settings.availabilitySurvey;
+        if (!latestSurvey?.questions.length) skipAvailabilitySurvey(product);
+        else {
+          setAvailabilityRequest((current) => current === availabilityRequest ? { product, survey: latestSurvey } : current);
+          setSurveyNotice(reason.message);
+        }
+        return;
+      }
+      throw reason;
+    }
+  }
+
   if (!open) {
     return <main className="support-widget support-widget--closed" style={accentStyle}>
       <button className="support-launcher" type="button" onClick={() => setOpen(true)} aria-label="Відкрити онлайн-підтримку">
@@ -365,13 +446,17 @@ export function SupportChatWidgetApp() {
   }
 
   return <main className="support-widget support-widget--open" style={accentStyle}>
-    <section className="support-panel" aria-label="Онлайн-підтримка">
+    <section className={`support-panel${availabilityRequest ? ' support-panel--survey' : ''}`} aria-label="Онлайн-підтримка">
       <header className="support-panel__header">
         <span className="support-panel__mark"><ChatMark /></span>
         <div><strong>{session?.settings.name || 'Онлайн-підтримка'}</strong><small><i /> Напишіть нам — ми на зв’язку</small></div>
-        <button type="button" onClick={() => setOpen(false)} aria-label="Згорнути чат">×</button>
+        <button type="button" onClick={() => { setAvailabilityRequest(null); setOpen(false); }} aria-label="Згорнути чат">×</button>
       </header>
 
+      {availabilityRequest ? <SupportAvailabilitySurveyForm
+        key={`${availabilityRequest.product.url}:${availabilityRequest.product.article}:${availabilityRequest.survey.version}`}
+        survey={availabilityRequest.survey} product={availabilityRequest.product} notice={surveyNotice}
+        onSubmit={submitAvailabilitySurvey} onSkip={() => skipAvailabilitySurvey(availabilityRequest.product)} /> : <>
       <div className="support-panel__messages" ref={messagesRef} aria-live="polite">
         {loading && <div className="support-widget-state"><span />Завантажуємо чат…</div>}
         {!loading && !conversation?.messages.length && !visibleOutgoing.length && !error && <section className="support-welcome">
@@ -379,14 +464,13 @@ export function SupportChatWidgetApp() {
           <strong>Чим можемо допомогти?</strong>
           <p>{session?.settings.welcomeText || 'Напишіть повідомлення — оператор відповість якнайшвидше.'}</p>
         </section>}
-        {conversation?.messages.map((item) => <article className={`support-message support-message--${item.senderType}${item.productCards.length ? ' has-product-card' : ''}`} key={item.id}>
+        {conversation?.messages.map((item) => <article className={`support-message support-message--${item.senderType}${item.productCards.length || item.availabilitySurvey ? ' has-product-card' : ''}`} key={item.id}>
           {item.senderType !== 'visitor' && <small>{item.senderName || 'Підтримка'}</small>}
-          <SupportMessageText body={item.body} productCards={item.productCards} />
-          {item.productCards.map((card) => <SupportProductCard card={card} key={`${item.id}-${card.id}`} />)}
+          <SupportChatMessageContent message={item} />
           <time>{timeLabel(item.createdAt)}</time>
         </article>)}
         {visibleOutgoing.map((item) => <article className="support-message support-message--visitor" key={item.input.clientMessageId}>
-          <SupportMessageText body={item.message.body} productCards={item.message.productCards} />
+          <SupportChatMessageContent message={item.message} />
           {item.delivery === 'failed' && item.error && <span className="support-message__error">{item.error}</span>}
           {item.delivery === 'sending' && <span className="support-message__delivery" role="status">Надсилання…</span>}
           {item.delivery === 'failed' && <span className="support-message__delivery" role="status">Не надіслано <button type="button" onClick={() => void deliver(item)} disabled={sending}>Повторити надсилання</button></span>}
@@ -418,6 +502,7 @@ export function SupportChatWidgetApp() {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 17-8-6 18-3-7-8-3Z" /><path d="m11 14 9-11" /></svg>
         </button>
       </form>
+      </>}
       <footer className="support-panel__footer">Mobile Trend · Онлайн-підтримка</footer>
     </section>
   </main>;

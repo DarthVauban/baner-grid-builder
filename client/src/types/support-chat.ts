@@ -10,6 +10,35 @@ export interface SupportWorkingDay {
 
 export type SupportWorkingHoursSchedule = Record<SupportWorkingDayKey, SupportWorkingDay>;
 
+export interface SupportAvailabilityQuestion {
+  id: string;
+  prompt: string;
+  mode: 'single' | 'multiple';
+  options: { id: string; label: string }[];
+}
+
+export interface SupportAvailabilitySurvey {
+  version: string;
+  questions: SupportAvailabilityQuestion[];
+}
+
+export interface SupportAvailabilityProduct {
+  url: string;
+  title: string;
+  article: string;
+}
+
+export interface SupportAvailabilityAnswer {
+  questionId: string;
+  optionIds: string[];
+  customAnswer: string;
+}
+
+export interface SupportAvailabilitySurveyCard {
+  product: SupportAvailabilityProduct;
+  answers: { question: string; selections: string[]; customAnswer: string }[];
+}
+
 export interface SupportProductCard {
   id: string;
   productId: string;
@@ -33,6 +62,7 @@ export interface SupportChatSettings {
   publicId: string;
   name: string;
   operatorDisplayName: string | null;
+  availabilitySurvey?: SupportAvailabilitySurvey;
   enabled: boolean;
   allowedOrigins: string[];
   accentColor: string;
@@ -77,6 +107,7 @@ export interface SupportMessage {
   clientMessageId?: string | null;
   sequence?: string | null;
   productCards: SupportProductCard[];
+  availabilitySurvey?: SupportAvailabilitySurveyCard;
   createdAt: string;
 }
 
@@ -131,6 +162,7 @@ export interface SupportConversationDetail {
 export interface SupportChatSettingsInput {
   name: string;
   operatorDisplayName: string | null;
+  availabilitySurveyQuestions: SupportAvailabilityQuestion[];
   enabled: boolean;
   allowedOrigins: string[];
   accentColor: string;

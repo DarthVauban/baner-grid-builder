@@ -7,6 +7,7 @@ import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { AppError } from '../../lib/app-error.js';
 import { requireToolAccess } from '../access/access.service.js';
 import { publishSupportChatUpdate } from './support-chat.events.js';
+import { availabilitySurveyQuestionsSchema } from './support-chat.availability.js';
 import { createSupportOperatorRouter, createSupportPreferenceRouter } from './support-chat.operator.routes.js';
 import { loadSupportSite, isValidSupportTimezone, normalizeSupportOrigin,
   serializeSupportSettings, supportChatToolId, supportWorkingDayKeys } from './support-chat.service.js';
@@ -34,6 +35,7 @@ const settingsSchema = z.object({
   name: z.string().trim().min(1).max(160),
   enabled: z.boolean(),
   operatorDisplayName: z.string().trim().min(1, 'Вкажіть спільне ім’я для відповідей.').max(160).nullable().optional(),
+  availabilitySurveyQuestions: availabilitySurveyQuestionsSchema.optional(),
   allowedOrigins: z.array(z.string().trim().max(500)).max(50).transform((values) => (
     [...new Set(values.map(normalizeSupportOrigin).filter(Boolean))]
   )),
@@ -66,8 +68,9 @@ router.put('/settings', asyncHandler(async (req, res) => {
          working_hours_enabled = $9, working_hours_timezone = $10,
          working_hours_schedule = $11::JSONB, offline_reply_text = $12,
          updated_by = $13, updated_at = NOW(),
-         operator_display_name = CASE WHEN $14::BOOLEAN THEN $15 ELSE operator_display_name END
-     WHERE id = $16
+         operator_display_name = CASE WHEN $14::BOOLEAN THEN $15 ELSE operator_display_name END,
+         availability_survey_questions = COALESCE($16::JSONB, availability_survey_questions)
+     WHERE id = $17
      RETURNING *`,
     [
       input.name,
@@ -85,6 +88,7 @@ router.put('/settings', asyncHandler(async (req, res) => {
       req.user.id,
       input.operatorDisplayName !== undefined,
       input.operatorDisplayName ?? null,
+      input.availabilitySurveyQuestions ? JSON.stringify(input.availabilitySurveyQuestions) : null,
       current.id
     ]
   );

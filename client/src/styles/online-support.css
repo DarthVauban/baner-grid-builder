@@ -172,3 +172,7 @@
   .field--wide { grid-column: auto; }
   .online-support-card { padding: 14px; }
 }
+.online-support-survey-settings__question { display: grid; gap: 9px; min-width: 0; margin: 0 0 12px; padding: 12px; border: 1px solid var(--border, #c9c9c2); border-radius: 12px; }
+.online-support-survey-settings__question legend { padding: 0 4px; font-weight: 650; }
+.online-support-survey-settings__option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.online-support-survey-settings__actions { display: flex; flex-wrap: wrap; gap: 6px; }

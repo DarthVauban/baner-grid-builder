@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { query } from '../../db/pool.js';
 import { AppError } from '../../lib/app-error.js';
+import { serializeAvailabilitySurvey } from './support-chat.availability.js';
+import { installHoroshopAvailabilityButton } from './support-chat.availability-embed.js';
 import { createFloatingWidgetLayoutRuntime } from '../horoshop-widgets/floating-layout.js';
 
 export const supportChatToolId = 'online_support';
@@ -101,6 +103,7 @@ export function serializeSupportSettings(row) {
     publicId: row.public_id,
     name: row.name,
     operatorDisplayName: row.operator_display_name ?? null,
+    availabilitySurvey: serializeAvailabilitySurvey(row.availability_survey_questions),
     enabled: row.enabled === true,
     allowedOrigins: Array.isArray(row.allowed_origins) ? row.allowed_origins : [],
     accentColor: row.accent_color,
@@ -133,6 +136,7 @@ export function serializeSupportVisitor(row) {
 }
 
 export function serializeSupportMessage(row) {
+  const survey = row.availability_survey;
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -143,6 +147,7 @@ export function serializeSupportMessage(row) {
     clientMessageId: row.client_message_id || null,
     sequence: row.message_sequence == null ? null : String(row.message_sequence),
     productCards: Array.isArray(row.product_cards) ? row.product_cards : [],
+    ...(survey && { availabilitySurvey: { product: survey.product, answers: survey.answers } }),
     createdAt: row.created_at
   };
 }
@@ -187,6 +192,7 @@ export async function loadSupportVisitorByToken(token, transport) {
   }
   const result = await query(
     `SELECT visitor.*, site.public_id, site.name AS site_name, site.enabled, site.operator_display_name,
+            site.availability_survey_questions,
             site.allowed_origins, site.accent_color, site.welcome_text,
             site.auto_reply_text, site.contact_form_enabled, site.contact_form_prompt,
             site.working_hours_enabled, site.working_hours_timezone,
@@ -241,6 +247,10 @@ export function supportWidgetEmbedScript(origin) {
   frame.style.transition = 'width 180ms ease, height 180ms ease, right 180ms ease, bottom 180ms ease';
   frame.setAttribute('allow', 'clipboard-write');
   (document.body || document.documentElement).appendChild(frame);
+  const setAvailabilityReady = (${installHoroshopAvailabilityButton.toString()})(window, (product) => {
+    frame.focus();
+    frame.contentWindow.postMessage({ type: 'mt-support-chat:availability-open', product }, widgetUrl.origin);
+  }, safePage);
 
   floatingLayout.subscribe((bottomInset) => {
     const smallScreen = window.matchMedia('(max-width: 600px)').matches;
@@ -254,6 +264,10 @@ export function supportWidgetEmbedScript(origin) {
 
   window.addEventListener('message', (event) => {
     if (event.origin !== widgetUrl.origin || event.source !== frame.contentWindow) return;
+    if (event.data?.type === 'mt-support-chat:availability-ready') {
+      setAvailabilityReady(event.data.ready === true);
+      return;
+    }
     if (event.data?.type === 'mt-support-chat:page') {
       const candidate = safePage(window.location.href);
       const product = document.querySelector('meta[property="og:type"][content="product"], meta[property="product:retailer_item_id"], [itemtype$="/Product"]');

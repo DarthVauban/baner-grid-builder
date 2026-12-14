@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
@@ -222,6 +222,33 @@ describe('OnlineSupportPage', () => {
     await waitFor(() => expect(checkbox).not.toBeDisabled());
     fireEvent.click(checkbox);
     await waitFor(() => expect(save).toHaveBeenCalledWith(true, 0));
+  });
+
+  it('saves the configured questions, answers and modes for the availability survey', async () => {
+    vi.spyOn(api.auth, 'me').mockResolvedValue(user);
+    vi.spyOn(api.onlineSupport, 'conversations').mockResolvedValue([]);
+    vi.spyOn(api.onlineSupport, 'settings').mockResolvedValue(settings);
+    const save = vi.spyOn(api.onlineSupport, 'saveSettings').mockResolvedValue(settings);
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Налаштування' }));
+    const addQuestion = await screen.findByRole('button', { name: 'Додати запитання' });
+    fireEvent.click(addQuestion);
+    fireEvent.click(addQuestion);
+    const first = within(screen.getByRole('group', { name: 'Запитання 1' }));
+    const second = within(screen.getByRole('group', { name: 'Запитання 2' }));
+    fireEvent.change(first.getByLabelText('Текст запитання'), { target: { value: 'Що цікавить?' } });
+    fireEvent.click(first.getByRole('button', { name: 'Додати варіант' }));
+    fireEvent.change(first.getByLabelText('Варіант 1'), { target: { value: 'Дата надходження' } });
+    fireEvent.change(second.getByLabelText('Текст запитання'), { target: { value: 'Які альтернативи підійдуть?' } });
+    fireEvent.click(second.getByRole('button', { name: 'Тип відповіді, запитання 2' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Кілька відповідей' }));
+    fireEvent.click(second.getByRole('button', { name: 'Додати варіант' }));
+    fireEvent.change(second.getByLabelText('Варіант 1'), { target: { value: 'Інший колір' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ availabilitySurveyQuestions: [
+      expect.objectContaining({ prompt: 'Що цікавить?', mode: 'single', options: [expect.objectContaining({ label: 'Дата надходження' })] }),
+      expect.objectContaining({ prompt: 'Які альтернативи підійдуть?', mode: 'multiple', options: [expect.objectContaining({ label: 'Інший колір' })] })
+    ] }), expect.anything()));
   });
 
   it('keeps the same clientMessageId when retrying a failed operator send', async () => {

@@ -9,6 +9,7 @@ import { parseInput } from '../../lib/validation.js';
 import { publishSupportChatUpdate, subscribeToSupportVisitorUpdates } from './support-chat.events.js';
 import { lockSupportConversation, nextSupportMessageSequence } from './support-chat.sequence.js';
 import { enqueueSupportMessagePush } from './support-chat.notifications.js';
+import { availabilitySubmissionHash, availabilitySurveySubmissionSchema, createAvailabilitySurveyMessage } from './support-chat.availability.js';
 import {
   filterRepeatedPageReferences,
   hydrateSupportProductCards,
@@ -61,9 +62,12 @@ const sessionSchema = z.object({
   pageUrl: z.string().trim().max(4000).optional().default('')
 });
 const messageSchema = z.object({
-  body: z.string().trim().min(1).max(5000),
+  body: z.string().trim().min(1).max(5000).optional(),
+  availabilitySurvey: availabilitySurveySubmissionSchema.optional(),
   clientMessageId: z.string().uuid(),
   pageUrl: z.string().trim().max(4000).optional().default('')
+}).refine((value) => Boolean(value.body) !== Boolean(value.availabilitySurvey), {
+  message: 'Надішліть повідомлення або відповіді на опитування.'
 });
 const contactSchema = z.object({
   name: z.string().trim().max(160).default(''),
@@ -126,6 +130,7 @@ function settingsFromVisitor(visitor) {
     public_id: visitor.public_id,
     name: visitor.site_name,
     operator_display_name: visitor.operator_display_name,
+    availability_survey_questions: visitor.availability_survey_questions,
     enabled: visitor.enabled,
     allowed_origins: visitor.allowed_origins,
     accent_color: visitor.accent_color,
@@ -248,6 +253,7 @@ router.post('/session', asyncHandler(async (req, res) => {
       public_id: site.public_id,
       site_name: site.name,
       operator_display_name: site.operator_display_name,
+      availability_survey_questions: site.availability_survey_questions,
       enabled: site.enabled,
       allowed_origins: site.allowed_origins,
       accent_color: site.accent_color,
@@ -290,11 +296,18 @@ router.post('/messages', messageLimiter, asyncHandler(async (req, res) => {
   const input = parseInput(messageSchema, req.body);
   const visitor = await authenticatedVisitor(req);
   const withinWorkingHours = isWithinSupportWorkingHours(visitor);
-  const resolvedProductReferences = await resolveSupportProductReferences({ body: input.body, pageUrl: normalizeSupportPageUrl(input.pageUrl) });
-  const pageUrl = resolvedProductReferences.find((reference) => reference.source === 'page')?.url || '';
+  const survey = input.availabilitySurvey;
+  const requestedPage = normalizeSupportPageUrl(survey?.product.url ?? input.pageUrl);
+  if (survey && (!requestedPage || (visitor.allowed_origins?.length && !visitor.allowed_origins.includes(normalizeSupportOrigin(requestedPage))))) {
+    throw new AppError(422, 'SUPPORT_SURVEY_PRODUCT', 'Не вдалося визначити сторінку товару.');
+  }
+  const requestHash = survey ? availabilitySubmissionHash(survey, requestedPage) : null;
+  const resolvedProductReferences = await resolveSupportProductReferences({ body: input.body, pageUrl: requestedPage });
+  const pageUrl = survey ? requestedPage : resolvedProductReferences.find((reference) => reference.source === 'page')?.url || '';
   const client = await pool.connect();
   let conversationId;
   let insertedMessageId = null;
+  let body = input.body;
   try {
     await client.query('BEGIN');
     const conversationResult = await client.query(
@@ -311,8 +324,18 @@ router.post('/messages', messageLimiter, asyncHandler(async (req, res) => {
       'SELECT * FROM support_chat_messages WHERE conversation_id = $1 AND client_message_id = $2',
       [conversationId, input.clientMessageId]
     )).rows[0];
-    if (existingMessage && (existingMessage.sender_type !== 'visitor' || existingMessage.body !== input.body)) {
-      throw new AppError(409, 'SUPPORT_CLIENT_MESSAGE_CONFLICT', 'Цей ідентифікатор уже використано для іншого повідомлення.');
+    if (existingMessage) {
+      const matches = survey ? existingMessage.availability_survey?.requestHash === requestHash
+        : !existingMessage.availability_survey && existingMessage.body === body;
+      if (existingMessage.sender_type !== 'visitor' || !matches) {
+        throw new AppError(409, 'SUPPORT_CLIENT_MESSAGE_CONFLICT', 'Цей ідентифікатор уже використано для іншого повідомлення.');
+      }
+    }
+    let surveySnapshot = null;
+    if (!existingMessage && survey) {
+      const result = createAvailabilitySurveyMessage(survey, visitor.availability_survey_questions, requestedPage, requestHash);
+      body = result.body;
+      surveySnapshot = result.snapshot;
     }
     const previousReferences = await client.query(
       `SELECT product_references
@@ -323,11 +346,12 @@ router.post('/messages', messageLimiter, asyncHandler(async (req, res) => {
     const productReferences = filterRepeatedPageReferences(resolvedProductReferences, previousReferences.rows);
     const inserted = existingMessage ? { rows: [] } : await client.query(
       `INSERT INTO support_chat_messages (
-         conversation_id, sender_type, body, client_message_id, product_references, message_sequence
-       ) VALUES ($1, 'visitor', $2, $3, $4::JSONB, $5)
+         conversation_id, sender_type, body, client_message_id, product_references, message_sequence, availability_survey
+       ) VALUES ($1, 'visitor', $2, $3, $4::JSONB, $5, $6::JSONB)
        ON CONFLICT (conversation_id, client_message_id) DO NOTHING
        RETURNING id`,
-      [conversationId, input.body, input.clientMessageId, JSON.stringify(productReferences), await nextSupportMessageSequence(client, conversationId)]
+      [conversationId, body, input.clientMessageId, JSON.stringify(productReferences), await nextSupportMessageSequence(client, conversationId),
+        surveySnapshot ? JSON.stringify(surveySnapshot) : null]
     );
     if (inserted.rows[0]) {
       insertedMessageId = inserted.rows[0].id;
@@ -387,7 +411,7 @@ router.post('/messages', messageLimiter, asyncHandler(async (req, res) => {
     visitorId: visitor.id,
     senderType: 'visitor',
     visitorName: visitor.name || 'Покупець',
-    messagePreview: input.body.slice(0, 180)
+    messagePreview: body.slice(0, 180)
   });
   res.status(201).json({ data: await loadPublicConversation(visitor.id) });
 }));

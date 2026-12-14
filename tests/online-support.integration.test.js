@@ -259,6 +259,71 @@ test('a shared widget name applies to the history from every operator', async ()
   assert.deepEqual(operatorNames(await readPublicMessages()), actualNames);
 });
 
+test('availability surveys validate choices and store one historical card in the support conversation', async () => {
+  const settings = (await admin.get('/api/support-chat/settings').expect(200)).body.data;
+  assert.equal(settings.availabilitySurvey.questions[0].prompt, 'Що вас цікавить?');
+  const first = { id: crypto.randomUUID(), prompt: 'Що цікавить?', mode: 'single', options: [
+    { id: crypto.randomUUID(), label: 'Дата надходження' }
+  ] };
+  const second = { id: crypto.randomUUID(), prompt: 'Які варіанти розглядаєте?', mode: 'multiple', options: [
+    { id: crypto.randomUUID(), label: 'Інший колір' }, { id: crypto.randomUUID(), label: 'Інший обсяг пам’яті' }
+  ] };
+  const restore = async () => admin.put('/api/support-chat/settings')
+    .send({ ...settings, availabilitySurveyQuestions: settings.availabilitySurvey.questions }).expect(200);
+  try {
+    const saved = (await admin.put('/api/support-chat/settings')
+      .send({ ...settings, availabilitySurveyQuestions: [first, second] }).expect(200)).body.data;
+    assert.deepEqual(saved.availabilitySurvey.questions, [first, second]);
+    const olderClient = (await admin.put('/api/support-chat/settings').send(settings).expect(200)).body.data;
+    assert.deepEqual(olderClient.availabilitySurvey, saved.availabilitySurvey);
+
+    const { data: session } = (await request(app).post('/api/public/support-chat/session')
+      .send({ siteId, embedOrigin: 'https://mobiletrend.com.ua' }).expect(200)).body;
+    assert.equal(session.settings.availabilitySurvey.version, saved.availabilitySurvey.version);
+    const auth = { Authorization: `Bearer ${session.token}` };
+    const send = (data) => request(app).post('/api/public/support-chat/messages').set(auth).send(data);
+    const product = { url: 'https://mobiletrend.com.ua/apple-iphone-16/?tracking=1', title: 'Apple iPhone 16', article: 'IPHONE-16' };
+    const answers = [
+      { questionId: first.id, optionIds: [], customAnswer: 'Чи можна забронювати?' },
+      { questionId: second.id, optionIds: second.options.map((option) => option.id), customAnswer: 'До 35 000 грн' }
+    ];
+    const input = { clientMessageId: crypto.randomUUID(), availabilitySurvey: { version: saved.availabilitySurvey.version, product, answers } };
+    await send({ ...input, availabilitySurvey: { ...input.availabilitySurvey, answers: [
+      { ...answers[0], optionIds: [first.options[0].id] }, answers[1]
+    ] } }).expect(422);
+    await send({ ...input, availabilitySurvey: { ...input.availabilitySurvey, answers: [answers[0],
+      { ...answers[1], optionIds: [crypto.randomUUID()] }
+    ] } }).expect(422);
+
+    const result = (await send(input).expect(201)).body.data;
+    const reply = result.messages.find((message) => message.clientMessageId === input.clientMessageId);
+    assert.deepEqual(reply.availabilitySurvey, {
+      product: { ...product, url: 'https://mobiletrend.com.ua/apple-iphone-16/' },
+      answers: [
+        { question: first.prompt, selections: [], customAnswer: answers[0].customAnswer },
+        { question: second.prompt, selections: second.options.map((option) => option.label), customAnswer: answers[1].customAnswer }
+      ]
+    });
+    assert.match(reply.body, /Запит про наявність/u);
+    assert.match(reply.body, /До 35 000 грн/u);
+
+    await admin.put('/api/support-chat/settings').send({ ...settings,
+      availabilitySurveyQuestions: [{ ...first, prompt: 'Нове формулювання' }, second]
+    }).expect(200);
+    const replay = (await send(input).expect(201)).body.data;
+    assert.equal(replay.messages.filter((message) => message.availabilitySurvey).length, 1);
+    assert.equal(replay.messages.find((message) => message.availabilitySurvey).id, reply.id);
+    const stale = await send({ ...input, clientMessageId: crypto.randomUUID() }).expect(409);
+    assert.equal(stale.body.error.code, 'SUPPORT_SURVEY_CHANGED');
+    const detail = (await admin.get(`/api/support-chat/conversations/${result.id}`).expect(200)).body.data;
+    assert.deepEqual(detail.messages.find((message) => message.id === reply.id).availabilitySurvey, reply.availabilitySurvey);
+    const disabled = await admin.put('/api/support-chat/settings').send({ ...settings, availabilitySurveyQuestions: [] }).expect(200);
+    assert.deepEqual(disabled.body.data.availabilitySurvey.questions, []);
+  } finally {
+    await restore();
+  }
+});
+
 test('allowed origin setting blocks unknown embedding sites', async () => {
   const current = await admin.get('/api/support-chat/settings').expect(200);
   await admin.put('/api/support-chat/settings').send({
