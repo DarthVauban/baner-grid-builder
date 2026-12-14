@@ -1,18 +1,21 @@
 import QRCode from 'qrcode';
-import { env } from '../../config/env.js';
 import { query } from '../../db/pool.js';
 import { AppError } from '../../lib/app-error.js';
+import { getQrStorefront, isQrWorkspaceUrl } from './utm-qr-storefront.js';
 
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv', dateStyle: 'short' });
 const pageSize = 20;
 const statsDays = 30;
 
-function serialize(row, totalVisits = 0) {
-  const trackingUrl = row.tracking_origin ? new URL(`/q/${row.id}`, row.tracking_origin).href : null;
+function serialize(row, totalVisits = 0, storefront = null) {
+  const trackingEnabled = Boolean(row.tracking_origin);
+  // Resolve the storefront per environment even for codes saved before it had a public QR route.
+  const trackingUrl = trackingEnabled && storefront?.ready ? new URL(`/q/${row.id}`, storefront.origin).href : null;
   return {
     id: row.id,
     title: row.title,
     destinationUrl: row.destination_url,
+    trackingEnabled,
     trackingUrl,
     totalVisits,
     createdAt: row.created_at
@@ -28,7 +31,11 @@ function validateDirectQr(destinationUrl) {
 }
 
 export async function createUtmQrCode(ownerId, { requestId, title, destinationUrl, trackVisits }) {
-  const trackingOrigin = trackVisits ? new URL(env.APP_ORIGIN || env.mobilePublicOrigin).origin : null;
+  if (trackVisits && isQrWorkspaceUrl(destinationUrl)) {
+    throw new AppError(422, 'QR_WORKSPACE_DESTINATION', 'Для QR-коду з відстеженням вкажіть публічну адресу призначення.');
+  }
+  const storefront = trackVisits ? await getQrStorefront({ required: true }) : null;
+  const trackingOrigin = storefront?.origin ?? null;
   if (!trackVisits) validateDirectQr(destinationUrl);
 
   const inserted = await query(
@@ -49,7 +56,7 @@ export async function createUtmQrCode(ownerId, { requestId, title, destinationUr
   if (!row || row.title !== title || row.destination_url !== destinationUrl || Boolean(row.tracking_origin) !== trackVisits) {
     throw new AppError(409, 'QR_SAVE_CONFLICT', 'Цей запит уже використано. Відкрийте форму збереження повторно.');
   }
-  return serialize(row);
+  return serialize(row, 0, storefront);
 }
 
 export async function listUtmQrCodes(ownerId, { search, page }) {
@@ -63,18 +70,23 @@ export async function listUtmQrCodes(ownerId, { search, page }) {
   const rows = result.rows.slice(0, pageSize);
   const trackedIds = rows.filter((row) => row.tracking_origin).map((row) => row.id);
   const totals = new Map();
+  let storefront = null;
   if (trackedIds.length) {
     const placeholders = trackedIds.map((_, index) => `$${index + 1}`).join(', ');
-    const counts = await query(
-      `SELECT qr_code_id, SUM(visit_count) AS total
-       FROM utm_qr_daily_visits WHERE qr_code_id IN (${placeholders})
-       GROUP BY qr_code_id`,
-      trackedIds
-    );
+    const [counts, resolvedStorefront] = await Promise.all([
+      query(
+        `SELECT qr_code_id, SUM(visit_count) AS total
+         FROM utm_qr_daily_visits WHERE qr_code_id IN (${placeholders})
+         GROUP BY qr_code_id`,
+        trackedIds
+      ),
+      getQrStorefront()
+    ]);
+    storefront = resolvedStorefront;
     for (const row of counts.rows) totals.set(row.qr_code_id, Number(row.total));
   }
   return {
-    items: rows.map((row) => serialize(row, totals.get(row.id))),
+    items: rows.map((row) => serialize(row, totals.get(row.id), storefront)),
     hasNext: result.rows.length > pageSize
   };
 }
@@ -92,20 +104,24 @@ export async function getUtmQrCode(ownerId, id) {
   const result = await query('SELECT * FROM utm_qr_codes WHERE owner_id = $1 AND id = $2', [ownerId, id]);
   const row = result.rows[0];
   if (!row) throw new AppError(404, 'QR_CODE_NOT_FOUND', 'QR-код не знайдено.');
-  if (!row.tracking_origin) return { ...serialize(row), daily: [] };
+  if (!row.tracking_origin) return { ...serialize(row), trackingStoreOrigin: null, daily: [] };
 
   const days = recentDays();
-  const visits = await query(
-    `SELECT to_char(day::timestamptz, 'YYYY-MM-DD') AS day, visit_count
-     FROM utm_qr_daily_visits WHERE qr_code_id = $1 AND day >= $2::date
-     UNION ALL
-     SELECT NULL::text AS day, COALESCE(SUM(visit_count), 0) AS visit_count
-     FROM utm_qr_daily_visits WHERE qr_code_id = $1`,
-    [id, days[0]]
-  );
+  const [visits, storefront] = await Promise.all([
+    query(
+      `SELECT to_char(day::timestamptz, 'YYYY-MM-DD') AS day, visit_count
+       FROM utm_qr_daily_visits WHERE qr_code_id = $1 AND day >= $2::date
+       UNION ALL
+       SELECT NULL::text AS day, COALESCE(SUM(visit_count), 0) AS visit_count
+       FROM utm_qr_daily_visits WHERE qr_code_id = $1`,
+      [id, days[0]]
+    ),
+    getQrStorefront()
+  ]);
   const counts = new Map(visits.rows.map(({ day, visit_count: count }) => [day?.slice(0, 10) ?? null, Number(count)]));
   return {
-    ...serialize(row, counts.get(null)),
+    ...serialize(row, counts.get(null), storefront),
+    trackingStoreOrigin: storefront.origin,
     daily: days.map((date) => ({ date, visits: counts.get(date) ?? 0 }))
   };
 }
