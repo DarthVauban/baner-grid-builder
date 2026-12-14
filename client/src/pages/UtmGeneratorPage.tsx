@@ -82,72 +82,86 @@ export function UtmGeneratorPage() {
     }
   }
 
-  return <div className="utm-generator">
-    <header className="page-heading utm-generator__heading">
+  return <div className="tool-page">
+    <header className="page-heading">
       <p className="eyebrow">Інструменти робочого простору</p>
       <h1>Генератор UTM-міток</h1>
     </header>
 
     <div className="utm-generator__layout">
-      <form className="utm-generator__card utm-generator__form" onSubmit={(event) => void generate(event)} noValidate>
-        <h2>Параметри посилання</h2>
-        <label className="field utm-generator__wide">
-          <span>Посилання</span>
-          <input type="url" name="address" value={address} placeholder="https://mobiletrend.com.ua/" required
-            autoCapitalize="none" spellCheck={false} aria-invalid={error === 'address'}
-            aria-describedby={error === 'address' ? 'utm-generator-error' : undefined}
-            onChange={(event) => { setAddress(event.target.value); invalidateResult(); }} />
-        </label>
-        <div className="utm-generator__fields" role="group" aria-label="UTM-мітки"
-          aria-describedby={error === 'tags' ? 'utm-generator-error' : undefined}>
-          {fields.map(({ key, label, placeholder }) => <label key={key}
-            className={key === 'utm_campaign' ? 'field utm-generator__wide' : 'field'}>
-            <span>{label} <small>({key})</small></span>
-            <input name={key} value={tags[key] ?? ''} placeholder={placeholder} autoComplete="off" autoCapitalize="none"
-              spellCheck={false} onChange={(event) => { setTags({ ...tags, [key]: event.target.value }); invalidateResult(); }} />
-          </label>)}
-        </div>
-        {error && <p id="utm-generator-error" className="utm-generator__error" role="alert">
-          {error === 'address' ? 'Введіть повне посилання, що починається з https:// або http://.' : 'Додайте принаймні одну UTM-мітку.'}
-        </p>}
-        <div className="utm-generator__actions">
-          <button className="button button--primary" type="submit">Згенерувати</button>
-          <button className="button button--secondary" type="button" onClick={() => {
-            setAddress('');
-            setTags({});
-            invalidateResult();
-          }}>Очистити</button>
+      <form className="tool-panel" aria-labelledby="utm-generator-form-heading" onSubmit={(event) => void generate(event)} noValidate>
+        <header className="tool-panel__header">
+          <h2 id="utm-generator-form-heading">Параметри посилання</h2>
+        </header>
+        <div className="utm-generator__stack">
+          <label className="field">
+            <span>Посилання</span>
+            <input type="url" name="address" value={address} placeholder="https://mobiletrend.com.ua/" required
+              autoCapitalize="none" spellCheck={false} aria-invalid={error === 'address'}
+              aria-describedby={error === 'address' ? 'utm-generator-error' : undefined}
+              onChange={(event) => { setAddress(event.target.value); invalidateResult(); }} />
+          </label>
+          <div className="utm-generator__fields" role="group" aria-label="UTM-мітки"
+            aria-describedby={error === 'tags' ? 'utm-generator-error' : undefined}>
+            {fields.map(({ key, label, placeholder }) => <label key={key}
+              className={key === 'utm_campaign' ? 'field utm-generator__wide' : 'field'}>
+              <span>{label} <small>({key})</small></span>
+              <input name={key} value={tags[key] ?? ''} placeholder={placeholder} autoComplete="off" autoCapitalize="none"
+                spellCheck={false} onChange={(event) => { setTags({ ...tags, [key]: event.target.value }); invalidateResult(); }} />
+            </label>)}
+          </div>
+          {error && <p id="utm-generator-error" className="form-message form-message--error" role="alert">
+            {error === 'address' ? 'Введіть повне посилання, що починається з https:// або http://.' : 'Додайте принаймні одну UTM-мітку.'}
+          </p>}
+          <div className="utm-generator__actions">
+            <button className="button button--primary" type="submit">Згенерувати</button>
+            <button className="button button--secondary" type="button" onClick={() => {
+              setAddress('');
+              setTags({});
+              invalidateResult();
+            }}>Очистити</button>
+          </div>
         </div>
       </form>
 
-      <div className="utm-generator__results">
-        <section className="utm-generator__card" aria-labelledby="utm-generator-link-heading">
-          <h2 id="utm-generator-link-heading">Готове посилання</h2>
-          <output className="utm-generator__link" aria-label="Готова адреса з UTM-мітками" tabIndex={result ? 0 : undefined}>
-            {result ? result.address : <span>Посилання з’явиться після генерації.</span>}
-          </output>
-          <button className="button button--secondary" type="button" disabled={!result}
-            onClick={() => { if (result) void copyLink(result.address); }}>
-            <Icon name="copy" size={17} /> Скопіювати
-          </button>
-        </section>
-        <section className="utm-generator__card" aria-labelledby="utm-generator-qr-heading">
-          <h2 id="utm-generator-qr-heading">QR-код</h2>
-          <div className="utm-generator__qr" aria-live="polite">
-            {result?.qr.status === 'ready' ? <img src={result.qr.image} alt="QR-код посилання з UTM-мітками" />
-              : <div className="utm-generator__qr-placeholder">
-                <Icon name="qrCode" size={40} />
-                <p>{result?.qr.status === 'pending' ? 'Створюємо QR-код…' : result?.qr.status === 'failed'
-                  ? 'Не вдалося створити QR-код. Спробуйте скоротити посилання або мітки.' : 'Згенеруйте посилання, щоб отримати QR-код.'}</p>
-              </div>}
+      <div className="utm-generator__stack">
+        <section className="tool-panel" aria-labelledby="utm-generator-link-heading">
+          <header className="tool-panel__header">
+            <h2 id="utm-generator-link-heading">Готове посилання</h2>
+          </header>
+          <div className="utm-generator__stack">
+            <output className="code-output utm-generator__link" aria-label="Готова адреса з UTM-мітками" tabIndex={result ? 0 : undefined}>
+              {result?.address ?? 'Посилання з’явиться після генерації.'}
+            </output>
+            <button className="button button--secondary" type="button" disabled={!result}
+              onClick={() => { if (result) void copyLink(result.address); }}>
+              <Icon name="copy" size={17} /> Скопіювати
+            </button>
           </div>
-          {result?.qr.status === 'ready'
-            ? <a className="button button--secondary utm-generator__download" href={result.qr.image} download="utm-qr-code.png">
-              <Icon name="download" size={17} /> Завантажити PNG
-            </a>
-            : <button className="button button--secondary utm-generator__download" type="button" disabled>
-              <Icon name="download" size={17} /> Завантажити PNG
-            </button>}
+        </section>
+        <section className="tool-panel" aria-labelledby="utm-generator-qr-heading">
+          <header className="tool-panel__header">
+            <h2 id="utm-generator-qr-heading">QR-код</h2>
+          </header>
+          <div className="utm-generator__stack">
+            <div className="utm-generator__qr" aria-live="polite">
+              {result?.qr.status === 'ready' ? <img src={result.qr.image} alt="QR-код посилання з UTM-мітками" />
+                : <div className={result?.qr.status === 'failed' ? 'task-list-state task-list-state--error' : 'task-list-state'}>
+                  {result?.qr.status === 'pending'
+                    ? <span className="loading-screen__pulse" aria-hidden="true" />
+                    : <span className="task-list-state__icon"><Icon name="qrCode" size={28} /></span>}
+                  <p>{result?.qr.status === 'pending' ? 'Створюємо QR-код…' : result?.qr.status === 'failed'
+                    ? 'Не вдалося створити QR-код. Спробуйте скоротити посилання або мітки.' : 'Згенеруйте посилання, щоб отримати QR-код.'}</p>
+                </div>}
+            </div>
+            {result?.qr.status === 'ready'
+              ? <a className="button button--secondary" href={result.qr.image} download="utm-qr-code.png">
+                <Icon name="download" size={17} /> Завантажити PNG
+              </a>
+              : <button className="button button--secondary" type="button" disabled>
+                <Icon name="download" size={17} /> Завантажити PNG
+              </button>}
+          </div>
         </section>
       </div>
     </div>
