@@ -207,7 +207,7 @@ export function UtmGeneratorPage() {
         <span>Відстежувати переходи</span>
       </label>
       <p id="utm-qr-tracking-hint" className="utm-qr-save__hint">
-        Для відстеження завантажте PNG із бібліотеки після збереження. У ньому буде посилання з лічильником.
+        Завантажте PNG із бібліотеки після збереження. QR-код із відстеженням відкриватиметься через домен підключеного магазину Хорошоп.
       </p>
       {save.isError && <p className="form-message form-message--error" role="alert">{save.error.message}</p>}
     </ModalDialog>}

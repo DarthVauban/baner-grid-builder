@@ -5,6 +5,7 @@ import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
 import { createUtmQrCode, getUtmQrCode, getUtmQrDestination, listUtmQrCodes, recordUtmQrVisit } from './utm-qr.service.js';
+import { isQrWorkspaceUrl, qrChallengeHeader, qrProofHeader, qrProxyProof, qrRedirectHeader, qrRouteCheckPath } from './utm-qr-storefront.js';
 
 const router = Router();
 export const publicUtmQrRoutes = Router();
@@ -58,7 +59,7 @@ const redirect = asyncHandler(async (req, res) => {
   const id = idSchema.safeParse(req.params.id);
   if (!id.success) return res.status(404).type('text').send('QR-код не знайдено.');
   const destination = await getUtmQrDestination(id.data);
-  if (!destination) return res.status(404).type('text').send('QR-код не знайдено.');
+  if (!destination || isQrWorkspaceUrl(destination)) return res.status(404).type('text').send('QR-код не знайдено.');
 
   if (req.method === 'GET' && !isPreviewRequest(req)) {
     try {
@@ -67,12 +68,17 @@ const redirect = asyncHandler(async (req, res) => {
       console.error(JSON.stringify({ event: 'utm_qr_visit_write_failed', code: error.code }));
     }
   }
-  res.redirect(302, destination);
+  res.set(qrRedirectHeader, '1').redirect(302, destination);
 });
 
 publicUtmQrRoutes.use(noStore, (req, res, next) => {
   res.set('Referrer-Policy', 'no-referrer');
   next();
+});
+publicUtmQrRoutes.head(qrRouteCheckPath, (req, res) => {
+  const challenge = idSchema.safeParse(req.get(qrChallengeHeader));
+  if (!challenge.success) return res.status(404).end();
+  res.set(qrProofHeader, qrProxyProof(challenge.data)).status(204).end();
 });
 publicUtmQrRoutes.route('/:id').head(redirect).get(redirect);
 publicUtmQrRoutes.use((req, res) => res.status(404).type('text').send('QR-код не знайдено.'));

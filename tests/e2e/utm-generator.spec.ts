@@ -6,6 +6,14 @@ import { adminTest } from './support/admin-session';
 const heading = 'Генератор UTM-міток';
 const route = '/tools/utm-generator';
 
+adminTest.beforeEach(async ({ request }) => {
+  expect((await request.post('/__e2e/utm-qr/connect')).status()).toBe(204);
+});
+
+adminTest.afterEach(async ({ request }) => {
+  expect((await request.post('/__e2e/utm-qr/restore')).status()).toBe(204);
+});
+
 async function expectQrToEncode(page: Page, actualImage: string, link: string) {
   const expectedQr = await QRCode.toDataURL(link, { width: 1024, margin: 4 });
   // Compare rendered pixels since the browser and Node encode identical PNG pixels differently.
@@ -75,7 +83,7 @@ adminTest('saves a tracked QR, downloads the short link and shows guest redirect
   const detail = page.getByRole('region', { name: 'Тестовий QR для плаката' });
   await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText(destination);
   const trackedAddress = detail.getByLabel('Посилання для QR-коду');
-  await expect(trackedAddress).toHaveText(/\/q\/[a-f\d-]+$/u);
+  await expect(trackedAddress).toHaveText(/^https:\/\/qr-storefront\.example\.test\/q\/[a-f\d-]+$/u);
   const trackingLink = (await trackedAddress.textContent()) ?? '';
   const pngLink = detail.getByRole('link', { name: 'Завантажити PNG' });
   await expect(pngLink).toHaveAttribute('download', /^utm-qr-[a-f\d]+\.png$/u);
@@ -83,9 +91,12 @@ adminTest('saves a tracked QR, downloads the short link and shows guest redirect
 
   const stats = page.getByRole('region', { name: 'Статистика переходів' });
   await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 0');
-  const guest = await playwright.request.newContext();
+  const guest = await playwright.request.newContext({ baseURL: new URL(page.url()).origin });
   try {
-    const redirect = await guest.get(trackingLink, { maxRedirects: 0 });
+    const publicAddress = new URL(trackingLink);
+    const redirect = await guest.get(publicAddress.pathname, {
+      headers: { Host: publicAddress.host }, maxRedirects: 0
+    });
     expect(redirect.status()).toBe(302);
     expect(redirect.headers().location).toBe(destination);
   } finally {
