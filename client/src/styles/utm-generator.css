@@ -1,0 +1,29 @@
+.utm-generator { width: 100%; max-width: 1210px; min-width: 0; }
+.utm-generator__heading { margin-bottom: 24px; }
+.utm-generator__heading > .eyebrow { margin-bottom: 7px; }
+.utm-generator__layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
+.utm-generator__card { display: grid; align-content: start; justify-items: start; gap: 16px; min-width: 0; padding: clamp(16px, 2.1vw, 25px); border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.utm-generator__card h2 { margin: 0; color: var(--ink); font-size: 21px; line-height: 1.22; }
+.utm-generator__form { justify-items: stretch; gap: 20px; }
+.utm-generator__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.utm-generator__wide { grid-column: 1 / -1; }
+.utm-generator .field { min-width: 0; }
+.utm-generator .field small { color: var(--muted); font-size: 12px; font-weight: 500; }
+.utm-generator__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.utm-generator__error { margin: 0; color: var(--danger); font-size: 13px; }
+.utm-generator__results { display: grid; gap: 18px; min-width: 0; }
+.utm-generator__link { display: block; align-self: start; width: 100%; max-height: 10em; overflow: auto; overflow-wrap: anywhere; padding: 13px 14px; border-radius: 10px; background: var(--surface-soft); color: var(--ink); font: 13px/1.6 ui-monospace, Consolas, monospace; user-select: text; }
+.utm-generator__link > span { color: var(--muted); font-family: Inter, ui-sans-serif, sans-serif; }
+.utm-generator__qr { display: grid; justify-self: center; width: min(100%, 248px); aspect-ratio: 1; }
+.utm-generator__qr img { display: block; width: 100%; }
+.utm-generator__qr-placeholder { display: grid; place-content: center; justify-items: center; gap: 12px; padding: 14px; color: var(--muted); text-align: center; }
+.utm-generator__qr-placeholder p { margin: 0; font-size: 13px; line-height: 1.5; }
+.utm-generator__download { justify-self: center; }
+
+@media (max-width: 1000px) {
+  .utm-generator__layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 560px) {
+  .utm-generator__fields { grid-template-columns: minmax(0, 1fr); }
+}
