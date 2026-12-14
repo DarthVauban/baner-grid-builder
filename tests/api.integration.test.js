@@ -420,6 +420,8 @@ test('approval flow and shared banner storage work through REST API', async () =
 
   const defaultToolAccess = await secondUser.get('/api/users/tool-access').expect(200);
   assert.deepEqual(defaultToolAccess.body.data, []);
+  const initialCatalog = await secondUser.get('/api/users/tool-catalog').expect(200);
+  assert.equal(initialCatalog.body.data.tools.find(({ toolId }) => toolId === 'utm_generator').accessible, false);
 
   await admin.put(`/api/admin/users/${secondPendingUser.id}/tool-access`).send({ tools: [] }).expect(200);
   await secondUser.get('/api/grids').expect(403)
@@ -437,9 +439,11 @@ test('approval flow and shared banner storage work through REST API', async () =
   }).expect(403).expect((response) => assert.equal(response.body.error.code, 'PRIMARY_ADMIN_REQUIRED'));
   await secondUser.patch(`/api/admin/users/${pendingUser.id}/role`).send({ role: 'editor' }).expect(403);
   await admin.put(`/api/admin/users/${secondPendingUser.id}/tool-access`).send({
-    tools: ['banner_grid', 'blog_publications', 'product_selection'],
+    tools: ['banner_grid', 'blog_publications', 'product_selection', 'utm_generator'],
     canManageToolAccess: false
   }).expect(200);
+  const grantedCatalog = await secondUser.get('/api/users/tool-catalog').expect(200);
+  assert.equal(grantedCatalog.body.data.tools.find(({ toolId }) => toolId === 'utm_generator').accessible, true);
 
   const initialTwoFactorStatus = await secondUser.get('/api/users/profile/2fa').expect(200);
   assert.equal(initialTwoFactorStatus.body.data.enabled, false);

@@ -144,6 +144,14 @@ export const tools: ToolDefinition[] = [
     category: 'workspace'
   },
   {
+    id: 'utm_generator',
+    name: 'Генератор UTM-міток',
+    description: 'Посилання з UTM-мітками та QR-код для завантаження у PNG.',
+    path: '/tools/utm-generator',
+    icon: 'qrCode',
+    category: 'workspace'
+  },
+  {
     id: 'blog_publications',
     name: 'Публікації блогу',
     description: 'Планування статей, передача матеріалів і контроль публікацій команди.',
