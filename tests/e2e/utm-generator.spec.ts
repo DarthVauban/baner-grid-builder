@@ -6,14 +6,6 @@ import { adminTest } from './support/admin-session';
 const heading = 'Генератор UTM-міток';
 const route = '/tools/utm-generator';
 
-adminTest.beforeEach(async ({ request }) => {
-  expect((await request.post('/__e2e/utm-qr/connect')).status()).toBe(204);
-});
-
-adminTest.afterEach(async ({ request }) => {
-  expect((await request.post('/__e2e/utm-qr/restore')).status()).toBe(204);
-});
-
 async function expectQrToEncode(page: Page, actualImage: string, link: string) {
   const expectedQr = await QRCode.toDataURL(link, { width: 1024, margin: 4 });
   // Compare rendered pixels since the browser and Node encode identical PNG pixels differently.
@@ -70,14 +62,14 @@ adminTest('opens from workspace tools and copies and downloads the tagged addres
 
 adminTest('saves a tracked QR, downloads the short link and shows guest redirects in the library', async ({ page, playwright }) => {
   await page.goto(route);
-  const destination = 'https://example.com/poster?lang=uk&utm_source=print#offer';
-  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill('https://example.com/poster?lang=uk#offer');
+  const destination = 'https://qr-storefront.example.test/poster?lang=uk&utm_source=print#offer';
+  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill('https://qr-storefront.example.test/poster?lang=uk#offer');
   await page.getByLabel('Джерело (utm_source)').fill('print');
   await page.getByRole('button', { name: 'Згенерувати' }).click();
   await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
   const dialog = page.getByRole('dialog', { name: 'Зберегти QR-код' });
   await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill('Тестовий QR для плаката');
-  await expect(dialog.getByRole('checkbox', { name: 'Відстежувати переходи' })).toBeChecked();
+  await dialog.getByRole('checkbox', { name: 'Відстежувати переходи' }).check();
   await dialog.getByRole('button', { name: 'Зберегти', exact: true }).click();
 
   const detail = page.getByRole('region', { name: 'Тестовий QR для плаката' });
@@ -111,6 +103,28 @@ adminTest('saves a tracked QR, downloads the short link and shows guest redirect
   await expect(stats.getByLabel('Усього переходів')).toHaveText('Усього переходів 1');
   await page.getByRole('textbox', { name: 'Пошук QR-кодів' }).fill('для плаката');
   await expect(page.getByRole('button', { name: /Тестовий QR для плаката/ })).toBeVisible();
+});
+
+adminTest('saves the exact entered URL as a direct PNG when tracking routing is unavailable', async ({ page }) => {
+  await page.goto(route);
+  const address = 'https://qr-unrouted.example.test/products?color=black';
+  const expected = `${address}&utm_source=print`;
+  await page.getByRole('textbox', { name: 'Посилання', exact: true }).fill(address);
+  await page.getByLabel('Джерело (utm_source)').fill('print');
+  await page.getByRole('button', { name: 'Згенерувати' }).click();
+  await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Зберегти QR-код' });
+  await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill('QR без проксі');
+  await dialog.getByRole('checkbox', { name: 'Відстежувати переходи' }).check();
+  await dialog.getByRole('button', { name: 'Зберегти', exact: true }).click();
+
+  const detail = page.getByRole('region', { name: 'QR без проксі' });
+  await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText(expected);
+  await expect(detail.getByLabel('Посилання для QR-коду')).toHaveCount(0);
+  await expect(detail.getByRole('status').filter({ hasText: 'QR-код нижче' })).toBeVisible();
+  const download = detail.getByRole('link', { name: 'Завантажити PNG' });
+  await expect(download).toBeVisible();
+  await expectQrToEncode(page, (await download.getAttribute('href')) ?? '', expected);
 });
 
 adminTest.describe('on mobile', () => {
@@ -152,7 +166,7 @@ adminTest.describe('on mobile', () => {
     await page.getByRole('button', { name: 'Зберегти QR-код' }).click();
     const dialog = page.getByRole('dialog', { name: 'Зберегти QR-код' });
     await dialog.getByRole('textbox', { name: 'Назва QR-коду' }).fill('Тестовий прямий QR');
-    await dialog.getByRole('checkbox', { name: 'Відстежувати переходи' }).uncheck();
+    await expect(dialog.getByRole('checkbox', { name: 'Відстежувати переходи' })).not.toBeChecked();
     await dialog.getByRole('button', { name: 'Зберегти', exact: true }).click();
     const detail = page.getByRole('region', { name: 'Тестовий прямий QR' });
     await expect(detail.getByLabel('Кінцева адреса QR-коду')).toHaveText('https://example.com/?utm_content=leaflet');
