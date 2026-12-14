@@ -102,7 +102,7 @@ function selectionName(value) {
   return `Вибірка ${new Intl.DateTimeFormat('uk-UA', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date())}`;
 }
 
-function targetKey(productId, modificationId = null) {
+export function targetKey(productId, modificationId = null) {
   return `${productId}:${modificationId || 'product'}`;
 }
 
@@ -1017,7 +1017,7 @@ export class HoroshopPhotoService {
     return targets.rows;
   }
 
-  async createBatch({ selectionId = null, draftIds = [], userId, executor = 'server' }) {
+  async createBatch({ selectionId = null, draftIds = [], targetKeys = null, userId, executor = 'server' }) {
     if (!['server', 'desktop'].includes(executor)) throw new Error('Unknown Horoshop photo batch executor');
     const connection = await this.connection();
     if (selectionId) await this.assertSelection(selectionId, connection);
@@ -1081,6 +1081,10 @@ export class HoroshopPhotoService {
           return `$${values.length}`;
         });
         clauses.push(`draft.id IN (${placeholders.join(', ')})`);
+      }
+      if (targetKeys) {
+        values.push(targetKeys);
+        clauses.push(`draft.target_key = ANY($${values.length}::text[])`);
       }
       const drafts = await client.query(`
         SELECT DISTINCT draft.id, draft.source_url, draft.product_id, draft.modification_id

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 import sharp from 'sharp';
+import request from 'supertest';
 
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = 'pg-mem://horoshop-photo-parser-tests';
@@ -19,6 +20,8 @@ const { HoroshopCatalogService } = await import('../src/modules/search/horoshop/
 const { resolveHoroshopPhotoSelection } = await import('../src/modules/search/horoshop/photo-selection.js');
 const { HoroshopPhotoService } = await import('../src/modules/search/horoshop/photo.service.js');
 const { HoroshopPhotoDesktopService } = await import('../src/modules/search/horoshop/photo-desktop.service.js');
+const { horoshopPhotoMcpService } = await import('../src/modules/search/horoshop/photo-mcp.service.js');
+const { default: app } = await import('../src/app.js');
 const { ensureBootstrapAdmin } = await import('../src/modules/users/user.service.js');
 
 const ids = {
@@ -115,6 +118,71 @@ function createDesktopHarness() {
   });
   return { photoService, desktopService };
 }
+
+test('Codex authenticates, queues an exact modification, tracks local review and observes a manual transfer', async () => {
+  const { photoService, desktopService } = createDesktopHarness();
+  desktopService.ensureTargetFolder = async () => ({ id: null });
+  const selection = await photoService.createSelection({ name: 'Codex gallery', entries: ['PHONE-1-BLACK'], userId: ids.admin });
+  const credential = await horoshopPhotoMcpService.issueToken(ids.admin);
+  let device;
+  const rpc = (method, params) => request(app).post('/mcp')
+    .set('Authorization', `Bearer ${credential.token}`).set('Accept', 'application/json, text/event-stream')
+    .send({ jsonrpc: '2.0', id: 1, method, params });
+  async function call(name, args) {
+    const response = await rpc('tools/call', { name, arguments: args }).expect(200);
+    assert.ok(response.body.result, JSON.stringify(response.body));
+    return { error: response.body.result.isError, data: JSON.parse(response.body.result.content[0].text) };
+  }
+  const read = () => call('horoshop_photo_selection', { selectionId: selection.id });
+  try {
+    await request(app).post('/mcp').send({}).expect(401);
+    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }).expect(200);
+    const list = await rpc('tools/list', {}).expect(200);
+    assert.deepEqual(list.body.result.tools.map((tool) => tool.name), ['horoshop_photo_selection', 'horoshop_photo_submit_sources']);
+    const target = { productId: ids.phone, modificationId: ids.black, reason: 'Exact variant and colour' };
+    assert.equal((await read()).data.targets[0].status, 'needs_source');
+    await assert.rejects(() => horoshopPhotoMcpService.selection(randomUUID(), selection.id), { status: 404 });
+    const submit = (sourceUrl, input = target) => call('horoshop_photo_submit_sources', { selectionId: selection.id, sources: [{ ...input, sourceUrl }] });
+    assert.equal((await submit('https://comfy.ua.example/fake')).error, true);
+    assert.equal((await submit('https://comfy.ua/phone-black', { ...target, modificationId: ids.blue })).error, true);
+    const queued = await submit('https://comfy.ua/phone-black');
+    assert.equal(queued.data.targets[0].status, 'queued');
+    const id = queued.data.targets[0].runId;
+    assert.equal((await submit('https://comfy.ua/phone-black')).data.targets[0].runId, id);
+
+    const pairing = await desktopService.createPairing(ids.admin);
+    const claimed = await desktopService.claimPairing({ code: pairing.manualCode, deviceName: 'Codex preview test' });
+    device = await desktopService.authenticate(claimed.accessToken);
+    let job = await desktopService.claimJob(device, id);
+    assert.equal(job.codexSource.sourceUrl, 'https://comfy.ua/phone-black');
+    assert.equal((await read()).data.targets[0].status, 'parsing');
+    await desktopService.heartbeat(device, id, { phase: 'photo_review', current: 2, total: 3 });
+    const review = (await read()).data.targets[0];
+    assert.equal(review.status, 'ready_for_review');
+    assert.equal(review.previewCount, 2);
+    assert.equal(review.previewErrorCount, 1);
+    assert.equal((await photoService.selection(selection.id)).products[0].modifications[0].draft.assets.length, 0);
+
+    await desktopService.failJob(device, id, { message: 'Wrong colour' });
+    assert.equal((await read()).data.targets[0].status, 'needs_attention');
+    assert.deepEqual((await submit('https://comfy.ua/phone-black')).data.updated, []);
+    await submit('https://allo.ua/other-black');
+    job = await desktopService.claimJob(device, id);
+    assert.equal(job.codexSource.sourceUrl, 'https://allo.ua/other-black');
+    const buffer = await sharp({ create: { width: 800, height: 800, channels: 3, background: '#ab34ee' } }).webp().toBuffer();
+    await desktopService.uploadAsset(device, id, { buffer, sourceUrl: 'https://allo.ua/black.webp', sortOrder: 0, originalName: 'black.webp' });
+    await desktopService.completeJob(device, id, { sourceUrl: job.codexSource.sourceUrl, foundCount: 1 });
+    assert.equal((await read()).data.targets[0].status, 'transferred');
+    const draft = (await photoService.selection(selection.id)).products[0].modifications[0].draft;
+    assert.equal(draft.assets.length, 1);
+    assert.equal(draft.publishStatus, 'draft');
+  } finally {
+    if (device) await desktopService.revokeDevice(device.userId, device.id);
+    await photoService.deleteSelection(selection.id);
+    await horoshopPhotoMcpService.revokeToken(ids.admin);
+  }
+  await rpc('tools/list', {}).expect(401);
+});
 
 test('desktop parser coalesces concurrent media-folder creation', async () => {
   const desktopService = new HoroshopPhotoDesktopService({ databasePool: pool });
