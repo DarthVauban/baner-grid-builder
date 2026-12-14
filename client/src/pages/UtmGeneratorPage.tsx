@@ -1,9 +1,16 @@
-import { useRef, useState, type FormEvent } from 'react';
-import QRCode from 'qrcode';
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { ModalDialog } from '../components/ModalDialog';
+import { UtmQrLibrary } from '../components/UtmQrLibrary';
+import { UtmQrPreview } from '../components/UtmQrPreview';
+import { api } from '../lib/api';
 import { copyToClipboard } from '../lib/banner-generator';
 import { useToast } from '../toast/ToastContext';
+import type { SaveUtmQrCodeInput } from '../types/utm-qr';
 import '../styles/utm-generator.css';
+import './AnalyticsPage.css';
 
 const fields = [
   { key: 'utm_source', label: 'Джерело', placeholder: 'instagram' },
@@ -14,8 +21,6 @@ const fields = [
 ] as const;
 
 type Tags = Partial<Record<(typeof fields)[number]['key'], string>>;
-type QrState = { status: 'pending' | 'failed' } | { status: 'ready'; image: string };
-type GeneratedLink = { address: string; qr: QrState };
 
 function parseWebAddress(value: string) {
   try {
@@ -28,22 +33,32 @@ function parseWebAddress(value: string) {
 
 export function UtmGeneratorPage() {
   const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const inLibrary = params.get('tab') === 'library';
   const [address, setAddress] = useState('');
   const [tags, setTags] = useState<Tags>({});
   const [error, setError] = useState<'address' | 'tags' | null>(null);
-  const [result, setResult] = useState<GeneratedLink | null>(null);
-  const generation = useRef(0);
+  const [link, setLink] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SaveUtmQrCodeInput | null>(null);
+  const save = useMutation({
+    mutationFn: api.utmQr.save,
+    onSuccess: (code) => {
+      void queryClient.invalidateQueries({ queryKey: ['utm-qr', 'library'] });
+      setDraft(null);
+      showToast('QR-код збережено в бібліотеці.', 'success');
+      openLibrary(code.id);
+    }
+  });
 
   function invalidateResult() {
-    generation.current += 1;
     setError(null);
-    setResult(null);
+    setLink(null);
   }
 
-  async function generate(event: FormEvent<HTMLFormElement>) {
+  function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     invalidateResult();
-    const request = generation.current;
     const url = parseWebAddress(address.trim());
     if (!url) {
       setError('address');
@@ -58,28 +73,36 @@ export function UtmGeneratorPage() {
       return;
     }
 
-    const link = url.href;
-    // Any QR payload above this length exceeds the capacity of even the densest QR mode.
-    if (link.length > 8000) {
-      setResult({ address: link, qr: { status: 'failed' } });
-      return;
-    }
-    setResult({ address: link, qr: { status: 'pending' } });
-    try {
-      const image = await QRCode.toDataURL(link, { width: 1024, margin: 4 });
-      if (request === generation.current) setResult({ address: link, qr: { status: 'ready', image } });
-    } catch {
-      if (request === generation.current) setResult({ address: link, qr: { status: 'failed' } });
-    }
+    setLink(url.href);
   }
 
-  async function copyLink(link: string) {
+  async function copyLink(value: string) {
     try {
-      await copyToClipboard(link);
+      await copyToClipboard(value);
       showToast('Посилання скопійовано.', 'success');
     } catch {
       showToast('Не вдалося скопіювати посилання. Його можна виділити й скопіювати вручну.', 'error');
     }
+  }
+
+  function openLibrary(id?: string) {
+    setParams(id ? { tab: 'library', qr: id } : { tab: 'library' });
+  }
+
+  function openSaveDialog() {
+    if (!link) return;
+    save.reset();
+    setDraft({
+      requestId: crypto.randomUUID(),
+      title: new URL(link).searchParams.get('utm_campaign')?.slice(0, 120) ?? '',
+      destinationUrl: link,
+      trackVisits: true
+    });
+  }
+
+  function editDraft(change: Partial<Pick<SaveUtmQrCodeInput, 'title' | 'trackVisits'>>) {
+    save.reset();
+    setDraft((current) => current ? { ...current, ...change, requestId: crypto.randomUUID() } : null);
   }
 
   return <div className="tool-page">
@@ -88,8 +111,17 @@ export function UtmGeneratorPage() {
       <h1>Генератор UTM-міток</h1>
     </header>
 
-    <div className="utm-generator__layout">
-      <form className="tool-panel" aria-labelledby="utm-generator-form-heading" onSubmit={(event) => void generate(event)} noValidate>
+    <nav className="banner-tool-tabs" aria-label="Розділи генератора">
+      <button type="button" className={!inLibrary ? 'active' : ''} aria-current={!inLibrary ? 'page' : undefined}
+        onClick={() => setParams({})}><Icon name="qrCode" size={18} /> Генератор</button>
+      <button type="button" className={inLibrary ? 'active' : ''} aria-current={inLibrary ? 'page' : undefined}
+        onClick={() => { if (!inLibrary) openLibrary(); }}><Icon name="savedGrids" size={18} /> Бібліотека QR-кодів</button>
+    </nav>
+
+    {inLibrary ? <UtmQrLibrary selectedId={params.get('qr') ?? ''} onSelect={openLibrary}
+      onGenerate={() => setParams({})} onCopy={(value) => void copyLink(value)} />
+      : <div className="utm-generator__layout">
+      <form className="tool-panel" aria-labelledby="utm-generator-form-heading" onSubmit={generate} noValidate>
         <header className="tool-panel__header">
           <h2 id="utm-generator-form-heading">Параметри посилання</h2>
         </header>
@@ -130,11 +162,11 @@ export function UtmGeneratorPage() {
             <h2 id="utm-generator-link-heading">Готове посилання</h2>
           </header>
           <div className="utm-generator__stack">
-            <output className="code-output utm-generator__link" aria-label="Готова адреса з UTM-мітками" tabIndex={result ? 0 : undefined}>
-              {result?.address ?? 'Посилання з’явиться після генерації.'}
+            <output className="code-output utm-generator__link" aria-label="Готова адреса з UTM-мітками" tabIndex={link ? 0 : undefined}>
+              {link ?? 'Посилання з’явиться після генерації.'}
             </output>
-            <button className="button button--secondary" type="button" disabled={!result}
-              onClick={() => { if (result) void copyLink(result.address); }}>
+            <button className="button button--secondary" type="button" disabled={!link}
+              onClick={() => { if (link) void copyLink(link); }}>
               <Icon name="copy" size={17} /> Скопіювати
             </button>
           </div>
@@ -143,27 +175,41 @@ export function UtmGeneratorPage() {
           <header className="tool-panel__header">
             <h2 id="utm-generator-qr-heading">QR-код</h2>
           </header>
-          <div className="utm-generator__stack">
-            <div className="utm-generator__qr" aria-live="polite">
-              {result?.qr.status === 'ready' ? <img src={result.qr.image} alt="QR-код посилання з UTM-мітками" />
-                : <div className={result?.qr.status === 'failed' ? 'task-list-state task-list-state--error' : 'task-list-state'}>
-                  {result?.qr.status === 'pending'
-                    ? <span className="loading-screen__pulse" aria-hidden="true" />
-                    : <span className="task-list-state__icon"><Icon name="qrCode" size={28} /></span>}
-                  <p>{result?.qr.status === 'pending' ? 'Створюємо QR-код…' : result?.qr.status === 'failed'
-                    ? 'Не вдалося створити QR-код. Спробуйте скоротити посилання або мітки.' : 'Згенеруйте посилання, щоб отримати QR-код.'}</p>
-                </div>}
-            </div>
-            {result?.qr.status === 'ready'
-              ? <a className="button button--secondary" href={result.qr.image} download="utm-qr-code.png">
-                <Icon name="download" size={17} /> Завантажити PNG
-              </a>
-              : <button className="button button--secondary" type="button" disabled>
-                <Icon name="download" size={17} /> Завантажити PNG
-              </button>}
-          </div>
+          <UtmQrPreview address={link}>
+            <button className="button button--primary" type="button" disabled={!link} onClick={openSaveDialog}>
+              <Icon name="save" size={17} /> Зберегти QR-код
+            </button>
+          </UtmQrPreview>
         </section>
       </div>
-    </div>
+    </div>}
+
+    {draft && <ModalDialog ariaLabelledBy="utm-qr-save-heading" eyebrow="Бібліотека QR-кодів" title="Зберегти QR-код"
+      bodyClassName="utm-generator__stack" closeDisabled={save.isPending} onClose={() => setDraft(null)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!save.isPending && draft.title.trim()) save.mutate({ ...draft, title: draft.title.trim() });
+      }}
+      footer={<>
+        <button className="button button--secondary" type="button" disabled={save.isPending} onClick={() => setDraft(null)}>Скасувати</button>
+        <button className="button button--primary" type="submit" disabled={save.isPending || !draft.title.trim()}>
+          {save.isPending ? 'Зберігаємо…' : 'Зберегти'}
+        </button>
+      </>}>
+      <label className="field">
+        <span>Назва QR-коду</span>
+        <input autoFocus required maxLength={120} value={draft.title} disabled={save.isPending}
+          onChange={(event) => editDraft({ title: event.target.value })} placeholder="Наприклад, Зимова акція" />
+      </label>
+      <label className="utm-qr-save__tracking">
+        <input type="checkbox" checked={draft.trackVisits} disabled={save.isPending} aria-describedby="utm-qr-tracking-hint"
+          onChange={(event) => editDraft({ trackVisits: event.target.checked })} />
+        <span>Відстежувати переходи</span>
+      </label>
+      <p id="utm-qr-tracking-hint" className="utm-qr-save__hint">
+        Для відстеження завантажте PNG із бібліотеки після збереження. У ньому буде посилання з лічильником.
+      </p>
+      {save.isError && <p className="form-message form-message--error" role="alert">{save.error.message}</p>}
+    </ModalDialog>}
   </div>;
 }
