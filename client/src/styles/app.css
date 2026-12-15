@@ -116,6 +116,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .button--danger:hover:not(:disabled) { background: #ffedf1; }
 .button--small { min-height: 36px; padding: 7px 13px; border-radius: 10px; font-size: 13px; }
 .visually-hidden { width: 1px; height: 1px; position: absolute; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+.embed-code { overflow: auto; margin: 0; border: 1px solid #28344c; border-radius: 14px; padding: 17px 19px; color: #eff4ff; background: #111b2d; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .icon-button {
   width: 40px;

@@ -32,11 +32,12 @@ describe('Trade-in calculator tool', () => {
     expect(await screen.findByRole('link', { name: 'Прев’ю' })).toHaveAttribute('href', `/trade-in-calculator/preview/${widget.id}`);
     expect(screen.queryByLabelText('Код вставки')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Опублікувати' }));
-    const code = await screen.findByLabelText<HTMLTextAreaElement>('Код вставки');
-    expect(code.value).toContain(`<div data-mt-trade-in-calculator="${widget.publicId}"></div>`);
-    expect(code.value).toContain(`/api/public/trade-in-calculators/${widget.publicId}/embed.js`);
+    const code = await screen.findByLabelText('Код вставки');
+    expect(code).toHaveClass('embed-code');
+    expect(code.textContent).toContain(`<div data-mt-trade-in-calculator="${widget.publicId}"></div>`);
+    expect(code.textContent).toContain(`/api/public/trade-in-calculators/${widget.publicId}/embed.js`);
     fireEvent.click(screen.getByRole('button', { name: 'Скопіювати код' }));
-    expect(mocks.copy).toHaveBeenCalledWith(code.value);
+    expect(mocks.copy).toHaveBeenCalledWith(code.textContent);
     fireEvent.click(screen.getByRole('button', { name: 'Зняти з публікації' }));
     await waitFor(() => expect(screen.queryByLabelText('Код вставки')).not.toBeInTheDocument());
   });
@@ -64,7 +65,13 @@ describe('Trade-in calculator tool', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Додати колір' }));
     const colors = within(screen.getByRole('group', { name: 'Кольори' }));
     fireEvent.change(colors.getAllByLabelText('Назва кольору')[1], { target: { value: 'Natural' } });
-    fireEvent.change(colors.getAllByLabelText('HEX')[1], { target: { value: '#E1D5C3' } });
+    const hex = colors.getAllByLabelText('HEX')[1];
+    const picker = colors.getAllByLabelText('Палітра')[1];
+    expect(picker).toHaveAttribute('type', 'color');
+    fireEvent.change(hex, { target: { value: '#E1D5C3' } });
+    expect(picker).toHaveValue('#e1d5c3');
+    fireEvent.change(picker, { target: { value: '#b9c3d7' } });
+    expect(hex).toHaveValue('#b9c3d7');
     fireEvent.change(screen.getByLabelText('Пошук фото в каталозі'), { target: { value: photo.sku } });
     fireEvent.click(await screen.findByRole('button', { name: /iPhone 16 Blue/ }));
     expect(mocks.intakePhotos).toHaveBeenCalledWith(widget.id, photo.sku, expect.objectContaining({ aborted: false }));
@@ -84,7 +91,7 @@ describe('Trade-in calculator tool', () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(widget.id, {
       revision: 1,
       intake: {
-        colors: [{ id: expect.any(String), name: 'Ocean Blue', hex: blue.hex }, { id: expect.any(String), name: 'Natural', hex: '#E1D5C3' }, blue],
+        colors: [{ id: expect.any(String), name: 'Ocean Blue', hex: blue.hex }, { id: expect.any(String), name: 'Natural', hex: '#b9c3d7' }, blue],
         models: [
           { id: expect.any(String), name: 'iPhone 17', photoOfferId: null, colorIds: [],
             rates: [{ id: expect.any(String), storageGb: 512, pricesUah: { defects: 12000, physical: 15500, esim: 14500 } }] },

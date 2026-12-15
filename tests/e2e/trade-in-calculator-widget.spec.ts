@@ -21,6 +21,12 @@ const unavailableOffer = {
   ...alternateOffer, id: 'variant-256-black', title: 'iPhone 16 256 ГБ Black', sku: 'IP16-256-BLACK',
   color: offer.color, price: null, availability: 'Немає в наявності', inStock: false
 };
+const duplicateCombination = { ...offer, id: 'variant-other-sku', sku: 'IP16-128-OTHER', price: 2399900 };
+const products = [
+  { id: offer.productId, title: 'iPhone 16', brand: 'Apple', popularity: 1, offers: [alternateOffer, duplicateCombination, offer, unavailableOffer] },
+  ...['15', '14', '13'].map((model) => ({ id: `phone-${model}`, title: `iPhone ${model}`, brand: 'Apple', popularity: 0,
+    offers: [{ ...offer, id: `variant-${model}`, productId: `phone-${model}`, title: `iPhone ${model} 128 ГБ`, sku: `IP${model}-128` }] }))
+];
 const device = {
   rateId: 'iphone-14-pro-128', model: 'iPhone 14 Pro', storageGb: 128, condition: 'ideal', sim: 'physical',
   amount: 1800000, colorId: 'space-black', color: 'Space Black'
@@ -89,7 +95,7 @@ for (const mobile of [false, true]) {
           ...otherRates.map(({ model }) => ({ id: model, name: model, imageUrl: '', colors: [] })),
           { id: device.model, name: device.model, imageUrl: pinnedPhoto, colors: [{ id: device.colorId, name: device.color, hex: '#212121' }] }
         ],
-        products: [{ id: offer.productId, title: 'iPhone 16', brand: 'Apple', popularity: 1, offers: [alternateOffer, offer, unavailableOffer] }],
+        products,
         stores: [store], storeUrl: storefront, catalogReady: true
       } } }));
       await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: [] } }));
@@ -190,8 +196,25 @@ for (const mobile of [false, true]) {
       await expect(frame.getByRole('button', { name: 'Змінити', exact: true })).toHaveCount(1);
       await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
       await expect(frame.getByRole('button', { name: 'Вживані', exact: true })).toHaveCount(0);
-      const card = frame.getByRole('article');
+      const cards = frame.getByRole('article');
+      await expect(cards).toHaveCount(4);
+      const card = cards.first();
       await expect(card.getByRole('heading', { name: alternateOffer.title })).toBeVisible();
+      const bounds = await cards.evaluateAll((items) => items.map((item) => {
+        const { top, left, right, width } = item.getBoundingClientRect();
+        return { top, left, right, width };
+      }));
+      const firstRow = bounds.filter((item) => item.top === bounds[0].top);
+      expect(firstRow).toHaveLength(mobile ? 2 : 4);
+      expect(firstRow.every((item) => Math.abs(item.width - bounds[0].width) <= 1)).toBe(true);
+      const main = await root.locator('.tic-main').evaluate((item) => item.getBoundingClientRect().toJSON());
+      expect(Math.abs(firstRow[0].left - main.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(firstRow[firstRow.length - 1].right - main.right)).toBeLessThanOrEqual(1);
+      if (!mobile) {
+        const summary = await frame.getByRole('complementary', { name: 'Ваш обмін' }).boundingBox();
+        const firstCard = await card.boundingBox();
+        expect(firstCard!.y).toBeGreaterThanOrEqual(summary!.y + summary!.height);
+      }
       await expect(card.getByText('Новий', { exact: true })).toHaveCount(0);
       await expect(card).toHaveCSS('border-top-width', '0px');
       const productImage = card.locator('.tic-product-card__image');
@@ -224,6 +247,7 @@ for (const mobile of [false, true]) {
       await smaller.click();
       await expect(card.getByText('В наявності', { exact: true })).toBeVisible();
       await expect(card.getByText(`Арт. ${offer.sku}`)).toBeVisible();
+      await expect(card.getByRole('button', { name: 'Модифікація' })).toHaveCount(0);
       await expect(larger).toHaveAttribute('data-unavailable', 'true');
       await expect(blue).toHaveAttribute('data-unavailable', 'true');
       await blue.click();

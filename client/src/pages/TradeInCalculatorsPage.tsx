@@ -69,7 +69,7 @@ export default function TradeInCalculatorsPage() {
       await copyToClipboard(snippet);
       showToast('Код вставки скопійовано.');
     } catch {
-      setError('Код не вдалося скопіювати. Виділіть його в полі вручну.');
+      setError('Не вдалося скопіювати код. Його можна виділити й скопіювати вручну.');
     }
   }
 
@@ -107,9 +107,9 @@ export default function TradeInCalculatorsPage() {
                 revision: selected.revision, published: !selected.active
               }))}>{selected.active ? 'Зняти з публікації' : 'Опублікувати'}</button>
           </div>
-          {snippet && <div className="campaign-pricing">
+          {snippet && <div className="campaign-pricing trade-in-embed">
             <p>Вставте цей код у HTML потрібної сторінки Хорошопа.</p>
-            <label className="campaign-name">Код вставки<textarea rows={4} readOnly value={snippet} /></label>
+            <pre className="embed-code" aria-label="Код вставки"><code>{snippet}</code></pre>
             <button type="button" className="button button--secondary" onClick={() => void copy()}><Icon name="copy" size={16} />Скопіювати код</button>
           </div>}
         </section>}

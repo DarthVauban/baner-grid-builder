@@ -36,7 +36,8 @@
 .intake-rate, .intake-color { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 8px; align-items: end; margin-bottom: 10px; }
 .intake-rate label, .intake-color label { font-size: .84rem; }
 .intake-color { grid-template-columns: minmax(0, 2fr) minmax(76px, 1fr) auto auto; }
-.intake-color-dot { width: 24px; height: 24px; align-self: end; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface-soft); }
+.intake-color-picker input[type=color] { width: 46px; height: 38px; padding: 4px; cursor: pointer; }
+.trade-in-embed .embed-code { margin-bottom: 10px; }
 .intake-photo { display: grid; gap: 9px; }
 .intake-photo > p { margin: 0; }
 .intake-photo__current { color: var(--muted); font-size: .875rem; }

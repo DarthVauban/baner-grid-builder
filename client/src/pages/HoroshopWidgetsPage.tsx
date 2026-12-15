@@ -84,7 +84,7 @@ export function HoroshopWidgetsPage() {
               {publish.isPending ? 'Створюємо випуск…' : 'Створити випуск'}
             </button>}
           </div>
-          <pre className="horoshop-widgets-setup__code"><code>{embedCode}</code></pre>
+          <pre className="embed-code"><code>{embedCode}</code></pre>
         </>}
         <div className="horoshop-widgets-setup__steps">
           <p><strong>1</strong><span>Додайте код перед <code>&lt;/body&gt;</code> у глобальний шаблон Хорошопа.</span></p>
