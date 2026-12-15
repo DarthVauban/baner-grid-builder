@@ -112,6 +112,8 @@ for (const mobile of [false, true]) {
       const frame = container.frameLocator('iframe');
       const root = frame.locator('#trade-in-calculator-root');
       await expect(frame.getByRole('heading', { name: 'Оцініть свій iPhone' })).toBeVisible();
+      await expect(root.locator('.tic')).toHaveCSS('background-color', 'rgb(246, 245, 242)');
+      await expect(root.locator('.tic-panel').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
       await expect.poll(async () => {
         const outerHeight = (await element.boundingBox())?.height || 0;
         const innerHeight = (await root.boundingBox())?.height || 0;
