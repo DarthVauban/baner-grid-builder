@@ -28,7 +28,7 @@ const quote: TradeInQuote = {
 
 function renderCalculator() {
   return render(<QueryClientProvider client={new QueryClient()}>
-    <TradeInCalculator preview={false} />
+    <TradeInCalculator widgetId="published-widget" preview={false} />
   </QueryClientProvider>);
 }
 

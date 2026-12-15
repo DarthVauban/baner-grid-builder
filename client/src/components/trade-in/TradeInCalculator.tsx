@@ -107,20 +107,27 @@ function Checkout({ stores, contact, change, busy, error, submit }: {
   </form>;
 }
 
-export function TradeInCalculator({ preview }: { preview: boolean }) {
-  const api = tradeInCalculatorApi(preview);
+interface CalculatorProps {
+  widgetId: string;
+  preview: boolean;
+  embedded?: boolean;
+  onStepChange?: () => void;
+}
+
+export function TradeInCalculator({ widgetId, preview, embedded = false, onStepChange }: CalculatorProps) {
+  const api = tradeInCalculatorApi(widgetId, preview);
   const data = useQuery({
-    queryKey: ['trade-in-calculator', preview], queryFn: ({ signal }) => api.data(signal), retry: false, staleTime: 60_000
+    queryKey: ['trade-in-calculator', widgetId, preview], queryFn: ({ signal }) => api.data(signal), retry: false, staleTime: 60_000
   });
-  if (!data.data) return <main className="ti-state">
+  if (!data.data) return <main className="tic tic--loading">
     <h1>{data.error ? 'Калькулятор тимчасово недоступний' : 'Завантажуємо Trade-in'}</h1>
     {data.error && <button className="tic-button" type="button" onClick={() => void data.refetch()}>Спробувати ще раз</button>}
   </main>;
-  return <CalculatorFlow data={data.data} preview={preview} />;
+  return <CalculatorFlow data={data.data} widgetId={widgetId} preview={preview} embedded={embedded} onStepChange={onStepChange} />;
 }
 
-function CalculatorFlow({ data, preview }: { data: TradeInCalculatorData; preview: boolean }) {
-  const api = tradeInCalculatorApi(preview);
+function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: CalculatorProps & { data: TradeInCalculatorData }) {
+  const api = tradeInCalculatorApi(widgetId, preview);
   const [step, setStep] = useState<Step>('device');
   const [devices, setDevices] = useState<TradeInDeviceSelection[]>([]);
   const [model, setModel] = useState('');
@@ -138,16 +145,20 @@ function CalculatorFlow({ data, preview }: { data: TradeInCalculatorData; previe
   const [copied, setCopied] = useState(false);
   const idempotency = useRef('');
   const heading = useRef<HTMLHeadingElement>(null);
+  const priorStep = useRef<Step>('device');
 
   const accessories = useQuery({
-    queryKey: ['trade-in-accessories', preview, accessoryPhoneId],
+    queryKey: ['trade-in-accessories', widgetId, preview, accessoryPhoneId],
     queryFn: ({ signal }) => api.accessories(accessoryPhoneId, signal),
     enabled: step === 'accessories' && Boolean(accessoryPhoneId), retry: false
   });
   useEffect(() => {
+    if (priorStep.current === step) return;
+    priorStep.current = step;
     heading.current?.focus({ preventScroll: true });
-    heading.current?.scrollIntoView?.({ block: 'start' });
-  }, [step]);
+    if (embedded) onStepChange?.();
+    else heading.current?.scrollIntoView?.({ block: 'start' });
+  }, [embedded, onStepChange, step]);
   const rates = data.devices.filter((rate) => rate.model === model);
   const selectedRate = rates.find((rate) => rate.id === draft.rateId);
   const estimates = devices.flatMap((device) => {
@@ -431,16 +442,16 @@ function CalculatorFlow({ data, preview }: { data: TradeInCalculatorData; previe
         </div>
         {chosenStore && <p><strong>Магазин</strong> {chosenStore.city}, {chosenStore.address || chosenStore.name}</p>}
         <p><strong>Попередня доплата</strong> {tradeInMoney(due)}</p>
-        {data.storeUrl && <a className="tic-button" href={data.storeUrl}>На головну магазину</a>}
+        {data.storeUrl && <a className="tic-button" href={data.storeUrl} target={embedded ? '_top' : undefined}>На головну магазину</a>}
       </section>;
       break;
   }
   const stage = stageFor[step];
-  return <div className="tic">
-    <header className="tic-header">
+  return <div className={`tic${embedded ? ' tic--embedded' : ''}`}>
+    {!embedded && <header className="tic-header">
       <div className="tic-brand"><span><Icon name="tradeIn" size={23} /></span><div><strong>MOBILE TREND</strong><small>Trade-in</small></div></div>
       {preview ? <span className="tic-badge">Тестовий режим</span> : data.storeUrl && <a href={data.storeUrl}>До магазину</a>}
-    </header>
+    </header>}
     <main className="tic-main">
       {step !== 'success' && <ol className="tic-progress" aria-label="Кроки обміну">
         {stages.map((label, index) => <li key={label} data-complete={index < stage} aria-current={index === stage ? 'step' : undefined}>

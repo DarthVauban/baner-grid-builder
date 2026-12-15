@@ -27,6 +27,7 @@ import catalogRoutes from './modules/catalog/catalog.routes.js';
 import photoParserRoutes from './modules/catalog/photo-parser.routes.js';
 import storefrontRoutes from './modules/catalog/storefront.routes.js';
 import tradeInRoutes, { publicTradeInRoutes } from './modules/trade-in/trade-in.routes.js';
+import { publicTradeInCalculatorRoutes, tradeInCalculatorAdminRoutes, tradeInCalculatorPreviewPage } from './modules/trade-in-calculator/calculator.routes.js';
 import storeMapRoutes, { publicStoreMapRoutes } from './modules/store-map/store-map.routes.js';
 import storeMapRegistrationRoutes, { publicStoreMapRegistrationRoutes } from './modules/store-map/registration.routes.js';
 import mediaRoutes from './modules/media/media.routes.js';
@@ -93,6 +94,7 @@ const webDistDir = path.resolve(currentDir, '../dist/web');
 const webIndex = path.join(webDistDir, 'index.html');
 const storefrontIndex = path.join(webDistDir, 'storefront.html');
 const tradeInIndex = path.join(webDistDir, 'trade-in.html');
+const tradeInCalculatorIndex = path.join(webDistDir, 'trade-in-calculator.html');
 const storeMapIndex = path.join(webDistDir, 'store-map.html');
 const storeMapRegistrationIndex = path.join(webDistDir, 'store-map-registration.html');
 const supportChatIndex = path.join(webDistDir, 'support-chat.html');
@@ -189,7 +191,7 @@ if (env.APP_ORIGIN) {
   app.use((req, res, next) => {
     if (req.path.startsWith('/api/public/application-forms')) return next();
     if (req.path.startsWith('/api/public/application-form-campaigns')) return next();
-    if (req.path.startsWith('/api/public/trade-in')) return next();
+    if (req.path.startsWith('/api/public/trade-in/') || req.path.startsWith('/api/public/trade-in-calculators/')) return next();
     if (req.path.startsWith('/api/public/store-map')) return next();
     if (req.path.startsWith('/api/public/banner-grids')) return next();
     if (req.path.startsWith('/api/public/support-chat')) return next();
@@ -276,6 +278,7 @@ app.use('/api/form-campaigns', formCampaignRoutes);
 app.use('/api/catalog/photo-parser', photoParserRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/trade-in', tradeInRoutes);
+app.use('/api/trade-in-calculators', tradeInCalculatorAdminRoutes);
 app.use('/api/store-map/registration', storeMapRegistrationRoutes);
 app.use('/api/store-map', storeMapRoutes);
 app.use('/api/facebook-publications', facebookPublicationRoutes);
@@ -284,6 +287,7 @@ app.use('/api/storefront', publicEmbedCors, storefrontRoutes);
 app.use('/api/public/application-forms', publicEmbedCors, publicApplicationRoutes);
 app.use('/api/public/application-form-campaigns', publicEmbedCors, publicFormCampaignRoutes);
 app.use('/api/public/trade-in', publicEmbedCors, publicTradeInRoutes);
+app.use('/api/public/trade-in-calculators', publicEmbedCors, publicTradeInCalculatorRoutes(sendTradeInCalculatorFrame));
 app.use('/api/public/store-map/registration', publicStoreMapRegistrationRoutes);
 app.use('/api/public/store-map', publicEmbedCors, publicStoreMapRoutes);
 app.use('/api/public/banner-grids', publicEmbedCors, publicGridRoutes);
@@ -377,6 +381,22 @@ app.get(/^\/trade-in\/preview\/storefront(?:\/.*)?$/, requireAuth, requireToolAc
   res.setHeader('Cache-Control', 'no-store');
   return sendBuiltHtml(res, tradeInIndex, 'Trade-in preview');
 });
+
+function sendTradeInCalculatorFrame(res, origins = []) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Referrer-Policy', 'strict-origin');
+  if (origins.length) {
+    res.removeHeader('X-Frame-Options');
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'self'", "script-src 'self'", "connect-src 'self'", "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: https:", "object-src 'none'", "base-uri 'self'", widgetFrameAncestors(origins)
+    ].join('; '));
+  }
+  return sendBuiltHtml(res, tradeInCalculatorIndex, 'Trade-in calculator');
+}
+
+app.get('/trade-in-calculator/preview/:id', ...tradeInCalculatorPreviewPage(sendTradeInCalculatorFrame));
 
 app.get('/smartphones/:slug', asyncHandler(async (req, res, next) => {
   if (!req.isStandaloneStorefront) return next();

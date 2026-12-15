@@ -96,10 +96,11 @@ function matchesAny(column, values, params) {
   return `${column} IN (${placeholders.join(', ')})`;
 }
 
-export async function calculatorConnection(db) {
+export async function calculatorConnection(db, generation = null) {
   const { rows } = await db.query(`
     SELECT id, generation, store_domain FROM search_horoshop_connections
-    WHERE singleton = TRUE AND status IN ('connected', 'syncing')`);
+    WHERE singleton = TRUE AND status IN ('connected', 'syncing')${generation ? ' AND generation = $1' : ''}`,
+  generation ? [generation] : []);
   return rows[0] || null;
 }
 

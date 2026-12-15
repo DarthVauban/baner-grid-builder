@@ -5,7 +5,6 @@ import { BrowserRouter } from 'react-router-dom';
 import { TradeInPublicApp } from './app/TradeInPublicApp';
 import './styles/trade-in-entry.css';
 import './styles/trade-in-public.css';
-import './styles/trade-in-calculator.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {

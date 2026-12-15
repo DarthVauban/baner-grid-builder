@@ -36,11 +36,11 @@ function addDeviceImages(rates, products) {
   });
 }
 
-export async function calculatorData(config, db = pool) {
+export async function calculatorData({ generation = null, db = pool } = {}) {
   const [rates, stores, connection] = await Promise.all([
     readPrices(db),
     db.query(storeSql + ' ORDER BY normalized_city, normalized_name, id'),
-    calculatorConnection(db)
+    calculatorConnection(db, generation)
   ]);
   const categories = connection ? await calculatorCategories(db, connection) : null;
   const products = connection ? await calculatorProducts(db, connection, categories) : [];
@@ -50,13 +50,13 @@ export async function calculatorData(config, db = pool) {
     stores: stores.rows.map(serializePublicStoreMapPoint).map(({ id, name, city, address, hoursText }) => ({
       id, name, city, address, hoursText
     })),
-    storeUrl: config.header.storeButtonUrl || (connection ? `https://${connection.store_domain}` : config.header.logoLink),
+    storeUrl: connection ? `https://${connection.store_domain}` : '',
     catalogReady: Boolean(connection)
   };
 }
 
-export async function accessoryOptions(productId, db = pool) {
-  const connection = await calculatorConnection(db);
+export async function accessoryOptions(productId, { generation = null, db = pool } = {}) {
+  const connection = await calculatorConnection(db, generation);
   if (!connection) return [];
   return calculatorAccessories(db, connection, await calculatorCategories(db, connection), productId);
 }
@@ -77,9 +77,9 @@ export function calculatorTotals(devices, items) {
   return { deviceTotal, itemTotal, due: Math.max(0, itemTotal - deviceTotal), remaining: Math.max(0, deviceTotal - itemTotal) };
 }
 
-async function quoteItems(items, db) {
+async function quoteItems(items, db, generation) {
   if (!items.length) return [];
-  const connection = await calculatorConnection(db);
+  const connection = await calculatorConnection(db, generation);
   if (!connection) throw new AppError(409, 'TRADE_IN_CATALOG_UNAVAILABLE', 'Каталог товарів тимчасово недоступний.');
   const categories = await calculatorCategories(db, connection);
   const phoneIds = [...new Set(items.filter((item) => !item.forProductId).map((item) => item.productId))];
@@ -104,8 +104,8 @@ async function quoteItems(items, db) {
   });
 }
 
-export async function calculatorQuote(selection, db = pool) {
-  const [rates, items] = await Promise.all([readPrices(db), quoteItems(selection.items, db)]);
+export async function calculatorQuote(selection, { generation = null, db = pool } = {}) {
+  const [rates, items] = await Promise.all([readPrices(db), quoteItems(selection.items, db, generation)]);
   const devices = quoteDevices(rates, selection.devices);
   const totals = calculatorTotals(devices, items);
   const token = createHash('sha256').update(JSON.stringify({
@@ -151,9 +151,9 @@ function applicationFields(quote, store, input) {
   };
 }
 
-export async function submitCalculatorApplication({ settings, config, input, req, preview, db = pool }) {
+export async function submitCalculatorApplication({ widget, input, req, preview, db = pool }) {
   if (input.honeypot) return { status: 204, data: null };
-  const publicId = settings.publicId;
+  const publicId = widget.public_id;
   const key = `${preview ? 'calculator-preview' : 'calculator'}:${input.idempotencyKey}`;
   async function previousSubmission() {
     const { rows } = await db.query(`
@@ -163,12 +163,9 @@ export async function submitCalculatorApplication({ settings, config, input, req
   }
   const existing = await previousSubmission();
   if (existing) return existing;
-  const [quote, stores, forms] = await Promise.all([
-    calculatorQuote(input, db),
-    db.query(storeSql + ' AND id = $1', [input.storeId]),
-    config.formReference.formId ? db.query(`
-      SELECT id, name FROM application_forms WHERE id = $1 AND form_type = 'workflow' AND status <> 'archived'
-    `, [config.formReference.formId]) : { rows: [] }
+  const [quote, stores] = await Promise.all([
+    calculatorQuote(input, { db, generation: preview ? null : widget.connection_generation }),
+    db.query(storeSql + ' AND id = $1', [input.storeId])
   ]);
   if (quote.token !== input.quoteToken) {
     throw new AppError(409, 'TRADE_IN_QUOTE_CHANGED', 'Ціни оновилися. Перевірте нову суму перед надсиланням заявки.');
@@ -177,11 +174,10 @@ export async function submitCalculatorApplication({ settings, config, input, req
   if (!store) throw new AppError(422, 'TRADE_IN_STORE_UNAVAILABLE', 'Вибране відділення більше недоступне. Оберіть інше.');
   const { values, fields } = applicationFields(quote, store, input);
   const primaryOffer = quote.items.find((item) => !item.forProductId).offer;
-  const form = forms.rows[0];
   try {
     return await createPublicApplication({
       publicId, input: { values, idempotencyKey: key }, req, skipBankRequirement: true,
-      formOverride: { id: form?.id || null, publicId, name: form?.name || 'Trade-in — калькулятор', fields },
+      formOverride: { id: null, publicId, name: `Trade-in — ${widget.name}`, fields },
       productOverride: { ...primaryOffer, url: primaryOffer.pageUrl, price: String(primaryOffer.price / 100), currency: 'UAH' },
       contextOverride: { pageTitle: preview ? '[Демо] Калькулятор Trade-in' : 'Калькулятор Trade-in' },
       source: preview ? 'trade_in_demo' : 'trade_in',

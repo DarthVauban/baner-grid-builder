@@ -21,6 +21,7 @@ export default defineConfig({
         workspace: 'client/index.html',
         storefront: 'client/storefront.html',
         tradeIn: 'client/trade-in.html',
+        tradeInCalculator: 'client/trade-in-calculator.html',
         storeMap: 'client/store-map.html',
         storeMapRegistration: 'client/store-map-registration.html',
         supportChat: 'client/support-chat.html'

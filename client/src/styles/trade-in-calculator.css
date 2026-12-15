@@ -1,3 +1,16 @@
+@font-face {
+  font-family: Garet;
+  src: url('../assets/fonts/Garet-Book.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Garet;
+  src: url('../assets/fonts/Garet-Heavy.woff2') format('woff2');
+  font-weight: 800;
+  font-display: swap;
+}
+body:has(#trade-in-calculator-root) { margin: 0; }
 .tic {
   --surface: #fff;
   --base: #f5f5ef;
@@ -17,6 +30,8 @@
   font: 16px/1.5 Garet, system-ui, sans-serif;
   color-scheme: light;
 }
+.tic--embedded { min-height: 0; }
+.tic--loading { display: grid; justify-items: center; align-content: center; min-height: 260px; padding: 1rem; text-align: center; }
 
 .tic *, .tic *::before, .tic *::after { box-sizing: border-box; }
 .tic h1, .tic h2, .tic h3, .tic p, .tic ol, .tic ul { margin: 0; }

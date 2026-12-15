@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { TradeInPublicPage } from '../components/trade-in/TradeInPublicPage';
-import { TradeInCalculator } from '../components/trade-in/TradeInCalculator';
 import { api } from '../lib/api';
 
 export function TradeInPublicApp() {
@@ -19,8 +18,6 @@ export function TradeInPublicApp() {
   if (settings.error || !settings.data) {
     return <main className="ti-state"><strong>MT</strong><h1>Сторінка Trade-in тимчасово недоступна</h1><p>{settings.error instanceof Error ? settings.error.message : 'Спробуйте оновити сторінку пізніше.'}</p></main>;
   }
-  const previewCalculator = preview && new URLSearchParams(location.search).get('calculator') === '1';
-  if (settings.data.config.calculatorEnabled || previewCalculator) return <TradeInCalculator preview={preview} />;
   const submitApplication = preview
     ? api.tradeIn.submitPreviewApplication
     : api.tradeIn.submitApplication;

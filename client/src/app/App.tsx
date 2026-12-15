@@ -20,6 +20,7 @@ import { BlogPublicationsPage } from '../pages/BlogPublicationsPage';
 import { getSmartSearchReturnPath } from '../search/smart-search-auth';
 
 const ThematicCampaignsPage = lazy(() => import('../pages/ThematicCampaignsPage'));
+const TradeInCalculatorsPage = lazy(() => import('../pages/TradeInCalculatorsPage'));
 const HoroshopFeedsPage = lazy(() => import('../pages/HoroshopFeedsPage').then((module) => ({ default: module.HoroshopFeedsPage })));
 const HoroshopProductFieldsPage = lazy(() => import('../search/product-fields/HoroshopProductFieldsPage').then((module) => ({ default: module.HoroshopProductFieldsPage })));
 const HoroshopStickersPage = lazy(() => import('../pages/HoroshopStickersPage').then((module) => ({ default: module.HoroshopStickersPage })));
@@ -248,6 +249,9 @@ export function App() {
           <Route element={<ToolAccessRoute tool="product_selection" />}>
             <Route path="tools/product-selection" element={<ProductSelectionPage />} />
             <Route path="tools/thematic-campaigns" element={<Suspense fallback={<LoadingScreen />}><ThematicCampaignsPage /></Suspense>} />
+          </Route>
+          <Route element={<ToolAccessRoute tool="trade_in_calculator" />}>
+            <Route path="tools/trade-in-calculators" element={<Suspense fallback={<LoadingScreen />}><TradeInCalculatorsPage /></Suspense>} />
           </Route>
           <Route element={<ToolAccessRoute tool="blog_publications" />}>
             <Route path="tools/blog-publications" element={<BlogPublicationsPage />} />

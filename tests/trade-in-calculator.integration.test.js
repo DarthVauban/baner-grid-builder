@@ -4,12 +4,16 @@ import request from 'supertest';
 
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = 'pg-mem://trade-in-calculator-tests';
+process.env.COOKIE_SECURE = 'false';
+process.env.ADMIN_NAME = 'Trade-in widget tester';
+process.env.ADMIN_EMAIL = 'trade-in-widget@test.local';
+process.env.ADMIN_PASSWORD = 'TradeInFixture234!';
 
 const { default: app } = await import('../src/app.js');
 const { pool } = await import('../src/db/pool.js');
 const { runMigrations } = await import('../src/db/migrate.js');
-const { defaultTradeInConfig } = await import('../src/modules/trade-in/trade-in.defaults.js');
-const base = '/api/public/trade-in/calculator';
+const { ensureBootstrapAdmin } = await import('../src/modules/users/user.service.js');
+const adminBase = '/api/trade-in-calculators';
 const parent = '4b791e3d-3cb0-4bca-8cde-e98b1a278517';
 const phone = 'd923e9d4-18cc-4f55-8b4d-8716dd2de550';
 const other = '39cc8a95-40e7-46ef-b954-5ce33550e744';
@@ -20,6 +24,7 @@ const store = '462e377b-9433-4823-8916-06aa2780432b';
 
 before(async () => {
   await runMigrations();
+  await ensureBootstrapAdmin();
   const { rows: [connection] } = await pool.query(`
     INSERT INTO search_horoshop_connections (store_domain, encrypted_credentials)
     VALUES ('example-store.test', 'fixture') RETURNING id, generation`);
@@ -56,11 +61,29 @@ after(() => pool.end());
 
 test('calculator uses the workbook rates, imported modifications and accessories to create a single workspace application', async () => {
   const client = request(app);
+  const admin = request.agent(app);
+  await client.get(adminBase).expect(401);
+  await client.get('/api/public/trade-in/calculator').expect(404);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const widget = (await admin.post(adminBase).send({ name: 'Trade-in на сторінці магазину' }).expect(201)).body.data;
+  const base = `/api/public/trade-in-calculators/${widget.publicId}`;
+  assert.equal(widget.published, false);
   await client.get(base).expect(404);
-  await client.get('/api/trade-in/calculator').expect(401);
-  await pool.query(`
-    UPDATE trade_in_settings SET status = 'published', published_config = $1::jsonb WHERE id = TRUE
-  `, [JSON.stringify({ ...defaultTradeInConfig, calculatorEnabled: true })]);
+  await client.get(`${base}/embed.js`).expect(404);
+  await client.get(`${adminBase}/${widget.id}/preview`).expect(401);
+  await admin.get(`${adminBase}/${widget.id}/preview`).expect(200);
+  const published = (await admin.put(`${adminBase}/${widget.id}`).send({ revision: widget.revision, published: true }).expect(200)).body.data;
+  assert.equal(published.active, true);
+  await admin.put(`${adminBase}/${widget.id}`).send({ revision: widget.revision, name: 'Застарілий запис' }).expect(409);
+  const loader = await client.get(`${base}/embed.js`).expect(200);
+  assert.match(loader.headers['content-type'], /javascript/u);
+  assert.match(loader.text, /data-mt-trade-in-calculator/u);
+  assert.match(loader.text, new RegExp(widget.publicId, 'u'));
+  const frame = await client.get(`${base}/frame`);
+  assert.ok([200, 503].includes(frame.status));
+  assert.match(frame.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/example-store\.test/u);
+  assert.equal(frame.headers['x-frame-options'], undefined);
+  assert.equal(frame.headers['x-robots-tag'], 'noindex, nofollow');
   const catalog = (await client.get(base).expect(200)).body.data;
   assert.equal(catalog.devices.length, 110);
   assert.deepEqual(catalog.devices.find((item) => item.id === 'iphone-14-pro-max-256')?.prices,
@@ -126,4 +149,10 @@ test('calculator uses the workbook rates, imported modifications and accessories
   assert.match(values.trade_in_product_2, /CASE-16/u);
   assert.equal(values.trade_in_store_id, store);
   assert.match(values.trade_in_surcharge, /198,5/u);
+  const { rows: [application] } = await pool.query('SELECT source, form_name_snapshot FROM applications WHERE id = $1', [created.id]);
+  assert.equal(application.source, 'trade_in');
+  assert.equal(application.form_name_snapshot, 'Trade-in — Trade-in на сторінці магазину');
+  await admin.put(`${adminBase}/${widget.id}`).send({ revision: published.revision, published: false }).expect(200);
+  await client.get(`${base}/embed.js`).expect(404);
+  await client.get(`${base}/frame`).expect(404);
 });
