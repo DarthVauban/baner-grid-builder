@@ -22,6 +22,8 @@ const unavailableOffer = {
   color: offer.color, price: null, availability: 'Немає в наявності', inStock: false
 };
 const duplicateCombination = { ...offer, id: 'variant-other-sku', sku: 'IP16-128-OTHER', price: 2399900 };
+const accessory = { ...offer, id: 'cover-offer', productId: 'cover', title: 'Чохол з каталогу', sku: 'COVER-16',
+  storageGb: null, color: null, price: 79900 };
 const products = [
   { id: offer.productId, title: 'iPhone 16', brand: 'Apple', popularity: 1, offers: [alternateOffer, duplicateCombination, offer, unavailableOffer] },
   ...['15', '14', '13'].map((model) => ({ id: `phone-${model}`, title: `iPhone ${model}`, brand: 'Apple', popularity: 0,
@@ -98,7 +100,9 @@ for (const mobile of [false, true]) {
         products,
         stores: [store], storeUrl: storefront, catalogReady: true
       } } }));
-      await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: [] } }));
+      await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: [
+        { id: accessory.productId, title: accessory.title, offers: [accessory] }
+      ] } }));
       await page.route(api + '/quote', (route) => {
         expect(route.request().postDataJSON().devices).toEqual([
           { rateId: device.rateId, condition: device.condition, sim: device.sim, colorId: device.colorId }
@@ -262,6 +266,9 @@ for (const mobile of [false, true]) {
       await expect(frame.getByRole('heading', { name: 'Оберіть смартфон' })).toBeVisible();
       await addButton.click();
       await frame.getByRole('heading', { name: 'Додайте аксесуари' }).waitFor();
+      const accessoryCard = frame.getByRole('article', { name: accessory.title });
+      await expect(accessoryCard.getByText(`Арт. ${accessory.sku}`)).toBeVisible();
+      await expect(accessoryCard.getByRole('button', { name: 'Додати аксесуар' })).toBeEnabled();
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(frame.getByRole('heading', { name: 'Додайте ще смартфон' })).toBeVisible();
       await frame.getByRole('button', { name: 'До підсумку' }).click();

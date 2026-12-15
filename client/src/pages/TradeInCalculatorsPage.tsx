@@ -4,6 +4,7 @@ import { copyToClipboard } from '../lib/banner-generator';
 import { tradeInCalculatorSnippet, tradeInCalculatorWidgets, type TradeInCalculatorLibrary, type TradeInCalculatorWidget } from '../lib/api-trade-in-calculator';
 import { useToast } from '../toast/ToastContext';
 import { Icon } from '../components/Icon';
+import { TradeInAccessorySettings } from '../components/trade-in/TradeInAccessorySettings';
 import { TradeInIntakeEditor, tradeInIntakeKey } from '../components/trade-in/TradeInIntakeEditor';
 import type { TradeInIntakeSettings } from '../types/trade-in-calculator';
 import '../styles/thematic-campaigns.css';
@@ -64,6 +65,12 @@ export default function TradeInCalculatorsPage() {
     }
   }
 
+  async function saveAccessoryCategories(accessoryCategoryIds: string[] | null) {
+    if (!selected || busy) return;
+    const saved = await run(() => tradeInCalculatorWidgets.update(selected.id, { revision: selected.revision, accessoryCategoryIds }));
+    if (saved) showToast('Налаштування аксесуарів збережено.');
+  }
+
   async function copy() {
     try {
       await copyToClipboard(snippet);
@@ -93,6 +100,9 @@ export default function TradeInCalculatorsPage() {
           </label>
           <button type="submit" className="button button--primary" disabled={!canSave}><Icon name="save" size={16} />Зберегти</button>
         </form>
+        {selected && <TradeInAccessorySettings key={`accessories-${selected.id}`} catalogReady={Boolean(library.data?.storeDomain)}
+          categories={library.data?.accessoryCategories ?? []} savedIds={selected.accessoryCategoryIds ?? null}
+          save={(ids) => void saveAccessoryCategories(ids)} />}
         {selected && <TradeInIntakeEditor key={selected.id} widgetId={selected.id} save={(value) => void saveIntake(value)} />}
         {selected && <section className="campaign-panel">
           <h2>Публікація на Хорошопі</h2>

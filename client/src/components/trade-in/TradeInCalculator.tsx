@@ -317,7 +317,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       ? [selectedRate.model, tradeInStorage(selectedRate.storageGb), selectedColor?.name].filter(Boolean).join(' · ') : ''],
     estimate: ['Ваші iPhone оцінено', 'Додайте ще один iPhone або перейдіть до вибору товарів.'],
     catalog: [anyPhone ? 'Додайте ще смартфон' : 'Оберіть смартфон', `Доступно для зарахування ${tradeInMoney(credit)}.`],
-    accessories: ['Додайте аксесуари', 'Сумісні товари з каталогу магазину. Цей крок можна пропустити.'],
+    accessories: ['Додайте аксесуари', 'Товари з каталогу магазину. Цей крок можна пропустити.'],
     review: ['Перевірте ваш обмін', 'Перегляньте пристрої, товари та попередню доплату.'],
     checkout: ['Оформіть заявку', 'Оберіть магазин і залиште контакти.'],
     success: ['Заявку прийнято', 'Менеджер зв’яжеться з вами щодо візиту.']
@@ -438,7 +438,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
             <p role="alert">Аксесуари тимчасово недоступні.</p>
             <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
           </div>}
-          {accessories.data?.length === 0 && <p>Для вибраного смартфона наразі немає доступних аксесуарів.</p>}
+          {accessories.data?.length === 0 && <p>Наразі немає доступних аксесуарів.</p>}
           <div className="tic-product-grid">{accessories.data?.map((group) =>
             <TradeInProductCard key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
           )}</div>
