@@ -322,6 +322,14 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     checkout: ['Оформіть заявку', 'Оберіть магазин і залиште контакти.'],
     success: ['Заявку прийнято', 'Менеджер зв’яжеться з вами щодо візиту.']
   };
+  const shop = step === 'catalog' || step === 'accessories';
+  const intro = <>
+    {step !== 'success' && history.length > 0 && <button className="tic-button tic-button--small tic-back"
+      type="button" onClick={goBack} disabled={busy}>Назад</button>}
+    <h1 ref={heading} tabIndex={-1}>{titles[step][0]}</h1>
+    {titles[step][1] && <p className="tic-intro">{titles[step][1]}</p>}
+  </>;
+  const summary = step !== 'success' && <CartSummary devices={shownDevices} cart={shownCart} estimate={deviceTotal} maximum={maximum} />;
 
   let content: ReactNode;
   let action: ReactNode;
@@ -418,20 +426,23 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       break;
     case 'catalog':
       content = <TradeInCatalog products={data.products} filters={filters} setFilters={setFilters} credit={credit}
-        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} />;
+        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} intro={intro} summary={summary} />;
       action = anyPhone ? primary('До підсумку', () => go('review')) : null;
       break;
     case 'accessories':
       content = <>
-        {accessories.isPending && <p role="status">Завантажуємо аксесуари…</p>}
-        {accessories.error && <div className="tic-panel">
-          <p role="alert">Аксесуари тимчасово недоступні.</p>
-          <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
-        </div>}
-        {accessories.data?.length === 0 && <p>Для вибраного смартфона наразі немає доступних аксесуарів.</p>}
-        <div className="tic-product-grid">{accessories.data?.map((group) =>
-          <TradeInProductCard key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
-        )}</div>
+        <div className="tic-layout"><div>{intro}</div>{summary}</div>
+        <div className="tic-content">
+          {accessories.isPending && <p role="status">Завантажуємо аксесуари…</p>}
+          {accessories.error && <div className="tic-panel">
+            <p role="alert">Аксесуари тимчасово недоступні.</p>
+            <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
+          </div>}
+          {accessories.data?.length === 0 && <p>Для вибраного смартфона наразі немає доступних аксесуарів.</p>}
+          <div className="tic-product-grid">{accessories.data?.map((group) =>
+            <TradeInProductCard key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
+          )}</div>
+        </div>
       </>;
       action = primary('Переглянути обмін', () => go('review'));
       break;
@@ -501,13 +512,10 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
           <span aria-hidden="true">{index < stage ? '✓' : index + 1}</span>{label}
         </li>)}
       </ol>}
-      <div className="tic-layout">
+      <div className={shop ? undefined : 'tic-layout'}>
         <div className="tic-work">
-          {step !== 'success' && history.length > 0 && <button className="tic-button tic-button--small tic-back"
-            type="button" onClick={goBack} disabled={busy}>Назад</button>}
-          <h1 ref={heading} tabIndex={-1}>{titles[step][0]}</h1>
-          {titles[step][1] && <p className="tic-intro">{titles[step][1]}</p>}
-          <div className="tic-content">{content}</div>
+          {!shop && intro}
+          {shop ? content : <div className="tic-content">{content}</div>}
           {error && step !== 'checkout' && <p className="tic-error" role="alert">{error}</p>}
           {(history.length > 0 || action) && step !== 'success' && <footer className={`tic-actions${action ? '' : ' tic-actions--summary'}`}>
             <p className="tic-actions__estimate" aria-live="polite">
@@ -518,7 +526,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
             {action}
           </footer>}
         </div>
-        {step !== 'success' && <CartSummary devices={shownDevices} cart={shownCart} estimate={deviceTotal} maximum={maximum} />}
+        {!shop && summary}
       </div>
     </main>
   </div>;

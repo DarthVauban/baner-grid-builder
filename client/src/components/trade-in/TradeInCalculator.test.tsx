@@ -71,15 +71,15 @@ describe('Trade-in calculator', () => {
     await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
     fireEvent.click(screen.getByRole('button', { name: 'Додати iPhone' }));
     await addDevice('iPhone 13', 'З дефектами', 'Лише eSIM');
-    const sidebar = screen.getByRole('complementary', { name: 'Ваш обмін' });
-    expect(within(sidebar).getByText(/27\s500/)).toBeVisible();
+    const summary = () => within(screen.getByRole('complementary', { name: 'Ваш обмін' }));
+    expect(summary().getByText(/27\s500/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Вибрати смартфон' }));
     const card = screen.getByRole('article', { name: smartphone.title });
     expect(card.querySelector('img')).toHaveAttribute('src', smartphone.imageUrl);
     expect(within(card).queryByRole('button', { name: 'Модифікація' })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Додати до обміну' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Додати аксесуар' }));
-    expect(within(sidebar).getByText(/6\s300/)).toBeVisible();
+    expect(summary().getByText(/6\s300/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Переглянути обмін' }));
     fireEvent.click(screen.getByRole('button', { name: 'До оформлення' }));
     expect(await screen.findByRole('heading', { name: 'Оформіть заявку' })).toBeVisible();

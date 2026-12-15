@@ -128,7 +128,10 @@ function ModelOptions({ model, update }: { model: EditableModel; update: (patch:
           <input value={color.hex} maxLength={7} placeholder="#1F2633"
             onChange={(event) => changeColor(color.id, { hex: event.target.value })} />
         </label>
-        <span className="intake-color-dot" style={validHex(color.hex) ? { backgroundColor: color.hex } : undefined} aria-hidden="true" />
+        <label className="campaign-name intake-color-picker">Палітра
+          <input type="color" value={validHex(color.hex) ? color.hex : '#ffffff'}
+            onChange={(event) => changeColor(color.id, { hex: event.target.value })} />
+        </label>
         <button type="button" className="button button--secondary button--small" aria-label={`Прибрати колір ${index + 1}`}
           onClick={() => update({ colors: model.colors.filter(({ id }) => id !== color.id) })}>×</button>
       </div>)}
