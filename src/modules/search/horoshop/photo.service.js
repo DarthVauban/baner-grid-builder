@@ -373,10 +373,11 @@ export class HoroshopPhotoService {
     });
   }
 
-  async assertSelection(selectionId, connection) {
-    const result = await this.pool.query(`
+  async assertSelection(selectionId, connection, { db = this.pool, forUpdate = false } = {}) {
+    const result = await db.query(`
       SELECT * FROM search_horoshop_photo_selections
       WHERE id = $1 AND connection_id = $2 AND generation = $3
+      ${forUpdate ? 'FOR UPDATE' : ''}
     `, [selectionId, connection.id, connection.generation]);
     if (!result.rows[0]) throw new AppError(404, 'HOROSHOP_PHOTO_SELECTION_NOT_FOUND', 'Вибірку товарів не знайдено.');
     return result.rows[0];
@@ -524,28 +525,155 @@ export class HoroshopPhotoService {
       `, [modificationId, productId, connection.id]);
       if (!modification.rows[0]) throw new AppError(404, 'HOROSHOP_MODIFICATION_NOT_FOUND', 'Модифікацію товару не знайдено.');
     }
-    await this.pool.query(`
-      INSERT INTO search_horoshop_photo_selection_items (
-        selection_id, product_id, modification_id, target_key, input_value, matched_by, sort_order
-      ) VALUES (
-        $1, $2, $3, $4, $5, 'manual',
-        COALESCE((SELECT MAX(sort_order) + 1 FROM search_horoshop_photo_selection_items WHERE selection_id = $1), 0)
-      )
-      ON CONFLICT (selection_id, target_key) DO NOTHING
-    `, [selectionId, productId, modificationId, targetKey(productId, modificationId), String(inputValue || '').slice(0, 500)]);
-    await this.pool.query('UPDATE search_horoshop_photo_selections SET updated_at = NOW() WHERE id = $1', [selectionId]);
-    return this.selection(selectionId);
+    return this.editSelection(selectionId, connection, async (db) => {
+      await db.query(`
+        INSERT INTO search_horoshop_photo_selection_items (
+          selection_id, product_id, modification_id, target_key, input_value, matched_by, sort_order
+        ) VALUES (
+          $1, $2, $3, $4, $5, 'manual',
+          COALESCE((SELECT MAX(sort_order) + 1 FROM search_horoshop_photo_selection_items WHERE selection_id = $1), 0)
+        )
+        ON CONFLICT (selection_id, target_key) DO NOTHING
+      `, [selectionId, productId, modificationId, targetKey(productId, modificationId), String(inputValue || '').slice(0, 500)]);
+    });
   }
 
   async removeSelectionItem(selectionId, itemId) {
     const connection = await this.connection();
-    await this.assertSelection(selectionId, connection);
-    await this.pool.query(`
-      DELETE FROM search_horoshop_photo_selection_items
-      WHERE id = $1 AND selection_id = $2
-    `, [itemId, selectionId]);
-    await this.pool.query('UPDATE search_horoshop_photo_selections SET updated_at = NOW() WHERE id = $1', [selectionId]);
+    return this.editSelection(selectionId, connection, async (db) => {
+      await db.query(`
+        DELETE FROM search_horoshop_photo_selection_items
+        WHERE id = $1 AND selection_id = $2
+      `, [itemId, selectionId]);
+    });
+  }
+
+  async editSelection(selectionId, connection, edit) {
+    const db = await this.pool.connect();
+    let orphanedMedia = [];
+    try {
+      await db.query('BEGIN');
+      await this.assertSelection(selectionId, connection, { db, forUpdate: true });
+      orphanedMedia = await edit(db) || [];
+      await db.query('UPDATE search_horoshop_photo_selections SET updated_at = NOW() WHERE id = $1', [selectionId]);
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
+    for (const asset of orphanedMedia) await removeMediaImage(asset.storage_key).catch(() => {});
     return this.selection(selectionId);
+  }
+
+  async selectionTargetRows(db, selectionId, connection) {
+    // A parent item covers all active modifications, or the common gallery if it has none.
+    const { rows } = await db.query(`
+      SELECT item.id AS item_id, item.product_id,
+             item.input_value, item.matched_by, item.sort_order, item.created_at,
+             modification.id AS modification_id, product.active AS product_active, draft.publish_status
+      FROM search_horoshop_photo_selection_items AS item
+      INNER JOIN search_horoshop_products AS product ON product.id = item.product_id
+      LEFT JOIN search_horoshop_modifications AS modification
+        ON modification.product_id = item.product_id
+       AND modification.connection_id = $2 AND modification.generation = $3
+       AND modification.active = TRUE
+       AND (item.modification_id IS NULL OR item.modification_id = modification.id)
+      LEFT JOIN search_horoshop_photo_drafts AS draft
+        ON draft.product_id = item.product_id AND draft.connection_id = $2 AND draft.generation = $3
+       AND (draft.modification_id = modification.id OR (draft.modification_id IS NULL AND modification.id IS NULL))
+      WHERE item.selection_id = $1 AND (item.modification_id IS NULL OR modification.id IS NOT NULL)
+    `, [selectionId, connection.id, connection.generation]);
+    return rows.map((row) => ({ ...row, key: targetKey(row.product_id, row.modification_id) }));
+  }
+
+  async removeSelectionTarget(selectionId, productId, modificationId) {
+    const connection = await this.connection();
+    const key = targetKey(productId, modificationId);
+    return this.editSelection(selectionId, connection, async (db) => {
+      const targets = await this.selectionTargetRows(db, selectionId, connection);
+      if (targets.some((target) => target.key === key && target.publish_status === 'publishing')) {
+        throw new AppError(409, 'HOROSHOP_PHOTO_TARGET_PUBLISHING', 'Дочекайтеся завершення передачі фото цієї позиції.');
+      }
+      return this.removeSelectionTargets(db, selectionId, targets, new Set([key]));
+    });
+  }
+
+  async removeSelectionTargets(db, selectionId, targets, keys) {
+    const removed = targets.filter((target) => keys.has(target.key));
+    if (!removed.length) return [];
+    const itemIds = [...new Set(removed.map((target) => target.item_id))];
+    const removedItems = new Set(itemIds);
+    // Keep the other modifications as explicit items before dropping their parent item.
+    for (const target of targets) {
+      if (!removedItems.has(target.item_id) || keys.has(target.key)) continue;
+      await db.query(`
+        INSERT INTO search_horoshop_photo_selection_items (
+          selection_id, product_id, modification_id, target_key, input_value, matched_by, sort_order, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (selection_id, target_key) DO NOTHING
+      `, [selectionId, target.product_id, target.modification_id, target.key,
+        target.input_value, target.matched_by, target.sort_order, target.created_at]);
+    }
+    const itemParams = itemIds.map((_, index) => `$${index + 1}`).join(', ');
+    await db.query(`DELETE FROM search_horoshop_photo_selection_items WHERE id IN (${itemParams})`, itemIds);
+    return this.removeSelectionTargetRuns(db, selectionId, [...keys]);
+  }
+
+  async removeSelectionTargetRuns(db, selectionId, keys) {
+    const keyParams = keys.map((_, index) => `$${index + 2}`).join(', ');
+    const { rows: runs } = await db.query(`
+      SELECT id, batch_id, draft_id FROM search_horoshop_photo_runs
+      WHERE batch_id IN (SELECT id FROM search_horoshop_photo_batches WHERE selection_id = $1)
+        AND draft_id IN (SELECT id FROM search_horoshop_photo_drafts WHERE target_key IN (${keyParams}))
+        AND status IN ('queued', 'running')
+      FOR UPDATE
+    `, [selectionId, ...keys]);
+    if (!runs.length) return [];
+    const runIds = runs.map((run) => run.id);
+    const runParams = runIds.map((_, index) => `$${index + 1}`).join(', ');
+    const uploads = await db.query(`
+      SELECT asset.id, asset.storage_key
+      FROM search_horoshop_photo_run_uploads AS upload
+      INNER JOIN media_library_assets AS asset ON asset.id = upload.media_asset_id
+      WHERE upload.run_id IN (${runParams})
+    `, runIds);
+    const orphanedMedia = await excludePromotedMedia(db, uploads.rows);
+    if (orphanedMedia.length) {
+      const mediaIds = orphanedMedia.map((asset) => asset.id);
+      const mediaParams = mediaIds.map((_, index) => `$${index + 1}`).join(', ');
+      await db.query(`DELETE FROM media_library_assets WHERE id IN (${mediaParams})`, mediaIds);
+    }
+    await db.query(`DELETE FROM search_horoshop_photo_runs WHERE id IN (${runParams})`, runIds);
+    for (const batchId of new Set(runs.map((run) => run.batch_id))) {
+      await db.query(`
+        UPDATE search_horoshop_photo_batches
+        SET requested_count = (SELECT COUNT(*)::INTEGER FROM search_horoshop_photo_runs WHERE batch_id = $1)
+        WHERE id = $1
+      `, [batchId]);
+      await this.refreshBatch(batchId, db);
+    }
+    const draftIds = [...new Set(runs.map((run) => run.draft_id))];
+    const draftParams = draftIds.map((_, index) => `$${index + 1}`).join(', ');
+    const activeRuns = await db.query(`
+      SELECT DISTINCT draft_id FROM search_horoshop_photo_runs
+      WHERE draft_id IN (${draftParams}) AND status IN ('queued', 'running')
+    `, draftIds);
+    const activeDraftIds = new Set(activeRuns.rows.map((run) => run.draft_id));
+    const resetIds = draftIds.filter((id) => !activeDraftIds.has(id));
+    if (resetIds.length) {
+      const resetParams = resetIds.map((_, index) => `$${index + 1}`).join(', ');
+      await db.query(`
+        UPDATE search_horoshop_photo_drafts
+        SET parse_status = CASE WHEN id IN (
+              SELECT draft_id FROM search_horoshop_photo_assets WHERE draft_id IN (${resetParams})
+            ) THEN 'ready' ELSE 'idle' END,
+            updated_at = NOW()
+        WHERE id IN (${resetParams}) AND parse_status IN ('queued', 'running')
+      `, resetIds);
+    }
+    return orphanedMedia;
   }
 
   async deleteSelection(selectionId, {
@@ -572,77 +700,20 @@ export class HoroshopPhotoService {
       }
 
       if (requireFullyPublished) {
-        const targetState = await client.query(`
-          WITH selected_products AS (
-            SELECT item.product_id, BOOL_OR(item.modification_id IS NULL) AS include_all
-            FROM search_horoshop_photo_selection_items AS item
-            WHERE item.selection_id = $1
-            GROUP BY item.product_id
-          ), active_modification_counts AS (
-            SELECT modification.product_id, COUNT(*)::INTEGER AS active_count
-            FROM search_horoshop_modifications AS modification
-            WHERE modification.connection_id = $2
-              AND modification.generation = $3
-              AND modification.active = TRUE
-            GROUP BY modification.product_id
-          ), selected_targets AS (
-            SELECT selected.product_id, modification.id AS modification_id
-            FROM selected_products AS selected
-            INNER JOIN search_horoshop_photo_selection_items AS item
-              ON item.selection_id = $1
-             AND item.product_id = selected.product_id
-             AND item.modification_id IS NOT NULL
-            INNER JOIN search_horoshop_modifications AS modification
-              ON modification.id = item.modification_id
-             AND modification.connection_id = $2
-             AND modification.generation = $3
-             AND modification.active = TRUE
-
-            UNION
-
-            SELECT selected.product_id, modification.id AS modification_id
-            FROM selected_products AS selected
-            INNER JOIN search_horoshop_modifications AS modification
-              ON modification.product_id = selected.product_id
-             AND modification.connection_id = $2
-             AND modification.generation = $3
-             AND modification.active = TRUE
-            WHERE selected.include_all
-
-            UNION
-
-            SELECT selected.product_id, NULL::UUID AS modification_id
-            FROM selected_products AS selected
-            LEFT JOIN active_modification_counts AS modification_count
-              ON modification_count.product_id = selected.product_id
-            WHERE selected.include_all
-              AND COALESCE(modification_count.active_count, 0) = 0
-          )
-          SELECT target.product_id, target.modification_id,
-                 draft.id AS draft_id, draft.publish_status
-          FROM selected_targets AS target
-          INNER JOIN search_horoshop_products AS product
-            ON product.id = target.product_id
-           AND product.connection_id = $2
-           AND product.generation = $3
-           AND product.active = TRUE
-          LEFT JOIN search_horoshop_photo_drafts AS draft
-            ON draft.connection_id = $2
-           AND draft.generation = $3
-           AND draft.product_id = target.product_id
-           AND (
-             draft.modification_id = target.modification_id
-             OR (draft.modification_id IS NULL AND target.modification_id IS NULL)
-           )
-          ORDER BY target.product_id, target.modification_id NULLS FIRST
-        `, [selectionId, connection.id, connection.generation]);
-        const remainingTargets = targetState.rows.filter((row) => (
-          !row.draft_id || row.publish_status !== 'published'
-        )).length;
-        if (!targetState.rows.length || remainingTargets > 0) {
-          deletion = { deleted: false, remainingTargets };
+        const targets = await this.selectionTargetRows(client, selectionId, connection);
+        const activeTargets = new Map(targets.filter((target) => target.product_active)
+          .map((target) => [target.key, target.publish_status]));
+        const publishedKeys = new Set([...activeTargets].filter(([, status]) => status === 'published')
+          .map(([key]) => key));
+        const remainingTargets = activeTargets.size - publishedKeys.size;
+        if (!publishedKeys.size || remainingTargets > 0) {
+          if (publishedKeys.size) {
+            orphanedMedia = await this.removeSelectionTargets(client, selectionId, targets, publishedKeys);
+            await client.query('UPDATE search_horoshop_photo_selections SET updated_at = NOW() WHERE id = $1', [selectionId]);
+          }
           await client.query('COMMIT');
-          return deletion;
+          for (const asset of orphanedMedia) await removeMediaImage(asset.storage_key).catch(() => {});
+          return { deleted: false, remainingTargets, removedTargets: publishedKeys.size };
         }
       }
 
@@ -1813,10 +1884,14 @@ export class HoroshopPhotoService {
     }
   }
 
-  async selectionPublishDraftIds(selectionId) {
-    const connection = await this.connection();
-    await this.assertSelection(selectionId, connection);
-    const result = await this.pool.query(`
+  async selectionPublishDraftIds(selectionId, { db = this.pool, connection, draftIds = null } = {}) {
+    const current = connection || await this.connection();
+    await this.assertSelection(selectionId, current, { db });
+    const values = [selectionId, current.id, current.generation];
+    const draftFilter = draftIds
+      ? `AND draft.id IN (${draftIds.map((id) => `$${values.push(id)}`).join(', ')})`
+      : '';
+    const result = await db.query(`
       SELECT DISTINCT draft.id
       FROM search_horoshop_photo_drafts AS draft
       INNER JOIN search_horoshop_products AS draft_product
@@ -1859,8 +1934,9 @@ export class HoroshopPhotoService {
         AND draft.parse_status IN ('ready', 'partial')
         AND draft.publish_status IN ('draft', 'failed')
         AND (draft.modification_id IS NULL OR draft_modification.id IS NOT NULL)
+        ${draftFilter}
       ORDER BY draft.id
-    `, [selectionId, connection.id, connection.generation]);
+    `, values);
     return result.rows.map((row) => row.id);
   }
 
@@ -1963,7 +2039,7 @@ export class HoroshopPhotoService {
     return drafts;
   }
 
-  async claimPublicationDrafts(drafts) {
+  async claimPublicationDrafts(drafts, connection, selectionId) {
     const draftIds = drafts.map((draft) => draft.id);
     const expectedById = new Map(drafts.map((draft) => [draft.id, {
       publishStatus: draft.publishStatus,
@@ -1973,6 +2049,13 @@ export class HoroshopPhotoService {
     const placeholders = draftIds.map((_, index) => `$${index + 1}`).join(', ');
     try {
       await client.query('BEGIN');
+      if (selectionId) {
+        await this.assertSelection(selectionId, connection, { db: client, forUpdate: true });
+        const selected = await this.selectionPublishDraftIds(selectionId, { db: client, connection, draftIds });
+        if (selected.length !== draftIds.length) {
+          throw new AppError(409, 'HOROSHOP_PHOTO_TARGET_NOT_SELECTED', 'Склад вибірки або стан фотографій змінився. Оновіть вибірку.');
+        }
+      }
       const current = await client.query(`
         SELECT id, publish_status, updated_at
         FROM search_horoshop_photo_drafts
@@ -2020,6 +2103,7 @@ export class HoroshopPhotoService {
 
   async publishDraftIds({
     draftIds,
+    selectionId = null,
     mode = 'append',
     userId,
     publicOrigin,
@@ -2092,7 +2176,7 @@ export class HoroshopPhotoService {
         let claimed = false;
         let publications = [];
         try {
-          await this.claimPublicationDrafts(currentDrafts);
+          await this.claimPublicationDrafts(currentDrafts, connection, selectionId);
           claimed = true;
           report('publishing', groupedItem.article);
           publications = await withPublicationHeartbeat(
@@ -2146,7 +2230,10 @@ export class HoroshopPhotoService {
   }
 
   async publishDraft(draftId, input) {
-    return this.publishDraftIds({ ...input, draftIds: [draftId], continueOnError: false });
+    const result = await this.publishDraftIds({ ...input, draftIds: [draftId], continueOnError: false });
+    if (!input.selectionId) return result;
+    const cleanup = await this.deleteSelection(input.selectionId, { requireFullyPublished: true, allowMissing: true });
+    return { ...result, selectionCleared: cleanup.deleted, remainingTargets: cleanup.remainingTargets };
   }
 
   async publishSelection(selectionId, input) {
@@ -2156,31 +2243,20 @@ export class HoroshopPhotoService {
         requireFullyPublished: true,
         allowMissing: true
       });
-      if (cleanup.deleted) {
+      if (cleanup.deleted || cleanup.removedTargets) {
         return {
           publishedDrafts: 0,
           publishedArticles: 0,
           failedDrafts: 0,
           failedArticles: 0,
           failures: [],
-          selectionCleared: true,
-          remainingTargets: 0
+          selectionCleared: cleanup.deleted,
+          remainingTargets: cleanup.remainingTargets
         };
       }
       throw new AppError(422, 'HOROSHOP_PHOTO_PUBLICATION_EMPTY', 'У вибірці немає готових фотографій для публікації.');
     }
-    const result = await this.publishDraftIds({ ...input, draftIds });
-    if (result.failedDrafts > 0 || result.failedArticles > 0) {
-      const cleanup = await this.deleteSelection(selectionId, {
-        requireFullyPublished: true,
-        allowMissing: true
-      });
-      return {
-        ...result,
-        selectionCleared: cleanup.deleted,
-        remainingTargets: cleanup.remainingTargets
-      };
-    }
+    const result = await this.publishDraftIds({ ...input, selectionId, draftIds });
     const cleanup = await this.deleteSelection(selectionId, {
       requireFullyPublished: true,
       allowMissing: true

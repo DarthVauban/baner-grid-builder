@@ -180,7 +180,7 @@
   .horoshop-photo-builder__filters { grid-column: 1 / -1; }
   .horoshop-photo-builder__filters { grid-template-columns: 1fr 1fr; }
   .horoshop-photo-target { grid-template-columns: minmax(180px,.7fr) minmax(280px,1.2fr); }
-  .horoshop-photo-target__states { grid-column: 1 / -1; align-items: center; flex-direction: row; }
+  .horoshop-photo-target__states { grid-column: 1 / -1; align-items: center; flex-flow: row wrap; }
 }
 
 .horoshop-photo-history { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }

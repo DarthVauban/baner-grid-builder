@@ -44,9 +44,11 @@ const filteredSelectionSchema = z.object({
     });
   }
 });
-const selectionItemSchema = z.object({
+const selectionTargetSchema = z.object({
   productId: z.string().uuid(),
-  modificationId: z.string().uuid().nullable().optional().default(null),
+  modificationId: z.string().uuid().nullable().optional().default(null)
+});
+const selectionItemSchema = selectionTargetSchema.extend({
   inputValue: z.string().trim().max(500).optional().default('')
 });
 const draftSchema = z.object({
@@ -63,6 +65,7 @@ const draftSchema = z.object({
 });
 const assetSelectionSchema = z.object({ assetIds: z.array(z.string().uuid()).max(40) });
 const publicationSchema = z.object({ mode: z.enum(['append', 'replace']).default('append') });
+const draftPublicationSchema = publicationSchema.extend({ selectionId: z.string().uuid().optional() });
 const activeBatchQuerySchema = z.object({ selectionId: z.string().uuid().optional() });
 
 function publicAppOrigin() {
@@ -167,6 +170,12 @@ router.delete('/selections/:id/items/:itemId', asyncHandler(async (req, res) => 
   res.json({ data: await horoshopPhotoService.removeSelectionItem(id, itemId) });
 }));
 
+router.delete('/selections/:id/targets', asyncHandler(async (req, res) => {
+  const { id } = parseInput(uuidParams, req.params);
+  const { productId, modificationId } = parseInput(selectionTargetSchema, req.body);
+  res.json({ data: await horoshopPhotoService.removeSelectionTarget(id, productId, modificationId) });
+}));
+
 router.put('/drafts', asyncHandler(async (req, res) => {
   const input = parseInput(draftSchema, req.body);
   res.json({ data: await horoshopPhotoService.saveDraft({ ...input, userId: req.user.id }) });
@@ -211,7 +220,7 @@ router.get('/batches/:id', asyncHandler(async (req, res) => {
 
 router.post('/drafts/:id/publish', asyncHandler(async (req, res) => {
   const { id } = parseInput(uuidParams, req.params);
-  const input = parseInput(publicationSchema, req.body);
+  const input = parseInput(draftPublicationSchema, req.body);
   res.json({ data: await horoshopPhotoService.publishDraft(id, {
     ...input,
     userId: req.user.id,

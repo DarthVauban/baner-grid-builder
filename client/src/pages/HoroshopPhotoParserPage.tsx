@@ -145,7 +145,8 @@ function DraftRow({
   draft,
   busy,
   onAssetsChange,
-  onPublish
+  onPublish,
+  onRemove
 }: {
   label: string;
   sku: string;
@@ -155,6 +156,7 @@ function DraftRow({
   busy: boolean;
   onAssetsChange: (ids: string[]) => void;
   onPublish: () => void;
+  onRemove: () => void;
 }) {
   const ready = draft.parseStatus === 'ready' || draft.parseStatus === 'partial';
   return <section className="horoshop-photo-target">
@@ -176,6 +178,11 @@ function DraftRow({
     <div className="horoshop-photo-target__states">
       <span className={`horoshop-photo-status is-${draft.parseStatus}`}>{statusLabel(draft)}</span>
       <span className={`horoshop-photo-publish-status is-${draft.publishStatus}`}>{publishLabel(draft)}</span>
+      <button className="icon-button icon-button--danger" type="button"
+        title="Видалити з вибірки" aria-label={`Видалити з вибірки «${label}»${sku ? ` (${sku})` : ''}`}
+        disabled={busy || draft.publishStatus === 'publishing'} onClick={onRemove}>
+        <Icon name="delete" size={16} />
+      </button>
     </div>
     {draft.errorMessage && <p className="horoshop-photo-target__error">{draft.errorMessage}</p>}
     {draft.currentImages.length > 0 && <details className="horoshop-photo-current">
@@ -245,25 +252,27 @@ function selectionHasActiveDrafts(selection: HoroshopPhotoSelection | undefined)
 
 function ProductTarget({
   target,
-  busyDraftIds,
+  busy,
   onAssetsChange,
-  onPublish
+  onPublish,
+  onRemove
 }: {
   target: PhotoTarget;
-  busyDraftIds: Set<string>;
+  busy: boolean;
   onAssetsChange: (draft: HoroshopPhotoDraft, ids: string[]) => void;
   onPublish: (draft: HoroshopPhotoDraft) => void;
+  onRemove: () => void;
 }) {
-  const busyKey = target.draft.id || target.key;
   return <DraftRow
     label={target.label}
     sku={target.sku}
     imageUrl={target.imageUrl}
     canonicalUrl={target.canonicalUrl}
     draft={target.draft}
-    busy={busyDraftIds.has(busyKey)}
+    busy={busy}
     onAssetsChange={(ids) => onAssetsChange(target.draft, ids)}
     onPublish={() => onPublish(target.draft)}
+    onRemove={onRemove}
   />;
 }
 
@@ -528,14 +537,17 @@ export function HoroshopPhotoParserPage() {
       .filter((item) => item.id !== removedId);
     queryClient.setQueryData(['horoshop-photo-selections'], remaining);
     queryClient.removeQueries({ queryKey: ['horoshop-photo-selection', removedId], exact: true });
+    queryClient.removeQueries({ queryKey: ['horoshop-photo-mcp-selection', removedId], exact: true });
     queryClient.setQueryData(['horoshop-photo-active-batch', removedId], null);
     if (displayedBatch?.selectionId === removedId) {
       if (displayedBatch.id === batchId) setBatchId('');
       queryClient.removeQueries({ queryKey: ['horoshop-photo-batch', displayedBatch.id], exact: true });
     }
-    setPublishProgress(null);
-    setPublishOutcome(null);
-    setSelectionId(remaining[0]?.id || '');
+    if (previousSelectionId.current === removedId) {
+      setPublishProgress(null);
+      setPublishOutcome(null);
+      setSelectionId(remaining[0]?.id || '');
+    }
   }
 
   async function synchronizeCatalog() {
@@ -662,12 +674,51 @@ export function HoroshopPhotoParserPage() {
     });
   }
 
+  async function refreshSelectionMembership(id: string) {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selection', id], exact: true }),
+      queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selections'] }),
+      queryClient.invalidateQueries({ queryKey: ['horoshop-photo-mcp-selection', id], exact: true }),
+      queryClient.invalidateQueries({ queryKey: ['horoshop-photo-active-batch', id], exact: true }),
+      displayedBatch?.selectionId === id && queryClient.invalidateQueries({
+        queryKey: ['horoshop-photo-batch', displayedBatch.id], exact: true
+      })
+    ]);
+  }
+
+  async function removeTarget(target: PhotoTarget) {
+    if (!selectionId || !(await confirm({
+      title: 'Видалити позицію з вибірки?',
+      message: `«${target.label}» буде прибрано з цієї вибірки. Фото в Хорошопі збережуться.`,
+      confirmLabel: 'Видалити позицію',
+      tone: 'danger'
+    }))) return;
+    const busyKey = target.draft.id || target.key;
+    setBusy(busyKey, true);
+    try {
+      const { productId, modificationId } = target.draft;
+      const updated = await api.horoshopPhotos.removeSelectionTarget(selectionId, { productId, modificationId });
+      queryClient.setQueryData(['horoshop-photo-selection', selectionId], updated);
+      await refreshSelectionMembership(selectionId);
+      showToast('Позицію видалено з вибірки.', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Не вдалося видалити позицію.', 'error');
+    } finally {
+      setBusy(busyKey, false);
+    }
+  }
+
   async function publishDraft(draft: HoroshopPhotoDraft) {
-    if (!draft.id || !(await confirmReplace())) return;
+    if (!draft.id || !selectionId || !(await confirmReplace())) return;
     setBusy(draft.id, true);
     try {
-      await api.horoshopPhotos.publishDraft(draft.id, publicationMode);
-      await queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selection', selectionId] });
+      const result = await api.horoshopPhotos.publishDraft(draft.id, publicationMode, selectionId);
+      if (result.selectionCleared) {
+        clearSelectionFromUi(selectionId);
+        await queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selections'], refetchType: 'none' });
+      } else {
+        await refreshSelectionMembership(selectionId);
+      }
       showToast('Фотографії передано у Хорошоп.', 'success');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Не вдалося передати фотографії.', 'error');
@@ -697,6 +748,8 @@ export function HoroshopPhotoParserPage() {
     let selectionCleared = false;
     try {
       const result = await publishSelection.mutateAsync({ id: publishingSelectionId, mode: publicationMode });
+      selectionCleared = result.selectionCleared === true;
+      if (selectionCleared) clearSelectionFromUi(publishingSelectionId);
       if (publishResultHasFailures(result)) {
         setPublishOutcome(result);
         showToast(
@@ -704,9 +757,8 @@ export function HoroshopPhotoParserPage() {
           'error'
         );
       } else {
-        selectionCleared = result.selectionCleared === true;
-        if (result.selectionCleared) clearSelectionFromUi(publishingSelectionId);
-        showToast(`Передано чернеток: ${result.publishedDrafts}.`, 'success');
+        const remaining = result.remainingTargets ? ` У вибірці залишилося позицій: ${result.remainingTargets}.` : '';
+        showToast(`Передано чернеток: ${result.publishedDrafts}.${remaining}`, 'success');
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Не вдалося опублікувати вибірку.', 'error');
@@ -715,10 +767,7 @@ export function HoroshopPhotoParserPage() {
       if (selectionCleared) {
         await queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selections'], refetchType: 'none' }).catch(() => {});
       } else {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selection', publishingSelectionId], exact: true }),
-          queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selections'] })
-        ]).catch(() => {});
+        await refreshSelectionMembership(publishingSelectionId).catch(() => {});
       }
     }
   }
@@ -941,14 +990,15 @@ export function HoroshopPhotoParserPage() {
     <section className="horoshop-photo-products">
       {selection.isLoading && <div className="task-list-state"><span className="loading-screen__pulse" /><p>Завантажуємо вибірку…</p></div>}
       {!selectionId && !selection.isLoading && <div className="empty-state"><Icon name="productSelection" size={30} /><strong>Створіть першу вибірку</strong><span>Вставте назви або артикули товарів у поле вище.</span></div>}
-      {selection.data && !selection.data.products.length && <div className="empty-state"><Icon name="search" size={30} /><strong>Точних збігів немає</strong><span>Ця стара порожня вибірка не блокує роботу. Видаліть її або вкажіть інші назви та артикули.</span><button className="button button--danger button--small" type="button" onClick={() => void removeCurrentSelection()}><Icon name="delete" size={15} /> Видалити порожню вибірку</button></div>}
+      {selection.data && !photoTargets.length && <div className="empty-state"><Icon name="search" size={30} /><strong>У вибірці немає позицій</strong><button className="button button--danger button--small" type="button" onClick={() => void removeCurrentSelection()}><Icon name="delete" size={15} /> Видалити порожню вибірку</button></div>}
       <TargetPager page={targetPage} pageCount={targetPageCount} total={photoTargets.length} onChange={setTargetPage} />
       {visiblePhotoTargets.map((target) => <ProductTarget
         target={target}
         key={target.key}
-        busyDraftIds={busyDraftIds}
+        busy={publishBusy || busyDraftIds.has(target.draft.id || target.key)}
         onAssetsChange={(draft, ids) => void updateAssets(draft, ids)}
         onPublish={(draft) => void publishDraft(draft)}
+        onRemove={() => void removeTarget(target)}
       />)}
       <TargetPager page={targetPage} pageCount={targetPageCount} total={photoTargets.length} onChange={setTargetPage} />
     </section>

@@ -117,6 +117,12 @@ POST /api/search/horoshop/photos/selections/:id/publish/stream
 Mode — `append` або `replace`. Bulk endpoint повертає NDJSON progress. Publication повторно перевіряє
 active connection/generation і серіалізується з іншими Horoshop external writes.
 
+У вкладці «Вибірки» можна вручну видалити окрему позицію через `DELETE /api/search/horoshop/photos/selections/:id/targets`.
+Укажіть `productId` і `modificationId` у JSON. Для товару без модифікацій передайте `modificationId: null`.
+Після прийняття імпорту Хорошопом опубліковані позиції прибираються з поточної вибірки. Для публікації
+однієї чернетки Workspace передає `selectionId` у тілі запиту. Позиції без фото й позиції з помилкою
+залишаються у вибірці. Коли опубліковано всі позиції, вибірка закривається.
+
 Міграція `104` додає незалежний журнал `search_horoshop_photo_publications` та durable unlink queue
 `search_horoshop_photo_cleanup_files`. Журнал містить артикул, ціль, режим, користувача, час, snapshot
 фото й результат передачі/перевірки/очищення. Він не видаляється разом із вибіркою, файлами,
