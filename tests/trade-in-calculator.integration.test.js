@@ -76,9 +76,12 @@ test('calculator saves intake models, color assignments, prices and a photo from
   const initial = (await admin.get(config).expect(200)).body.data;
   const initialModel = initial.settings.models.find(({ name }) => name === 'iPhone 16');
   assert.equal(initialModel.rates.find(({ storageGb }) => storageGb === 128).id, 'iphone-16-128');
-  assert.ok(initialModel.colorIds.length > 0);
+  assert.deepEqual(initial.settings.colors, []);
+  assert.deepEqual(initialModel.colorIds, []);
   const photos = (await admin.get(`${config}/photos`).query({ q: 'APPLE-16-256' }).expect(200)).body.data;
   assert.deepEqual(photos.map(({ id }) => id), [unavailablePhone]);
+  const partial = (await admin.get(`${config}/photos`).query({ q: 'iphone black' }).expect(200)).body.data;
+  assert.deepEqual(partial.map(({ id }) => id), [unavailablePhone]);
   const color = { id: 'custom-blue', name: 'Темно-синій', hex: '#274073' };
   const rate = { id: 'custom-16-512', storageGb: 512, pricesUah: { defects: 10000, physical: 12000, esim: 11000 } };
   const model = { id: 'custom-iphone-16', name: 'iPhone 16', photoOfferId: photos[0].id, colorIds: [color.id], rates: [rate] };

@@ -1,6 +1,7 @@
 import { offerFromRow } from '../product-selections/product-selection.service.js';
 import { sourceAccessories } from '../search/horoshop/accessory.repository.js';
 import { localizedStringValue } from '../search/horoshop/catalog.normalizer.js';
+import { addCatalogSearch } from '../search/horoshop/catalog-selection.repository.js';
 
 const phoneCategory = /смартфон|smartphone|мобільні телефони|мобильные телефоны|^\s*iphone\b/iu;
 const accessoryCategory = /аксесуар|аксессуар|accessor|чохл|чехл|скл[оа]|стекл|плівк|пленк|заряд|кабел|ремонт/iu;
@@ -182,13 +183,13 @@ export async function productOffers(db, connection, categories, products) {
   });
 }
 
-export async function calculatorProducts(db, connection, categories, ids = null) {
+export async function calculatorProducts(db, connection, categories, ids = null, searchTerms = []) {
   if (ids?.length === 0) return [];
   const params = connectionParameters(connection);
-  const { rows } = await db.query(
-    productsSql + (ids ? ` AND ${matchesAny('product.id', ids, params)}` : '') + ' ORDER BY product.id',
-    params
-  );
+  const clauses = ids ? [matchesAny('product.id', ids, params)] : [];
+  for (const word of searchTerms) addCatalogSearch(clauses, (value) => `$${params.push(value)}`, word);
+  const where = clauses.length ? ` AND ${clauses.join(' AND ')}` : '';
+  const { rows } = await db.query(productsSql + where + ' ORDER BY product.id', params);
   const phones = rows.filter((row) => isTradeInPhone(row, categories));
   return productOffers(db, connection, categories, phones);
 }
