@@ -33,7 +33,7 @@ const selectionFields = {
 function validCart({ items }, context) {
   const phones = new Set(items.filter((item) => !item.forProductId).map((item) => item.productId));
   if (!phones.size || items.some((item) => item.forProductId && !phones.has(item.forProductId))) {
-    context.addIssue({ code: 'custom', path: ['items'], message: 'Оберіть смартфон для обміну та сумісні аксесуари.' });
+    context.addIssue({ code: 'custom', path: ['items'], message: 'Оберіть смартфон для обміну, щоб додати до нього аксесуари.' });
   }
   const keys = items.map((item) => `${item.forProductId || ''}:${item.offerId}`);
   if (new Set(keys).size !== keys.length) {
@@ -73,9 +73,11 @@ const submitLimiter = rateLimit({
 });
 const id = z.uuid();
 const name = z.string().trim().min(1).max(120);
+const categoryIds = z.array(id).refine((ids) => new Set(ids).size === ids.length, 'Категорії мають бути унікальними.');
 const updateInput = z.object({
-  revision: z.number().int().positive(), name: name.optional(), published: z.boolean().optional(), intake: intakeInput.optional()
-}).strict().refine((input) => input.name !== undefined || input.published !== undefined || input.intake !== undefined,
+  revision: z.number().int().positive(), name: name.optional(), published: z.boolean().optional(), intake: intakeInput.optional(),
+  accessoryCategoryIds: categoryIds.nullable().optional()
+}).strict().refine((input) => input.name !== undefined || input.published !== undefined || input.intake !== undefined || input.accessoryCategoryIds !== undefined,
   'Вкажіть, що потрібно змінити.');
 
 const previewWidget = (req) => ownedCalculatorWidget(req.user.id, parseInput(id, req.params.id));
@@ -94,11 +96,14 @@ function calculatorFlow({ preview, resolveWidget }) {
   }));
   router.get('/accessories/:productId', readLimiter, asyncHandler(async (req, res) => {
     const productId = parseInput(z.uuid(), req.params.productId);
-    res.json({ data: await accessoryOptions(productId, { generation: res.locals.generation }) });
+    res.json({ data: await accessoryOptions(productId, {
+      generation: res.locals.generation, accessoryCategoryIds: res.locals.widget.accessory_category_ids
+    }) });
   }));
   router.post('/quote', readLimiter, asyncHandler(async (req, res) => {
     res.json({ data: await calculatorQuote(parseInput(quoteInput, req.body), {
-      generation: res.locals.generation, intake: res.locals.widget.intake_settings
+      generation: res.locals.generation, intake: res.locals.widget.intake_settings,
+      accessoryCategoryIds: res.locals.widget.accessory_category_ids
     }) });
   }));
   router.post('/applications', submitLimiter, asyncHandler(async (req, res) => {

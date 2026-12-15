@@ -1,0 +1,71 @@
+import { useState } from 'react';
+import type { TradeInAccessoryCategory } from '../../lib/api-trade-in-calculator';
+import '../../styles/trade-in-accessory-settings.css';
+
+export function TradeInAccessorySettings({ categories, catalogReady, savedIds, save }: {
+  categories: TradeInAccessoryCategory[];
+  catalogReady: boolean;
+  savedIds: string[] | null;
+  save: (ids: string[] | null) => void;
+}) {
+  const [useCategories, setUseCategories] = useState(savedIds !== null);
+  const [checked, setChecked] = useState(() => new Set(savedIds ?? []));
+  const [search, setSearch] = useState('');
+  const selected = categories.filter(({ id }) => checked.has(id)).map(({ id }) => id);
+  const saved = new Set(savedIds ?? []);
+  const hasMissingCategories = categories.filter(({ id }) => saved.has(id)).length < saved.size;
+  const changed = savedIds === null ? useCategories
+    : !useCategories || selected.length !== saved.size || selected.some((id) => !saved.has(id));
+  const canSave = changed && (!useCategories || catalogReady);
+  const match = search.trim().toLocaleLowerCase('uk');
+  const visible = categories.filter(({ title }) => title.toLocaleLowerCase('uk').includes(match));
+
+  function toggle(id: string, enabled: boolean) {
+    setChecked((previous) => {
+      const next = new Set(previous);
+      if (enabled) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  return <form className="campaign-panel trade-in-accessory-settings" onSubmit={(event) => {
+    event.preventDefault();
+    if (canSave) save(useCategories ? selected : null);
+  }}>
+    <h2>Аксесуари</h2>
+    <fieldset>
+      <legend>Які товари показувати</legend>
+      <label className="trade-in-accessory-option">
+        <input type="radio" name="accessory-source" checked={!useCategories} onChange={() => setUseCategories(false)} />
+        Супутні товари смартфона з Хорошопа
+      </label>
+      <label className="trade-in-accessory-option">
+        <input type="radio" name="accessory-source" checked={useCategories} onChange={() => setUseCategories(true)} />
+        Товари з вибраних категорій
+      </label>
+    </fieldset>
+    {useCategories && <>
+      {!catalogReady ? <p>Підключіть каталог Хорошопа, щоб вибрати категорії.</p> : <>
+        <p>Підкатегорії включаються автоматично. Якщо нічого не відмітити, список аксесуарів буде порожнім.</p>
+        {hasMissingCategories && <p>Деякі раніше вибрані категорії більше відсутні в каталозі.</p>}
+        {categories.length ? <>
+          <label className="campaign-name">Пошук категорії
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} />
+          </label>
+          <p role="status">Вибрано категорій · {selected.length}</p>
+          {visible.length ? <ul className="trade-in-accessory-categories" aria-label="Категорії Хорошопа">
+            {visible.map(({ id, title }) => <li key={id}>
+              <label className="trade-in-accessory-option">
+                <input type="checkbox" checked={checked.has(id)} onChange={(event) => toggle(id, event.target.checked)} />
+                {title}
+              </label>
+            </li>)}
+          </ul> : <p>За цим запитом категорій не знайдено.</p>}
+        </> : <p>У каталозі ще немає імпортованих категорій.</p>}
+      </>}
+    </>}
+    <button type="submit" className="button button--primary" disabled={!canSave}>Зберегти налаштування аксесуарів</button>
+  </form>;
+}

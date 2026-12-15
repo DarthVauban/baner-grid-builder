@@ -12,18 +12,26 @@ export interface TradeInCalculatorWidget {
   publicId: string;
   name: string;
   revision: number;
+  accessoryCategoryIds: string[] | null;
   published: boolean;
   active: boolean;
+}
+export interface TradeInAccessoryCategory {
+  id: string;
+  title: string;
 }
 export interface TradeInCalculatorLibrary {
   items: TradeInCalculatorWidget[];
   storeDomain: string | null;
+  accessoryCategories: TradeInAccessoryCategory[];
 }
 
 export const tradeInCalculatorWidgets = {
   list: (signal?: AbortSignal) => request<TradeInCalculatorLibrary>(adminBase, { signal }),
   create: (name: string) => request<TradeInCalculatorWidget>(adminBase, { method: 'POST', body: jsonBody({ name }) }),
-  update: (id: string, input: { revision: number; name?: string; published?: boolean; intake?: TradeInIntakeSettings }) =>
+  update: (id: string, input: {
+    revision: number; name?: string; published?: boolean; intake?: TradeInIntakeSettings; accessoryCategoryIds?: string[] | null;
+  }) =>
     request<TradeInCalculatorWidget>(`${adminBase}/${encodeURIComponent(id)}`, { method: 'PUT', body: jsonBody(input) }),
   intake: (id: string, signal?: AbortSignal) =>
     request<{ settings: TradeInIntakeSettings; images: Record<string, string> }>(`${adminBase}/${encodeURIComponent(id)}/intake`, { signal }),

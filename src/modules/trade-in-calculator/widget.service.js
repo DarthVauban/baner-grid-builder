@@ -1,7 +1,7 @@
 import { pool } from '../../db/pool.js';
 import { AppError } from '../../lib/app-error.js';
 import { mobileTrendFrameOrigins } from '../../lib/widget-frame-origins.js';
-import { calculatorConnection } from './calculator-catalog.js';
+import { calculatorAccessoryCategoryOptions, calculatorCategories, calculatorConnection } from './calculator-catalog.js';
 
 export const tradeInCalculatorToolId = 'trade_in_calculator';
 
@@ -13,6 +13,7 @@ function serialize(row, connection) {
     publicId: row.public_id,
     name: row.name,
     revision: row.revision,
+    accessoryCategoryIds: row.accessory_category_ids ?? null,
     published: Boolean(row.connection_generation),
     active: Boolean(connection && row.connection_generation === connection.generation)
   };
@@ -23,7 +24,8 @@ export async function listCalculatorWidgets(userId) {
     pool.query('SELECT * FROM trade_in_calculators WHERE user_id = $1 ORDER BY updated_at DESC, id', [userId]),
     calculatorConnection(pool)
   ]);
-  return { items: rows.map((row) => serialize(row, connection)), storeDomain: connection?.store_domain || null };
+  const accessoryCategories = connection ? calculatorAccessoryCategoryOptions(await calculatorCategories(pool, connection)) : [];
+  return { items: rows.map((row) => serialize(row, connection)), storeDomain: connection?.store_domain || null, accessoryCategories };
 }
 
 export async function ownedCalculatorWidget(userId, id) {
@@ -45,12 +47,22 @@ export async function updateCalculatorWidget(userId, id, input) {
   const generation = input.published === undefined ? widget.connection_generation
     : input.published ? connection.generation : null;
   const intake = input.intake ?? widget.intake_settings;
+  const accessoryCategoryIds = input.accessoryCategoryIds === undefined ? widget.accessory_category_ids : input.accessoryCategoryIds;
+  if (input.accessoryCategoryIds?.length) {
+    if (!connection) throw new AppError(409, 'TRADE_IN_CATALOG_UNAVAILABLE', 'Підключіть каталог Хорошопа, щоб вибрати категорії.');
+    const categories = await calculatorCategories(pool, connection);
+    const availableIds = new Set([...categories.values()].map((category) => category.id));
+    if (input.accessoryCategoryIds.some((id) => !availableIds.has(id))) {
+      throw new AppError(422, 'TRADE_IN_UNKNOWN_CATEGORY', 'Одна з категорій більше недоступна. Оновіть список калькуляторів.');
+    }
+  }
   const { rows } = await pool.query(`
     UPDATE trade_in_calculators
-    SET name = $1, connection_generation = $2, intake_settings = $6::jsonb, revision = revision + 1, updated_at = NOW()
+    SET name = $1, connection_generation = $2, intake_settings = $6::jsonb, accessory_category_ids = $7::jsonb,
+        revision = revision + 1, updated_at = NOW()
     WHERE id = $3 AND user_id = $4 AND revision = $5
     RETURNING *`, [input.name ?? widget.name, generation, id, userId, input.revision,
-    intake ? JSON.stringify(intake) : null]);
+    intake ? JSON.stringify(intake) : null, accessoryCategoryIds ? JSON.stringify(accessoryCategoryIds) : null]);
   if (!rows[0]) throw new AppError(409, 'TRADE_IN_CALCULATOR_CHANGED', 'Калькулятор вже змінено. Оновіть список.');
   return serialize(rows[0], connection);
 }

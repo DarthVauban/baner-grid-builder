@@ -143,9 +143,16 @@ export async function calculatorConnection(db, generation = null) {
 
 export async function calculatorCategories(db, connection) {
   const { rows } = await db.query(`
-    SELECT external_id, parent_external_id, titles FROM search_horoshop_categories
+    SELECT id, external_id, parent_external_id, titles FROM search_horoshop_categories
     WHERE connection_id = $1 AND generation = $2 AND active = TRUE`, connectionParameters(connection));
   return new Map(rows.map((row) => [row.external_id, row]));
+}
+
+export function calculatorAccessoryCategoryOptions(categories) {
+  return [...categories.values()].map(({ id, external_id }) => ({
+    id,
+    title: breadcrumbs({ category_external_id: external_id }, categories).reverse().filter(Boolean).join(' / ') || external_id
+  })).sort((a, b) => a.title.localeCompare(b.title, 'uk'));
 }
 
 export async function productOffers(db, connection, categories, products) {
@@ -207,38 +214,44 @@ function categoryTree(categories, roots) {
   return [...included];
 }
 
-export async function calculatorAccessories(db, connection, categories, productId) {
+export async function calculatorAccessories(db, connection, categories, productId, { categoryIds = null, productIds } = {}) {
+  if (categoryIds?.length === 0) return [];
   const params = [...connectionParameters(connection), productId];
   const [parents, references] = await Promise.all([
     db.query(productsSql + ' AND product.id = $3', params),
-    db.query(`
+    categoryIds === null ? db.query(`
       SELECT accessory_set.published_at, link.accessory_product_id, category.external_id AS accessory_category
       FROM search_horoshop_accessory_sets AS accessory_set
       LEFT JOIN search_horoshop_accessory_links AS link ON link.set_id = accessory_set.id AND link.published = TRUE
       LEFT JOIN search_horoshop_categories AS category ON category.id = link.accessory_category_id AND category.active = TRUE
       WHERE accessory_set.connection_id = $1 AND accessory_set.generation = $2 AND accessory_set.product_id = $3
-      ORDER BY link.position, link.id`, params)
+      ORDER BY link.position, link.id`, params) : null
   ]);
   const parent = parents.rows[0];
   if (!parent || !isTradeInPhone(parent, categories)) return [];
-  const links = references.rows;
+  const links = references?.rows ?? [];
   const ids = links.map((link) => link.accessory_product_id).filter(Boolean);
   const roots = links.map((link) => link.accessory_category).filter(Boolean);
-  const imported = links.some((link) => link.published_at) ? []
+  const imported = !references || links.some((link) => link.published_at) ? []
     : sourceAccessories({ accessories: parent.imported_accessories }).items;
   const articles = imported.filter((item) => item.type === 'article').map((item) => item.value);
   roots.push(...imported.filter((item) => item.type === 'category').map((item) => item.value));
+  if (categoryIds !== null) {
+    const selected = new Set(categoryIds);
+    for (const category of categories.values()) {
+      if (selected.has(category.id)) roots.push(category.external_id);
+    }
+  }
   if (!ids.length && !roots.length && !articles.length) return [];
-  const targetIds = matchesAny('product.id', ids, params);
   const targetCategories = matchesAny('product.category_external_id', categoryTree(categories, roots), params);
-  const targetArticles = matchesAny('product.sku', articles, params);
-  const targetModifications = matchesAny('sku', articles, params);
+  const scope = categoryIds !== null ? targetCategories : `(
+    ${matchesAny('product.id', ids, params)} OR ${targetCategories} OR ${matchesAny('product.sku', articles, params)}
+    OR product.id IN (SELECT product_id FROM search_horoshop_modifications
+                      WHERE connection_id = $1 AND generation = $2 AND active = TRUE AND ${matchesAny('sku', articles, params)})
+  )`;
+  const requestedProducts = productIds ? ` AND ${matchesAny('product.id', productIds, params)}` : '';
   const { rows } = await db.query(productsSql + `
-    AND product.id <> $3 AND (
-      ${targetIds} OR ${targetCategories} OR ${targetArticles}
-      OR product.id IN (SELECT product_id FROM search_horoshop_modifications
-                        WHERE connection_id = $1 AND generation = $2 AND active = TRUE AND ${targetModifications})
-    ) ORDER BY product.id`, params);
+    AND product.id <> $3 AND ${scope}${requestedProducts} ORDER BY product.id`, params);
   const products = await productOffers(db, connection, categories, rows.filter((row) => !isTradeInPhone(row, categories)));
   return products.filter((product) => product.offers.some((offer) => offer.inStock && offer.price !== null));
 }

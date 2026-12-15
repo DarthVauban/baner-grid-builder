@@ -21,6 +21,11 @@ const other = '39cc8a95-40e7-46ef-b954-5ce33550e744';
 const accessory = '6f855fbe-db32-42af-a3c3-637dfccc2134';
 const hidden = '9bee07c3-74aa-4390-9a88-306b0b65ece1';
 const unpublishedAccessory = 'd4fe27aa-4829-4062-811e-bde27bad39fd';
+const charger = '4cda51ae-0459-4753-8f62-97af66d9781a';
+const unavailableAccessory = 'fedb9a4e-de56-4f98-9357-6145846fe135';
+const accessoryRoot = '486d5fdd-b536-46fe-b80a-3b4b932be015';
+const caseCategory = '1b9b12e8-4d8c-400b-9ed4-2be5acaabbb9';
+const chargerCategory = 'ab0f17c9-0063-4f81-8d57-4a552f380ae7';
 const store = '462e377b-9433-4823-8916-06aa2780432b';
 
 before(async () => {
@@ -32,7 +37,12 @@ before(async () => {
   const prefix = [connection.id, connection.generation, '29c4112d-6fcc-4657-9186-c901368676b9'];
   await pool.query(`
     INSERT INTO search_horoshop_categories (connection_id, generation, last_seen_sync_id, external_id, titles)
-    VALUES ($1, $2, $3, 'phones', '{"uk":"Смартфони"}'), ($1, $2, $3, 'cases', '{"uk":"Чохли"}')`, prefix);
+    VALUES ($1, $2, $3, 'phones', '{"uk":"Смартфони"}')`, prefix);
+  await pool.query(`
+    INSERT INTO search_horoshop_categories (connection_id, generation, last_seen_sync_id, id, external_id, parent_external_id, titles)
+    VALUES ($1, $2, $3, $4, 'accessories', NULL, '{"uk":"Аксесуари"}'),
+           ($1, $2, $3, $5, 'cases', 'accessories', '{"uk":"Чохли"}'),
+           ($1, $2, $3, $6, 'chargers', NULL, '{"uk":"Зарядні пристрої"}')`, [...prefix, accessoryRoot, caseCategory, chargerCategory]);
   await pool.query(`
     INSERT INTO search_horoshop_products (
       connection_id, generation, last_seen_sync_id, id, external_id, sku, titles, category_external_id,
@@ -47,7 +57,11 @@ before(async () => {
       ($1, $2, $3, $7, '4', 'HIDDEN-16', '{"uk":"iPhone 16 прихований"}', 'phones', '2000', 'UAH', 'В наявності', '',
        NULL, '{}', FALSE),
       ($1, $2, $3, $8, '5', 'OTHER-CASE', '{"uk":"Чохол без призначення"}', 'cases', '100', 'UAH', 'В наявності', '',
-       NULL, '{}', TRUE)`, [...prefix, parent, other, accessory, hidden, unpublishedAccessory]);
+       NULL, '{}', TRUE),
+      ($1, $2, $3, $9, '6', 'CHARGER-20', '{"uk":"Зарядний пристрій 20 Вт"}', 'chargers', '850', 'UAH', 'В наявності', '',
+       NULL, '{}', TRUE),
+      ($1, $2, $3, $10, '7', 'CASE-SOLD', '{"uk":"Чохол розпродано"}', 'cases', '200', 'UAH', 'Немає в наявності', '',
+       NULL, '{}', TRUE)`, [...prefix, parent, other, accessory, hidden, unpublishedAccessory, charger, unavailableAccessory]);
   await pool.query(`
     INSERT INTO search_horoshop_modifications (
       connection_id, generation, last_seen_sync_id, id, product_id, external_id, sku, titles, price, currency, availability, image_url,
@@ -111,6 +125,48 @@ test('calculator saves intake models, color assignments, prices and a photo from
   }).expect(201)).body.data;
   const { rows } = await pool.query("SELECT value FROM application_values WHERE application_id = $1 AND field_key_snapshot = 'trade_in_phone_1'", [application.id]);
   assert.match(rows[0].value, /Темно-синій/u);
+});
+
+test('selected accessory categories drive preview, storefront availability, quotes and applications', async () => {
+  const client = request(app);
+  const admin = request.agent(app);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const widget = (await admin.post(adminBase).send({ name: 'Категорії аксесуарів' }).expect(201)).body.data;
+  const editor = `${adminBase}/${widget.id}`;
+  const base = `/api/public/trade-in-calculators/${widget.publicId}`;
+  const lookup = (path, productId = parent) => `${path}/accessories/${productId}`;
+  const selection = (productId) => ({
+    devices: [{ rateId: 'iphone-16-128', condition: 'ideal', sim: 'physical' }],
+    items: [{ productId: parent, offerId: phone, quantity: 1 }, { productId, offerId: productId, quantity: 1, forProductId: parent }]
+  });
+  assert.equal(widget.accessoryCategoryIds, null);
+  const { accessoryCategories } = (await admin.get(adminBase).expect(200)).body.data;
+  assert.ok(accessoryCategories.some(({ id, title }) => id === caseCategory && title === 'Аксесуари / Чохли'));
+  await admin.put(editor).send({ revision: widget.revision, accessoryCategoryIds: [accessoryRoot, accessoryRoot] }).expect(422);
+  await admin.put(editor).send({ revision: widget.revision, accessoryCategoryIds: [store] }).expect(422);
+
+  const configured = (await admin.put(editor).send({ revision: widget.revision, accessoryCategoryIds: [accessoryRoot], published: true }).expect(200)).body.data;
+  assert.deepEqual(configured.accessoryCategoryIds, [accessoryRoot]);
+  for (const response of [await admin.get(lookup(`${editor}/preview`)).expect(200), await client.get(lookup(base)).expect(200),
+    await client.get(lookup(base, other)).expect(200)]) {
+    assert.deepEqual(new Set(response.body.data.map(({ id }) => id)), new Set([accessory, unpublishedAccessory]));
+  }
+  const quoted = (await client.post(`${base}/quote`).send(selection(unpublishedAccessory)).expect(200)).body.data;
+  await client.post(`${base}/quote`).send(selection(charger)).expect(409);
+
+  const switched = (await admin.put(editor).send({ revision: configured.revision, accessoryCategoryIds: [chargerCategory] }).expect(200)).body.data;
+  assert.deepEqual((await client.get(lookup(base)).expect(200)).body.data.map(({ id }) => id), [charger]);
+  await client.post(`${base}/quote`).send(selection(charger)).expect(200);
+  const stale = await client.post(`${base}/applications`).send({ ...selection(unpublishedAccessory), quoteToken: quoted.token, storeId: store,
+    name: 'Олена', phone: '0501112233', idempotencyKey: '9a21e1b3-674d-4d59-aab6-76af12e5e425' }).expect(409);
+  assert.equal(stale.body.error.code, 'TRADE_IN_ITEM_UNAVAILABLE');
+  const disabled = (await admin.put(editor).send({ revision: switched.revision, accessoryCategoryIds: [] }).expect(200)).body.data;
+  assert.deepEqual(disabled.accessoryCategoryIds, []);
+  const renamed = (await admin.put(editor).send({ revision: disabled.revision, name: 'Оновлений калькулятор' }).expect(200)).body.data;
+  assert.deepEqual(renamed.accessoryCategoryIds, []);
+  assert.deepEqual((await client.get(lookup(base)).expect(200)).body.data, []);
+  await admin.put(editor).send({ revision: renamed.revision, accessoryCategoryIds: null }).expect(200);
+  assert.deepEqual((await client.get(lookup(base)).expect(200)).body.data.map(({ id }) => id), [accessory]);
 });
 
 test('calculator uses the workbook rates, imported modifications and accessories to create a single workspace application', async () => {

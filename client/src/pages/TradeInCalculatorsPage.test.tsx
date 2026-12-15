@@ -16,9 +16,9 @@ describe('Trade-in calculator tool', () => {
   it('creates a draft, opens its own preview and copies the published embed code', async () => {
     const widget: TradeInCalculatorWidget = {
       id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
-      name: 'Trade-in для вітрини', revision: 1, active: false, published: false
+      name: 'Trade-in для вітрини', revision: 1, active: false, published: false, accessoryCategoryIds: null
     };
-    mocks.list.mockResolvedValue({ items: [], storeDomain: 'mobiletrend.com.ua' });
+    mocks.list.mockResolvedValue({ items: [], storeDomain: 'mobiletrend.com.ua', accessoryCategories: [] });
     mocks.intake.mockResolvedValue({ settings: { models: [], colors: [] }, images: {} });
     mocks.create.mockResolvedValue(widget);
     mocks.update
@@ -45,14 +45,14 @@ describe('Trade-in calculator tool', () => {
   it('edits model cards, creates model colors and finds photos while typing', async () => {
     const widget = {
       id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
-      name: 'Trade-in iPhone', revision: 1, active: false, published: false
+      name: 'Trade-in iPhone', revision: 1, active: false, published: false, accessoryCategoryIds: null
     };
     const photo = { id: 'a543be42-f2e9-4e9d-8087-ffb43647f227', title: 'iPhone 16 Blue', sku: 'BLUE-16', imageUrl: 'https://example.test/blue.webp' };
     const model = { id: 'iphone-16', name: 'iPhone 16', photoOfferId: null, colorIds: ['blue'],
       rates: [{ id: 'iphone-16-128', storageGb: 128, pricesUah: { physical: 16000, esim: 15000, defects: 13000 } }] };
     const other = { ...model, id: 'iphone-15', name: 'iPhone 15', rates: [{ ...model.rates[0], id: 'iphone-15-128' }] };
     const blue = { id: 'blue', name: 'Blue', hex: '#334477' };
-    mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua' });
+    mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua', accessoryCategories: [] });
     mocks.intake.mockResolvedValue({ settings: { models: [model, other], colors: [blue] }, images: {} });
     mocks.intakePhotos.mockResolvedValue([photo]);
     mocks.update.mockReset().mockResolvedValue({ ...widget, revision: 2 });
@@ -101,4 +101,31 @@ describe('Trade-in calculator tool', () => {
       }
     }));
   }, 15_000);
+
+  it('selects accessory categories from the catalog and saves them for the current calculator', async () => {
+    const widget = {
+      id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
+      name: 'Trade-in для магазину', revision: 1, active: false, published: false, accessoryCategoryIds: null
+    };
+    const categories = [{ id: 'cases', title: 'Аксесуари / Чохли' }, { id: 'chargers', title: 'Зарядні пристрої' }];
+    mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua', accessoryCategories: categories });
+    mocks.intake.mockResolvedValue({ settings: { models: [], colors: [] }, images: {} });
+    mocks.update.mockReset().mockResolvedValue({ ...widget, revision: 2, accessoryCategoryIds: ['cases', 'chargers'] });
+    render(<QueryClientProvider client={new QueryClient()}><TradeInCalculatorsPage /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: widget.name }));
+    expect(screen.getByRole('radio', { name: 'Супутні товари смартфона з Хорошопа' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'Товари з вибраних категорій' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Аксесуари / Чохли' }));
+    const search = screen.getByRole('searchbox', { name: 'Пошук категорії' });
+    fireEvent.change(search, { target: { value: 'зарядні' } });
+    expect(screen.queryByRole('checkbox', { name: 'Аксесуари / Чохли' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Зарядні пристрої' }));
+    expect(screen.getByText('Вибрано категорій · 2')).toBeVisible();
+    const save = screen.getByRole('button', { name: 'Зберегти налаштування аксесуарів' });
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(mocks.update).toHaveBeenCalledWith(widget.id, { revision: 1, accessoryCategoryIds: ['cases', 'chargers'] });
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getByRole('checkbox', { name: 'Аксесуари / Чохли' })).toBeChecked();
+  });
 });

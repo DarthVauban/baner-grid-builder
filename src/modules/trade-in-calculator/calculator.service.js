@@ -32,10 +32,10 @@ export async function calculatorData({ generation = null, intake = null, db = po
   };
 }
 
-export async function accessoryOptions(productId, { generation = null, db = pool } = {}) {
+export async function accessoryOptions(productId, { generation = null, accessoryCategoryIds = null, db = pool } = {}) {
   const connection = await calculatorConnection(db, generation);
   if (!connection) return [];
-  return calculatorAccessories(db, connection, await calculatorCategories(db, connection), productId);
+  return calculatorAccessories(db, connection, await calculatorCategories(db, connection), productId, { categoryIds: accessoryCategoryIds });
 }
 
 export function quoteDevices(rates, devices, requireColor = false) {
@@ -60,7 +60,7 @@ export function calculatorTotals(devices, items) {
   return { deviceTotal, itemTotal, due: Math.max(0, itemTotal - deviceTotal), remaining: Math.max(0, deviceTotal - itemTotal) };
 }
 
-async function quoteItems(items, db, generation) {
+async function quoteItems(items, db, generation, accessoryCategoryIds) {
   if (!items.length) return [];
   const connection = await calculatorConnection(db, generation);
   if (!connection) throw new AppError(409, 'TRADE_IN_CATALOG_UNAVAILABLE', 'Каталог товарів тимчасово недоступний.');
@@ -69,7 +69,10 @@ async function quoteItems(items, db, generation) {
   const accessoryParents = [...new Set(items.map((item) => item.forProductId).filter(Boolean))];
   const [phones, ...accessories] = await Promise.all([
     calculatorProducts(db, connection, categories, phoneIds),
-    ...accessoryParents.map((id) => calculatorAccessories(db, connection, categories, id))
+    ...accessoryParents.map((id) => calculatorAccessories(db, connection, categories, id, {
+      categoryIds: accessoryCategoryIds,
+      productIds: [...new Set(items.filter((item) => item.forProductId === id).map((item) => item.productId))]
+    }))
   ]);
   const phoneOffers = new Map(phones.flatMap((product) => product.offers.map((offer) => [offer.id, offer])));
   const accessoryOffers = new Map(accessoryParents.map((id, index) => [
@@ -87,10 +90,10 @@ async function quoteItems(items, db, generation) {
   });
 }
 
-export async function calculatorQuote(selection, { generation = null, intake = null, db = pool } = {}) {
+export async function calculatorQuote(selection, { generation = null, intake = null, accessoryCategoryIds = null, db = pool } = {}) {
   const [settings, items] = await Promise.all([
     loadIntakeSettings(db, intake),
-    quoteItems(selection.items, db, generation)
+    quoteItems(selection.items, db, generation, accessoryCategoryIds)
   ]);
   const devices = quoteDevices(intakeRates(settings), selection.devices, Boolean(intake));
   const totals = calculatorTotals(devices, items);
@@ -152,7 +155,10 @@ export async function submitCalculatorApplication({ widget, input, req, preview,
   const existing = await previousSubmission();
   if (existing) return existing;
   const [quote, stores] = await Promise.all([
-    calculatorQuote(input, { db, generation: preview ? null : widget.connection_generation, intake: widget.intake_settings }),
+    calculatorQuote(input, {
+      db, generation: preview ? null : widget.connection_generation, intake: widget.intake_settings,
+      accessoryCategoryIds: widget.accessory_category_ids
+    }),
     db.query(storeSql + ' AND id = $1', [input.storeId])
   ]);
   if (quote.token !== input.quoteToken) {
