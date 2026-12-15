@@ -16,6 +16,7 @@ const { ensureBootstrapAdmin } = await import('../src/modules/users/user.service
 const adminBase = '/api/trade-in-calculators';
 const parent = '4b791e3d-3cb0-4bca-8cde-e98b1a278517';
 const phone = 'd923e9d4-18cc-4f55-8b4d-8716dd2de550';
+const unavailablePhone = 'fe0d5b5d-5854-4128-9633-507d979a10a7';
 const other = '39cc8a95-40e7-46ef-b954-5ce33550e744';
 const accessory = '6f855fbe-db32-42af-a3c3-637dfccc2134';
 const hidden = '9bee07c3-74aa-4390-9a88-306b0b65ece1';
@@ -49,9 +50,15 @@ before(async () => {
        NULL, '{}', TRUE)`, [...prefix, parent, other, accessory, hidden, unpublishedAccessory]);
   await pool.query(`
     INSERT INTO search_horoshop_modifications (
-      connection_id, generation, last_seen_sync_id, id, product_id, external_id, sku, titles, price, currency, availability, image_url
-    ) VALUES ($1, $2, $3, $4, $5, '1:APPLE-16-128', 'APPLE-16-128', '{"uk":"iPhone 16 128GB"}',
-              '25999.90', 'UAH', 'В наявності', 'https://example-store.test/iphone16-blue.webp')`, [...prefix, phone, parent]);
+      connection_id, generation, last_seen_sync_id, id, product_id, external_id, sku, titles, price, currency, availability, image_url,
+      attributes, source_data
+    ) VALUES
+      ($1, $2, $3, $4, $5, '1:APPLE-16-128', 'APPLE-16-128', '{"uk":"iPhone 16 128GB"}',
+       '25999.90', 'UAH', 'В наявності', 'https://example-store.test/iphone16-blue.webp',
+       '{"volume":"128 ГБ"}', '{"color":{"title":{"ua":"Синій"},"hex":"#315a9e"}}'),
+      ($1, $2, $3, $6, $5, '1:APPLE-16-256', 'APPLE-16-256', '{"uk":"iPhone 16 Black"}',
+       '26999', 'UAH', 'Немає в наявності', 'https://example-store.test/iphone16-black.webp',
+       '{"volume":{"ua":"256 ГБ"}}', '{"color":"Black"}')`, [...prefix, phone, parent, unavailablePhone]);
   await pool.query(`
     INSERT INTO store_map_points (id, name, normalized_name, city, normalized_city, address, latitude, longitude, publication_status)
     VALUES ($1, 'Mobile Trend', 'mobile trend', 'Київ', 'київ', 'вул. Прикладна, 5', 50.4, 30.5, 'ACTIVE')`, [store]);
@@ -90,12 +97,20 @@ test('calculator uses the workbook rates, imported modifications and accessories
     { physical: 2250000, esim: 1950000, defects: 2000000 });
   assert.equal(catalog.stores[0].id, store);
   assert.deepEqual(new Set(catalog.products.map((item) => item.id)), new Set([parent, other]));
-  const offer = catalog.products.find((item) => item.id === parent).offers[0];
+  const offers = catalog.products.find((item) => item.id === parent).offers;
+  const offer = offers.find((item) => item.id === phone);
   assert.equal(offer.sku, 'APPLE-16-128');
   assert.equal(offer.id, phone);
   assert.equal(offer.price, 2599990);
+  assert.equal(offer.inStock, true);
+  assert.equal(offer.storageGb, 128);
+  assert.deepEqual(offer.color, { label: 'Синій', hex: '#315a9e' });
   assert.equal(offer.imageUrl, 'https://example-store.test/iphone16-blue.webp');
   assert.equal(catalog.devices.find((item) => item.id === 'iphone-16-128').imageUrl, offer.imageUrl);
+  const soldOut = offers.find((item) => item.id === unavailablePhone);
+  assert.equal(soldOut.inStock, false);
+  assert.equal(soldOut.storageGb, 256);
+  assert.deepEqual(soldOut.color, { label: 'Black', hex: null });
   const results = (await client.get(`${base}/accessories/${parent}`).expect(200)).body.data;
   assert.deepEqual(results.map((item) => item.id), [accessory]);
 
@@ -122,6 +137,8 @@ test('calculator uses the workbook rates, imported modifications and accessories
   await client.post(`${base}/quote`).send({
     ...selection, items: [{ productId: unpublishedAccessory, offerId: unpublishedAccessory, quantity: 1, forProductId: parent }, selection.items[0]]
   }).expect(409);
+  const unavailable = { ...selection, items: [{ productId: parent, offerId: unavailablePhone, quantity: 1 }] };
+  assert.equal((await client.post(`${base}/quote`).send(unavailable).expect(409)).body.error.code, 'TRADE_IN_ITEM_UNAVAILABLE');
   await client.post(`${base}/quote`).send({ ...selection, devices: [{ ...selection.devices[0], rateId: 'missing' }] }).expect(422);
 
   const input = {
@@ -129,13 +146,18 @@ test('calculator uses the workbook rates, imported modifications and accessories
     quoteToken: quoted.token, idempotencyKey: '8aa398cb-c4f7-46e8-842b-002e9309bc11'
   };
   await client.post(`${base}/applications`).send({ ...input, phone: '123' }).expect(422);
+  assert.equal((await client.post(`${base}/applications`).send({ ...input, ...unavailable }).expect(409)).body.error.code,
+    'TRADE_IN_ITEM_UNAVAILABLE');
+  await pool.query('UPDATE search_horoshop_modifications SET availability = $1 WHERE id = $2', ['Не в наявності', phone]);
+  assert.equal((await client.post(`${base}/applications`).send(input).expect(409)).body.error.code, 'TRADE_IN_ITEM_UNAVAILABLE');
+  await pool.query('UPDATE search_horoshop_modifications SET availability = $1 WHERE id = $2', ['В наявності', phone]);
   await pool.query('UPDATE search_horoshop_modifications SET price = $1 WHERE id = $2', ['26000', phone]);
   const stale = await client.post(`${base}/applications`).send(input).expect(409);
   assert.equal(stale.body.error.code, 'TRADE_IN_QUOTE_CHANGED');
   const current = (await client.post(`${base}/quote`).send(selection).expect(200)).body.data;
   const created = (await client.post(`${base}/applications`).send({ ...input, quoteToken: current.token }).expect(201)).body.data;
   assert.ok(created.number);
-  await pool.query('UPDATE search_horoshop_modifications SET active = FALSE WHERE id = $1', [phone]);
+  await pool.query('UPDATE search_horoshop_modifications SET active = FALSE WHERE product_id = $1', [parent]);
   const afterRemoval = (await client.get(base).expect(200)).body.data.products;
   assert.equal(afterRemoval.some((item) => item.id === parent), false);
   const duplicate = (await client.post(`${base}/applications`).send(input).expect(200)).body.data;

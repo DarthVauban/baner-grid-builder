@@ -1,11 +1,21 @@
 import { useId, useState } from 'react';
-import type { TradeInOffer, TradeInProductGroup } from '../../types/trade-in-calculator';
+import type { TradeInCatalogOffer, TradeInOffer, TradeInProductGroup } from '../../types/trade-in-calculator';
 import { Icon } from '../Icon';
 import { StyledSelect } from '../StyledSelect';
 
 const formatter = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
 export const tradeInMoney = (value: number) => `${formatter.format(value / 100)} ₴`;
 export const tradeInStorage = (gb: number) => gb >= 1024 ? `${gb / 1024} ТБ` : `${gb} ГБ`;
+
+function canAdd(offer?: TradeInCatalogOffer): offer is TradeInOffer {
+  return offer?.inStock === true && offer.price !== null;
+}
+
+function compareOfferPrice(a: TradeInCatalogOffer, b: TradeInCatalogOffer, descending = false) {
+  if (a.price === null) return b.price === null ? 0 : 1;
+  if (b.price === null) return -1;
+  return descending ? b.price - a.price : a.price - b.price;
+}
 
 export function TradeInProductImage({ imageUrl, alt }: { imageUrl?: string; alt: string }) {
   const [failed, setFailed] = useState(false);
@@ -44,18 +54,19 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
   const results = products.flatMap((product) => {
     if (filters.brand && product.brand !== filters.brand) return [];
     const offers = product.offers.filter((offer) => {
-      const name = `${product.title} ${offer.title} ${offer.sku} ${product.brand}`.toLocaleLowerCase('uk');
+      const name = `${product.title} ${offer.title} ${offer.sku} ${product.brand} ${offer.color?.label || ''}`.toLocaleLowerCase('uk');
       return terms.every((term) => name.includes(term))
         && (filters.kind === 'all' || offer.used === (filters.kind === 'used'))
         && (!filters.storage || offer.storageGb === Number(filters.storage))
-        && (!filters.noSurcharge || offer.price <= credit)
-        && (!filters.min || offer.price >= Number(filters.min) * 100)
-        && (!filters.max || offer.price <= Number(filters.max) * 100);
-    }).sort((a, b) => a.price - b.price);
+        && (!filters.noSurcharge || (offer.price !== null && offer.price <= credit))
+        && (!filters.min || (offer.price !== null && offer.price >= Number(filters.min) * 100))
+        && (!filters.max || (offer.price !== null && offer.price <= Number(filters.max) * 100));
+    }).sort((a, b) => Number(canAdd(b)) - Number(canAdd(a)) || compareOfferPrice(a, b));
     return offers.length ? [{ ...product, offers }] : [];
   }).sort((a, b) => {
-    if (filters.order === 'price') return a.offers[0].price - b.offers[0].price;
-    if (filters.order === 'expensive') return b.offers[0].price - a.offers[0].price;
+    const availability = Number(canAdd(b.offers[0])) - Number(canAdd(a.offers[0]));
+    if (availability) return availability;
+    if (filters.order === 'price' || filters.order === 'expensive') return compareOfferPrice(a.offers[0], b.offers[0], filters.order === 'expensive');
     if (filters.order === 'newest') return (b.createdAt || '').localeCompare(a.createdAt || '');
     return b.popularity - a.popularity || a.title.localeCompare(b.title, 'uk');
   });
@@ -121,6 +132,8 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
   </>;
 }
 
+const colorKey = (offer: TradeInCatalogOffer) => offer.color?.label.normalize('NFKC').toLocaleLowerCase('uk') || '';
+
 export function TradeInProductCard({ group, onAdd, credit, accessory = false }: {
   group: TradeInProductGroup;
   onAdd: (offer: TradeInOffer) => void;
@@ -128,29 +141,85 @@ export function TradeInProductCard({ group, onAdd, credit, accessory = false }: 
   accessory?: boolean;
 }) {
   const titleId = useId();
-  const [offerId, setOfferId] = useState<string>();
-  const offer = group.offers.find((item) => item.id === offerId) || group.offers[0];
+  const [selection, setSelection] = useState<{ color: string; storage: number | null; offerId?: string }>();
+  const initial = group.offers.find(canAdd) || group.offers[0];
+  const colors = new Map<string, TradeInCatalogOffer>();
+  for (const item of group.offers) {
+    const key = colorKey(item);
+    const current = colors.get(key);
+    if (!current || (!current.color?.hex && (item.color?.hex || (!current.imageUrl && item.imageUrl)))) colors.set(key, item);
+  }
+  const sizes = [...new Set(group.offers.map((item) => item.storageGb))]
+    .sort((a, b) => (a ?? Infinity) - (b ?? Infinity));
+  const chosen = selection && colors.has(selection.color) && sizes.includes(selection.storage)
+    ? selection : { color: colorKey(initial), storage: initial.storageGb };
+  const matches = group.offers.filter((item) => colorKey(item) === chosen.color && item.storageGb === chosen.storage);
+  const offer = matches.find((item) => item.id === chosen.offerId) || matches.find(canAdd) || matches[0];
+  const title = offer?.title || group.title;
+  const imageUrl = offer?.imageUrl || (offer ? '' : colors.get(chosen.color)?.imageUrl || '');
+  const price = offer?.price ?? null;
+  const showColors = group.offers.length > 1 && [...colors.keys()].some(Boolean);
+  const showStorage = group.offers.length > 1 && sizes.some((size) => size !== null);
+
   return <article className="tic-product-card" aria-labelledby={titleId}>
     <div className="tic-product-card__image">
-      <TradeInProductImage key={offer.imageUrl} imageUrl={offer.imageUrl} alt="" />
-      {!accessory && <span className="tic-badge">{offer.used ? 'Вживаний' : 'Новий'}</span>}
+      <TradeInProductImage key={imageUrl} imageUrl={imageUrl} alt="" />
+      {!accessory && offer && <span className="tic-badge">{offer.used ? 'Вживаний' : 'Новий'}</span>}
     </div>
-    <h2 id={titleId}>{offer.title}</h2>
-    {group.offers.length > 1 && <div className="tic-field">
+    <h2 id={titleId}>{title}</h2>
+    {(showColors || showStorage) && <div className="tic-variants">
+      {showColors && <fieldset>
+        <legend>Колір: {colors.get(chosen.color)?.color?.label || 'Не вказано'}</legend>
+        <div className="tic-variants__options">{[...colors].map(([key, item]) => {
+          const label = item.color?.label || 'Колір не вказано';
+          const available = group.offers.some((candidate) =>
+            colorKey(candidate) === key && candidate.storageGb === chosen.storage && candidate.inStock);
+          return <button key={key} type="button" className="tic-variant" aria-label={label}
+            aria-pressed={chosen.color === key} aria-description={available ? undefined : 'Немає в наявності для цієї пам’яті'}
+            data-unavailable={!available}
+            title={available ? label : `${label} — немає в наявності для цієї пам’яті`}
+            onClick={() => setSelection({ color: key, storage: chosen.storage })}>
+            {item.color?.hex ? <span aria-hidden="true" className="tic-variant__swatch" style={{ backgroundColor: item.color.hex }} />
+              : item.color && item.imageUrl ? <TradeInProductImage key={item.imageUrl} imageUrl={item.imageUrl} alt="" />
+              : label}
+          </button>;
+        })}</div>
+      </fieldset>}
+      {showStorage && <fieldset>
+        <legend>Вбудована пам’ять</legend>
+        <div className="tic-variants__options">{sizes.map((size) => {
+          const label = size !== null ? tradeInStorage(size) : 'Не вказано';
+          const available = group.offers.some((candidate) =>
+            candidate.storageGb === size && colorKey(candidate) === chosen.color && candidate.inStock);
+          return <button key={size ?? 'unknown'} type="button" className="tic-variant" aria-pressed={chosen.storage === size}
+            aria-description={available ? undefined : 'Немає в наявності в цьому кольорі'} data-unavailable={!available}
+            title={available ? label : `${label} — немає в наявності в цьому кольорі`}
+            onClick={() => setSelection({ color: chosen.color, storage: size })}>{label}</button>;
+        })}</div>
+      </fieldset>}
+    </div>}
+    {offer && matches.length > 1 && <div className="tic-field">
       <span>Модифікація</span>
-      <StyledSelect inline ariaLabel="Модифікація" value={offer.id} onChange={setOfferId}
-        options={group.offers.map((item) => ({
-          value: item.id, label: `${item.sku} · ${item.title} · ${tradeInMoney(item.price)}`
+      <StyledSelect inline ariaLabel="Модифікація" value={offer.id} onChange={(offerId) => setSelection({ ...chosen, offerId })}
+        options={matches.map((item) => ({
+          value: item.id,
+          label: `${item.sku} · ${item.title}${item.inStock ? '' : ' · Немає в наявності'}`,
+          disabled: !item.inStock
         }))} />
     </div>}
-    <p className="tic-muted">Арт. {offer.sku}</p>
-    <p className="tic-product-card__price">{tradeInMoney(offer.price)}
-      {offer.oldPrice !== null && offer.oldPrice > offer.price && <del>{tradeInMoney(offer.oldPrice)}</del>}
+    <p className="tic-product-card__availability" data-unavailable={!offer?.inStock} aria-live="polite">
+      {offer ? offer.inStock ? 'В наявності' : 'Немає в наявності' : 'Такої комбінації немає'}
     </p>
-    {!accessory && <p className="tic-product-card__due">
+    {offer && <p className="tic-muted">Арт. {offer.sku}</p>}
+    {price !== null ? <p className="tic-product-card__price">{tradeInMoney(price)}
+      {offer?.oldPrice && offer.oldPrice > price ? <del>{tradeInMoney(offer.oldPrice)}</del> : null}
+    </p> : offer?.inStock && <p className="tic-muted">Ціну уточнюйте в магазині</p>}
+    {!accessory && canAdd(offer) && <p className="tic-product-card__due">
       {offer.price <= credit ? 'Без доплати' : `Доплата ${tradeInMoney(offer.price - credit)}`}
     </p>}
-    <button className="tic-button tic-button--primary" type="button" onClick={() => onAdd(offer)}>
+    <button className="tic-button tic-button--primary" type="button" disabled={!canAdd(offer)} onClick={() => {
+      if (canAdd(offer)) onAdd(offer);
+    }}>
       {accessory ? 'Додати аксесуар' : 'Додати до обміну'}
     </button>
   </article>;

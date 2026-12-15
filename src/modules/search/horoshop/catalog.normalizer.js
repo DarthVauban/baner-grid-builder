@@ -8,7 +8,7 @@ function stringValue(value) {
   return null;
 }
 
-function localizedStringValue(value, depth = 0) {
+export function localizedStringValue(value, depth = 0) {
   const direct = stringValue(value);
   if (direct) return direct;
   if (depth > 3) return null;

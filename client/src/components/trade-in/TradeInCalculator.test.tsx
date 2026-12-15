@@ -11,6 +11,7 @@ const smartphone: TradeInOffer = {
   productId: 'phone-group', id: 'phone-variant', title: 'iPhone 16 · 128 ГБ',
   sku: 'APPLE-16-128', imageUrl: 'https://example.test/phone.webp', pageUrl: 'https://example.test/iphone',
   price: 2000000, oldPrice: null, used: false, storageGb: 128, availability: 'В наявності',
+  inStock: true, color: null,
   externalProductId: '16', externalModificationId: '16:128'
 };
 const cover: TradeInOffer = {
