@@ -1,0 +1,470 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ApiError } from '../../lib/api-client';
+import { tradeInCalculatorApi } from '../../lib/api-trade-in-calculator';
+import type {
+  TradeInCalculatorData, TradeInCartLine, TradeInCartSelection, TradeInConditionChoice, TradeInContact,
+  TradeInDeviceSelection, TradeInEstimatedDevice, TradeInOffer, TradeInProductGroup, TradeInQuote, TradeInSim, TradeInStore
+} from '../../types/trade-in-calculator';
+import { Icon } from '../Icon';
+import { StyledSelect } from '../StyledSelect';
+import {
+  defaultShopFilters, TradeInCatalog, TradeInOfferPicker, TradeInProductImage, tradeInMoney, tradeInStorage
+} from './TradeInCalculatorShop';
+
+type Step = 'device' | 'condition' | 'estimate' | 'catalog' | 'product' | 'accessories' | 'review' | 'checkout' | 'success';
+const stages = ['Ваші iPhone', 'Оцінка стану', 'Покупка', 'Заявка'];
+const stageFor: Record<Step, number> = {
+  device: 0, condition: 1, estimate: 1, catalog: 2, product: 2, accessories: 2, review: 2, checkout: 3, success: 3
+};
+const blankDevice: { rateId: string; condition: TradeInConditionChoice | ''; sim: TradeInSim | '' } = {
+  rateId: '', condition: '', sim: ''
+};
+const blankContact: TradeInContact = { name: '', phone: '', comment: '', storeId: '' };
+
+function phoneHasValidFormat(value: string) {
+  return /^(?:\+?38)?0\d{9}$/.test(value.replace(/[\s().-]/g, ''));
+}
+
+function CartSummary({ devices, cart, estimate, maximum = null }: {
+  devices: TradeInEstimatedDevice[];
+  cart: TradeInCartLine[];
+  estimate: number;
+  maximum?: number | null;
+}) {
+  const total = cart.reduce((sum, item) => sum + item.offer.price * item.quantity, 0);
+  const due = Math.max(total - estimate, 0);
+  return <aside className="tic-summary" aria-label="Ваш обмін">
+    <h2><Icon name="tradeIn" size={22} /> Ваш обмін</h2>
+    <p className="tic-summary__label">Здаєте</p>
+    {devices.length ? <ul>{devices.map((device, index) => <li key={index}>
+      <span>{device.model} · {tradeInStorage(device.storageGb)}</span><strong>{tradeInMoney(device.amount)}</strong>
+    </li>)}</ul> : <p>Додайте iPhone</p>}
+    {cart.length > 0 && <>
+      <p className="tic-summary__label">Обираєте</p>
+      <ul>{cart.map(({ offer, quantity, forProductId }) => <li key={`${forProductId}:${offer.id}`}>
+        <span>{offer.title}{quantity > 1 && ` × ${quantity}`}</span><strong>{tradeInMoney(offer.price * quantity)}</strong>
+      </li>)}</ul>
+    </>}
+    <div className="tic-summary__total">
+      <p>{cart.length ? (due > 0 ? 'Доплата в магазині' : 'Залишок оцінки')
+        : maximum === null ? 'Попередня оцінка' : 'Максимальна попередня оцінка'}</p>
+      <strong>{cart.length ? tradeInMoney(due || Math.max(estimate - total, 0))
+        : maximum !== null ? `до ${tradeInMoney(maximum)}` : devices.length ? tradeInMoney(estimate) : '—'}</strong>
+    </div>
+    <p className="tic-summary__note">Остаточну оцінку підтвердимо після огляду в магазині.</p>
+  </aside>;
+}
+
+function Checkout({ stores, contact, change, busy, error, submit }: {
+  stores: TradeInStore[];
+  contact: TradeInContact;
+  change: (contact: TradeInContact) => void;
+  busy: boolean;
+  error: string;
+  submit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const [city, setCity] = useState(stores.find((store) => store.id === contact.storeId)?.city || '');
+  const cities = [...new Set(stores.map((store) => store.city).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'uk'));
+  const patch = (values: Partial<TradeInContact>) => change({ ...contact, ...values });
+  return <form id="tic-application" onSubmit={submit} className="tic-checkout">
+    <section className="tic-panel">
+      <h2>Магазин</h2>
+      <div className="tic-field"><span>Місто</span>
+        <StyledSelect ariaLabel="Місто" value={city} placeholder="Оберіть місто" searchable searchPlaceholder="Пошук міста"
+          options={cities.map((name) => ({ value: name, label: name }))}
+          onChange={(name) => { setCity(name); patch({ storeId: '' }); }} />
+      </div>
+      {cities.length === 0 && <p role="status">Наразі немає доступних відділень.</p>}
+      {city && <fieldset className="tic-options"><legend>Відділення</legend>
+        {stores.filter((store) => store.city === city).map((store) =>
+          <label className="tic-option" key={store.id}>
+            <input type="radio" name="tic-store" required value={store.id} checked={contact.storeId === store.id}
+              onChange={() => patch({ storeId: store.id })} />
+            <span><strong>{store.address || store.name}</strong>{store.hoursText && <small>{store.hoursText}</small>}</span>
+          </label>)}
+      </fieldset>}
+    </section>
+    <section className="tic-panel">
+      <h2>Контактні дані</h2>
+      <label className="tic-field"><span>Ім’я</span>
+        <input autoComplete="given-name" name="name" required minLength={2} maxLength={100} value={contact.name}
+          onChange={(event) => patch({ name: event.target.value })} />
+      </label>
+      <label className="tic-field"><span>Номер телефону</span>
+        <input type="tel" autoComplete="tel" name="phone" required maxLength={30} value={contact.phone}
+          placeholder="+380 XX XXX XX XX" onChange={(event) => patch({ phone: event.target.value })} />
+      </label>
+      <label className="tic-field"><span>Коментар (необов’язково)</span>
+        <textarea name="comment" value={contact.comment} maxLength={500} rows={3}
+          onChange={(event) => patch({ comment: event.target.value })} />
+      </label>
+      <div hidden><label>Вебсайт<input name="website" tabIndex={-1} autoComplete="off" /></label></div>
+      <p className="tic-muted">Залиште номер, щоб менеджер міг узгодити з вами візит.</p>
+      {error && <p className="tic-error" role="alert">{error}</p>}
+      {busy && <p role="status">Надсилаємо заявку…</p>}
+    </section>
+  </form>;
+}
+
+export function TradeInCalculator({ preview }: { preview: boolean }) {
+  const api = tradeInCalculatorApi(preview);
+  const data = useQuery({
+    queryKey: ['trade-in-calculator', preview], queryFn: ({ signal }) => api.data(signal), retry: false, staleTime: 60_000
+  });
+  if (!data.data) return <main className="ti-state">
+    <h1>{data.error ? 'Калькулятор тимчасово недоступний' : 'Завантажуємо Trade-in'}</h1>
+    {data.error && <button className="tic-button" type="button" onClick={() => void data.refetch()}>Спробувати ще раз</button>}
+  </main>;
+  return <CalculatorFlow data={data.data} preview={preview} />;
+}
+
+function CalculatorFlow({ data, preview }: { data: TradeInCalculatorData; preview: boolean }) {
+  const api = tradeInCalculatorApi(preview);
+  const [step, setStep] = useState<Step>('device');
+  const [devices, setDevices] = useState<TradeInDeviceSelection[]>([]);
+  const [model, setModel] = useState('');
+  const [draft, setDraft] = useState(blankDevice);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [cart, setCart] = useState<TradeInCartLine[]>([]);
+  const [filters, setFilters] = useState(defaultShopFilters);
+  const [chosenGroup, setChosenGroup] = useState<TradeInProductGroup | null>(null);
+  const [accessoryPhoneId, setAccessoryPhoneId] = useState('');
+  const [quote, setQuote] = useState<TradeInQuote | null>(null);
+  const [contact, setContact] = useState(blankContact);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [number, setNumber] = useState('');
+  const [copied, setCopied] = useState(false);
+  const idempotency = useRef('');
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const accessories = useQuery({
+    queryKey: ['trade-in-accessories', preview, accessoryPhoneId],
+    queryFn: ({ signal }) => api.accessories(accessoryPhoneId, signal),
+    enabled: step === 'accessories' && Boolean(accessoryPhoneId), retry: false
+  });
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView?.({ block: 'start' });
+  }, [step]);
+  const rates = data.devices.filter((rate) => rate.model === model);
+  const selectedRate = rates.find((rate) => rate.id === draft.rateId);
+  const estimates = devices.flatMap((device) => {
+    const rate = data.devices.find((item) => item.id === device.rateId);
+    return rate ? [{ ...device, model: rate.model, storageGb: rate.storageGb,
+      amount: device.condition === 'defects' ? rate.prices.defects : rate.prices[device.sim] }] : [];
+  });
+  const shownDevices = quote?.devices || estimates;
+  const shownCart = quote?.items || cart;
+  const deviceTotal = shownDevices.reduce((sum, device) => sum + device.amount, 0);
+  const itemTotal = shownCart.reduce((sum, { offer, quantity }) => sum + offer.price * quantity, 0);
+  const credit = Math.max(0, deviceTotal - itemTotal);
+  const due = Math.max(0, itemTotal - deviceTotal);
+  const anyPhone = cart.some((item) => !item.forProductId);
+  const maximum = step === 'device' && selectedRate
+    ? estimates.reduce((sum, device, index) => sum + (index === editing ? 0 : device.amount), 0)
+      + Math.max(...Object.values(selectedRate.prices)) : null;
+  const selection: TradeInCartSelection = {
+    devices,
+    items: cart.map(({ offer, quantity, forProductId }) => ({ productId: offer.productId, offerId: offer.id, quantity, forProductId }))
+  };
+  const chosenStore = data.stores.find((store) => store.id === contact.storeId);
+
+  function go(next: Step) {
+    setError('');
+    setStep(next);
+  }
+
+  function replaceCart(next: TradeInCartLine[]) {
+    setQuote(null);
+    setCart(next);
+    idempotency.current = '';
+  }
+
+  function addOffer(offer: TradeInOffer, forProductId: string | null) {
+    const index = cart.findIndex((line) => line.offer.id === offer.id && line.forProductId === forProductId);
+    if ((index >= 0 && cart[index].quantity >= 10) || (index < 0 && cart.length >= 30)) {
+      setError('Досягнуто ліміту товарів для однієї заявки.');
+      return;
+    }
+    const next = index < 0 ? [...cart, { offer, quantity: 1, forProductId }]
+      : cart.map((line, i) => i === index ? { ...line, offer, quantity: line.quantity + 1 } : line);
+    replaceCart(next);
+    if (forProductId) go('accessories');
+    else { setAccessoryPhoneId(offer.productId); go('accessories'); }
+  }
+
+  function changeQuantity(line: TradeInCartLine, quantity: number) {
+    const next = cart.flatMap((item) => {
+      if (item.offer.id !== line.offer.id || item.forProductId !== line.forProductId) return [item];
+      return quantity > 0 ? [{ ...item, quantity }] : [];
+    });
+    const parents = new Set(next.filter((item) => !item.forProductId).map((item) => item.offer.productId));
+    replaceCart(next.filter((item) => !item.forProductId || parents.has(item.forProductId)));
+  }
+
+  function editDevice(index: number | null) {
+    const saved = index === null ? null : devices[index];
+    setEditing(index);
+    setDraft(saved || blankDevice);
+    setModel(saved ? data.devices.find((rate) => rate.id === saved.rateId)?.model || '' : '');
+    go('device');
+  }
+
+  function saveDevice() {
+    if (!selectedRate || !draft.condition || !draft.sim) return;
+    const choice = { rateId: selectedRate.id, condition: draft.condition, sim: draft.sim };
+    setDevices(editing === null ? [...devices, choice] : devices.map((item, index) => index === editing ? choice : item));
+    setQuote(null);
+    idempotency.current = '';
+    go('estimate');
+  }
+
+  async function verifySelection() {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await api.quote(selection);
+      setQuote(next);
+      setCart(next.items);
+      go('checkout');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не вдалося перевірити розрахунок.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendApplication(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !quote) return;
+    if (!chosenStore || !phoneHasValidFormat(contact.phone) || contact.name.trim().length < 2) {
+      setError('Перевірте ім’я, номер телефону та відділення.');
+      return;
+    }
+    const honeypot = String(new FormData(event.currentTarget).get('website') || '');
+    setBusy(true);
+    setError('');
+    try {
+      idempotency.current ||= globalThis.crypto.randomUUID();
+      const result = await api.submit({ ...selection, ...contact, quoteToken: quote.token, idempotencyKey: idempotency.current, honeypot });
+      if (!result?.number) return;
+      setNumber(result.number);
+      go('success');
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.code === 'TRADE_IN_QUOTE_CHANGED') {
+        try {
+          const updated = await api.quote(selection);
+          setQuote(updated);
+          setCart(updated.items);
+        } catch (refreshError) {
+          setError(refreshError instanceof Error ? refreshError.message : reason.message);
+          return;
+        }
+      }
+      setError(reason instanceof Error ? reason.message : 'Заявку не надіслано. Спробуйте ще раз.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const titles: Record<Step, [string, string]> = {
+    device: ['Оцініть свій iPhone', 'Оберіть модель і обсяг пам’яті.'],
+    condition: ['У якому стані iPhone?', selectedRate ? `${selectedRate.model} · ${tradeInStorage(selectedRate.storageGb)}` : ''],
+    estimate: ['Ваші iPhone оцінено', 'Додайте ще один iPhone або перейдіть до вибору товарів.'],
+    catalog: [anyPhone ? 'Додайте ще смартфон' : 'Оберіть смартфон', `Доступно для зарахування ${tradeInMoney(credit)}.`],
+    product: [chosenGroup?.title || 'Смартфон', 'Виберіть конкретну модифікацію.'],
+    accessories: ['Додайте аксесуари', 'Сумісні товари з каталогу магазину. Цей крок можна пропустити.'],
+    review: ['Перевірте ваш обмін', 'Перегляньте пристрої, товари та попередню доплату.'],
+    checkout: ['Оформіть заявку', 'Оберіть магазин і залиште контакти.'],
+    success: ['Заявку прийнято', 'Менеджер зв’яжеться з вами щодо візиту.']
+  };
+
+  let content: ReactNode;
+  let back: (() => void) | undefined;
+  let action: ReactNode;
+  function primary(label: string, onClick: () => void, disabled = false) {
+    return <button className="tic-button tic-button--primary" type="button" disabled={disabled} onClick={onClick}>{label}</button>;
+  }
+
+  switch (step) {
+    case 'device':
+      if (devices.length) back = () => go('estimate');
+      content = <section className="tic-panel">
+        <h2>Пристрій, який здаєте</h2>
+        <div className="tic-fields">
+          <div className="tic-field"><span>Модель</span>
+            <StyledSelect ariaLabel="Модель" value={model} placeholder="Оберіть модель iPhone" searchable searchPlaceholder="Пошук моделі"
+              options={[...new Set(data.devices.map((rate) => rate.model))].map((name) => ({ value: name, label: name }))}
+              onChange={(name) => { setModel(name); setDraft(blankDevice); }} />
+          </div>
+          <div className="tic-field"><span>Пам’ять</span>
+            <StyledSelect ariaLabel="Пам’ять" value={draft.rateId} disabled={!model} placeholder="Оберіть обсяг"
+              options={rates.map((rate) => ({ value: rate.id, label: tradeInStorage(rate.storageGb) }))}
+              onChange={(rateId) => setDraft({ ...draft, rateId })} />
+          </div>
+        </div>
+        {selectedRate && <div className="tic-device-preview">
+          <TradeInProductImage key={selectedRate.id} imageUrl={selectedRate.imageUrl} alt={selectedRate.model} />
+          <div><h3>{selectedRate.model}</h3><p>{tradeInStorage(selectedRate.storageGb)}</p>
+            <strong>до {tradeInMoney(Math.max(...Object.values(selectedRate.prices)))}</strong></div>
+        </div>}
+        <p className="tic-muted">Не знайшли модель у списку? Її можуть оцінити в магазині.</p>
+      </section>;
+      action = primary('Перейти до оцінки стану', () => go('condition'), !selectedRate);
+      break;
+    case 'condition':
+      back = () => go('device');
+      content = <section className="tic-panel">
+        <fieldset className="tic-options"><legend>Стан телефона</legend>
+          {(['ideal', 'defects'] as const).map((choice) => <label className="tic-option" key={choice}>
+            <input type="radio" name="tic-condition" checked={draft.condition === choice}
+              onChange={() => setDraft({ ...draft, condition: choice })} />
+            <span>{choice === 'ideal' ? 'Ідеальний стан' : 'З дефектами'}</span>
+          </label>)}
+        </fieldset>
+        <fieldset className="tic-options"><legend>Тип SIM</legend>
+          {(['physical', 'esim'] as const).map((choice) => <label className="tic-option" key={choice}>
+            <input type="radio" name="tic-sim" checked={draft.sim === choice} onChange={() => setDraft({ ...draft, sim: choice })} />
+            <span>{choice === 'physical' ? 'Є фізична SIM (з eSIM або без)' : 'Лише eSIM'}</span>
+          </label>)}
+        </fieldset>
+      </section>;
+      action = primary('Підтвердити оцінку', saveDevice, !draft.condition || !draft.sim);
+      break;
+    case 'estimate':
+      back = () => editDevice(devices.length ? devices.length - 1 : null);
+      content = <section className="tic-panel">
+        <h2>Пристрої, які здаєте</h2>
+        <ul className="tic-lines">{estimates.map((device, index) => <li key={index}>
+          <div><strong>{device.model}</strong><small>{tradeInStorage(device.storageGb)} · {device.condition === 'ideal' ? 'Ідеальний стан' : 'З дефектами'}</small></div>
+          <b>{tradeInMoney(device.amount)}</b>
+          <button className="tic-button tic-button--small" type="button" onClick={() => editDevice(index)}>Змінити</button>
+          <button className="tic-button tic-button--small" type="button" aria-label={`Прибрати ${device.model}`} onClick={() => {
+            const next = devices.filter((_, i) => i !== index);
+            setDevices(next);
+            setQuote(null);
+            idempotency.current = '';
+            if (!next.length) editDevice(null);
+          }}>×</button>
+        </li>)}</ul>
+        <button className="tic-button" type="button" disabled={devices.length >= 10} onClick={() => editDevice(null)}>Додати iPhone</button>
+      </section>;
+      action = primary(anyPhone ? 'До підсумку' : 'Вибрати смартфон', () => go(anyPhone ? 'review' : 'catalog'), !devices.length);
+      break;
+    case 'catalog':
+      back = () => go(anyPhone ? 'review' : 'estimate');
+      content = <TradeInCatalog products={data.products} filters={filters} setFilters={setFilters} credit={credit}
+        select={(group) => { setChosenGroup(group); go('product'); }} ready={data.catalogReady} />;
+      action = anyPhone ? primary('До підсумку', () => go('review')) : null;
+      break;
+    case 'product':
+      back = () => go('catalog');
+      content = chosenGroup && <TradeInOfferPicker key={chosenGroup.id} group={chosenGroup} credit={credit}
+        onAdd={(offer) => addOffer(offer, null)} />;
+      break;
+    case 'accessories':
+      back = () => go('review');
+      content = <>
+        {accessories.isPending && <p role="status">Завантажуємо аксесуари…</p>}
+        {accessories.error && <div className="tic-panel">
+          <p role="alert">Аксесуари тимчасово недоступні.</p>
+          <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
+        </div>}
+        {accessories.data?.length === 0 && <p>Для вибраного смартфона наразі немає доступних аксесуарів.</p>}
+        <div className="tic-accessories">{accessories.data?.map((group) =>
+          <TradeInOfferPicker key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
+        )}</div>
+      </>;
+      action = primary('Переглянути обмін', () => go('review'));
+      break;
+    case 'review':
+      back = () => go('catalog');
+      content = <>
+        <section className="tic-panel">
+          <div className="tic-review-head"><h2>Здаєте {devices.length} iPhone</h2>
+            <button className="tic-button tic-button--small" type="button" onClick={() => go('estimate')}>Змінити пристрої</button></div>
+          <ul className="tic-lines">{shownDevices.map((device, index) => <li key={index}>
+            <span>{device.model} · {tradeInStorage(device.storageGb)}</span><b>{tradeInMoney(device.amount)}</b>
+          </li>)}</ul>
+        </section>
+        <section className="tic-panel">
+          <h2>Обираєте</h2>
+          <ul className="tic-lines">{shownCart.map((line) => <li key={`${line.forProductId}:${line.offer.id}`}>
+            <div><strong>{line.offer.title}</strong><small>Арт. {line.offer.sku}</small></div>
+            <b>{tradeInMoney(line.offer.price * line.quantity)}</b>
+            <div className="tic-quantity">
+              <button type="button" aria-label={`Зменшити кількість ${line.offer.title}`} onClick={() => changeQuantity(line, line.quantity - 1)}>−</button>
+              <span>{line.quantity}</span>
+              <button type="button" aria-label={`Збільшити кількість ${line.offer.title}`}
+                disabled={line.quantity >= 10} onClick={() => changeQuantity(line, line.quantity + 1)}>+</button>
+            </div>
+          </li>)}</ul>
+          <div className="tic-chips">
+            <button className="tic-button" type="button" onClick={() => go('catalog')}>Додати смартфон</button>
+            {cart.filter((line, index) => !line.forProductId
+              && cart.findIndex((item) => !item.forProductId && item.offer.productId === line.offer.productId) === index).map((line) =>
+              <button key={line.offer.productId} className="tic-button" type="button" onClick={() => {
+                setAccessoryPhoneId(line.offer.productId); go('accessories');
+              }}>Аксесуари до {line.offer.title}</button>)}
+          </div>
+        </section>
+        {credit > 0 && <p className="tic-notice">Залишок {tradeInMoney(credit)} можна використати на інші товари. Грошима різницю не повертаємо.</p>}
+      </>;
+      action = primary(busy ? 'Перевіряємо суми…' : 'До оформлення', () => void verifySelection(), busy || !anyPhone || !devices.length);
+      break;
+    case 'checkout':
+      back = () => go('review');
+      content = <Checkout stores={data.stores} contact={contact} change={setContact} submit={(event) => void sendApplication(event)}
+        busy={busy} error={error} />;
+      action = <button className="tic-button tic-button--primary" type="submit" form="tic-application" disabled={busy || !data.stores.length}>
+        {busy ? 'Надсилаємо…' : 'Надіслати заявку'}
+      </button>;
+      break;
+    case 'success':
+      content = <section className="tic-panel tic-confirmation">
+        <div className="tic-confirmation__number"><Icon name="check" size={28} /><p>Номер вашої заявки</p><strong>{number}</strong>
+          {navigator.clipboard && <button className="tic-button" type="button" onClick={() => {
+            void navigator.clipboard.writeText(number).then(() => setCopied(true)).catch(() => setCopied(false));
+          }}>{copied ? 'Скопійовано' : 'Копіювати номер'}</button>}
+        </div>
+        {chosenStore && <p><strong>Магазин</strong> {chosenStore.city}, {chosenStore.address || chosenStore.name}</p>}
+        <p><strong>Попередня доплата</strong> {tradeInMoney(due)}</p>
+        {data.storeUrl && <a className="tic-button" href={data.storeUrl}>На головну магазину</a>}
+      </section>;
+      break;
+  }
+  const stage = stageFor[step];
+  return <div className="tic">
+    <header className="tic-header">
+      <div className="tic-brand"><span><Icon name="tradeIn" size={23} /></span><div><strong>MOBILE TREND</strong><small>Trade-in</small></div></div>
+      {preview ? <span className="tic-badge">Тестовий режим</span> : data.storeUrl && <a href={data.storeUrl}>До магазину</a>}
+    </header>
+    <main className="tic-main">
+      {step !== 'success' && <ol className="tic-progress" aria-label="Кроки обміну">
+        {stages.map((label, index) => <li key={label} data-complete={index < stage} aria-current={index === stage ? 'step' : undefined}>
+          <span aria-hidden="true">{index < stage ? '✓' : index + 1}</span>{label}
+        </li>)}
+      </ol>}
+      <div className="tic-layout">
+        <div className="tic-work">
+          <h1 ref={heading} tabIndex={-1}>{titles[step][0]}</h1>
+          {titles[step][1] && <p className="tic-intro">{titles[step][1]}</p>}
+          <div className="tic-content">{content}</div>
+          {error && step !== 'checkout' && <p className="tic-error" role="alert">{error}</p>}
+          {(back || action) && <footer className="tic-actions">
+            <p className="tic-actions__estimate" aria-live="polite">
+              <span>{shownCart.length ? (due > 0 ? 'Доплата' : 'Залишок оцінки') : 'Попередня оцінка'}</span>
+              <strong>{shownCart.length ? tradeInMoney(due || credit)
+                : maximum !== null ? `до ${tradeInMoney(maximum)}` : devices.length ? tradeInMoney(deviceTotal) : '—'}</strong>
+            </p>
+            {back && <button className="tic-button" type="button" onClick={back} disabled={busy}>Назад</button>}
+            {action}
+          </footer>}
+        </div>
+        {step !== 'success' && <CartSummary devices={shownDevices} cart={shownCart} estimate={deviceTotal} maximum={maximum} />}
+      </div>
+    </main>
+  </div>;
+}

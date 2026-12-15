@@ -1,0 +1,98 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TradeInCalculator } from './TradeInCalculator';
+import type { TradeInOffer, TradeInQuote } from '../../types/trade-in-calculator';
+
+const api = vi.hoisted(() => ({ data: vi.fn(), accessories: vi.fn(), quote: vi.fn(), submit: vi.fn() }));
+vi.mock('../../lib/api-trade-in-calculator', () => ({ tradeInCalculatorApi: () => api }));
+
+const smartphone: TradeInOffer = {
+  productId: 'phone-group', id: 'phone-variant', title: 'iPhone 16 · 128 ГБ',
+  sku: 'APPLE-16-128', imageUrl: 'https://example.test/phone.webp', pageUrl: 'https://example.test/iphone',
+  price: 2000000, oldPrice: null, used: false, storageGb: 128, availability: 'В наявності',
+  externalProductId: '16', externalModificationId: '16:128'
+};
+const cover: TradeInOffer = {
+  ...smartphone, productId: 'cover-group', id: 'cover-variant', title: 'Сумісний чохол',
+  sku: 'CASE-16', price: 120000, storageGb: null, imageUrl: 'https://example.test/case.webp'
+};
+const quote: TradeInQuote = {
+  devices: [
+    { model: 'iPhone 14 Pro', rateId: '14-128', storageGb: 128, condition: 'ideal', sim: 'physical', amount: 1800000 },
+    { model: 'iPhone 13', rateId: '13-128', storageGb: 128, condition: 'defects', sim: 'esim', amount: 950000 }
+  ],
+  items: [{ offer: smartphone, quantity: 1, forProductId: null }, { offer: cover, quantity: 1, forProductId: 'phone-group' }],
+  deviceTotal: 2750000, itemTotal: 2120000, due: 0, remaining: 630000, token: 'confirmed'
+};
+
+function renderCalculator() {
+  return render(<QueryClientProvider client={new QueryClient()}>
+    <TradeInCalculator preview={false} />
+  </QueryClientProvider>);
+}
+
+function chooseOption(label: string, value: string) {
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  fireEvent.click(screen.getByRole('option', { name: value }));
+}
+
+async function addDevice(model: string, condition: string, sim: string) {
+  chooseOption('Модель', model);
+  chooseOption('Пам’ять', '128 ГБ');
+  fireEvent.click(screen.getByRole('button', { name: 'Перейти до оцінки стану' }));
+  fireEvent.click(screen.getByRole('radio', { name: condition }));
+  fireEvent.click(screen.getByRole('radio', { name: sim }));
+  fireEvent.click(screen.getByRole('button', { name: 'Підтвердити оцінку' }));
+  expect(await screen.findByRole('heading', { name: 'Ваші iPhone оцінено' })).toBeVisible();
+}
+
+describe('Trade-in calculator', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    api.data.mockResolvedValue({
+      devices: [
+        { model: 'iPhone 14 Pro', id: '14-128', storageGb: 128, imageUrl: '', prices: { physical: 1800000, esim: 1650000, defects: 1550000 } },
+        { model: 'iPhone 13', id: '13-128', storageGb: 128, imageUrl: '', prices: { physical: 1100000, esim: 1100000, defects: 950000 } }
+      ],
+      products: [{ id: 'phone-group', title: 'iPhone 16', brand: 'Apple', popularity: 1, createdAt: null, offers: [smartphone] }],
+      stores: [{ id: 'store', city: 'Київ', address: 'вул. Прикладна, 5', name: 'Mobile Trend', hoursText: '10:00–19:00' }],
+      storeUrl: 'https://example.test', catalogReady: true
+    });
+    api.accessories.mockResolvedValue([{ id: cover.productId, title: cover.title, offers: [cover] }]);
+    api.quote.mockResolvedValue(quote);
+    api.submit.mockResolvedValue({ id: 'application', number: '001045' });
+  });
+
+  it('adds two estimates, uses the balance for an accessory and displays the workspace application number', async () => {
+    renderCalculator();
+    expect(await screen.findByRole('heading', { name: 'Оцініть свій iPhone' })).toBeVisible();
+    await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
+    fireEvent.click(screen.getByRole('button', { name: 'Додати iPhone' }));
+    await addDevice('iPhone 13', 'З дефектами', 'Лише eSIM');
+    const sidebar = screen.getByRole('complementary', { name: 'Ваш обмін' });
+    expect(within(sidebar).getByText(/27\s500/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Вибрати смартфон' }));
+    fireEvent.click(screen.getByRole('button', { name: /iPhone 16/ }));
+    expect(screen.getByRole('img', { name: smartphone.title })).toHaveAttribute('src', smartphone.imageUrl);
+    fireEvent.click(screen.getByRole('button', { name: 'Додати до обміну' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Додати аксесуар' }));
+    expect(within(sidebar).getByText(/6\s300/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Переглянути обмін' }));
+    fireEvent.click(screen.getByRole('button', { name: 'До оформлення' }));
+    expect(await screen.findByRole('heading', { name: 'Оформіть заявку' })).toBeVisible();
+    chooseOption('Місто', 'Київ');
+    fireEvent.click(screen.getByRole('radio', { name: /вул. Прикладна/ }));
+    fireEvent.change(screen.getByLabelText('Ім’я'), { target: { value: 'Олена' } });
+    fireEvent.change(screen.getByLabelText('Номер телефону'), { target: { value: '0501112233' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Надіслати заявку' }));
+    expect(await screen.findByText('001045')).toBeVisible();
+    await waitFor(() => expect(api.submit).toHaveBeenCalledWith(expect.objectContaining({
+      quoteToken: 'confirmed', storeId: 'store',
+      items: [
+        { offerId: 'phone-variant', productId: 'phone-group', forProductId: null, quantity: 1 },
+        { offerId: 'cover-variant', productId: 'cover-group', forProductId: 'phone-group', quantity: 1 }
+      ]
+    })));
+  });
+});
