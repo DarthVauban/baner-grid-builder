@@ -12,7 +12,12 @@ const offer = {
   id: 'variant', productId: 'smartphone', title: 'iPhone 16 128 ГБ', sku: 'IP16-128', imageUrl: '',
   price: 2299900, oldPrice: null, used: false, storageGb: 128, availability: 'В наявності'
 };
+const alternateOffer = { ...offer, id: 'variant-256', title: 'iPhone 16 256 ГБ', sku: 'IP16-256', storageGb: 256, price: 2199900 };
 const device = { rateId: 'iphone-14-pro-128', model: 'iPhone 14 Pro', storageGb: 128, condition: 'ideal', sim: 'physical', amount: 1800000 };
+const deviceRate = { id: device.rateId, model: device.model, storageGb: 128, prices: { physical: 1800000, esim: 1650000, defects: 1550000 }, imageUrl: '' };
+const otherRates = Array.from({ length: 14 }, (_, index) => ({
+  ...deviceRate, id: `iphone-model-${index}-128`, model: `iPhone ${index + 4}`
+}));
 const store = { id: 'store', name: 'Mobile Trend', city: 'Київ', address: 'вул. Прикладна, 5', hoursText: '10:00–19:00' };
 
 for (const mobile of [false, true]) {
@@ -64,15 +69,20 @@ for (const mobile of [false, true]) {
         path: path.join(assets, new URL(route.request().url()).pathname)
       }));
       await page.route(api, (route) => route.fulfill({ json: { data: {
-        devices: [{ id: device.rateId, model: device.model, storageGb: 128, prices: { physical: 1800000, esim: 1650000, defects: 1550000 }, imageUrl: '' }],
-        products: [{ id: offer.productId, title: 'iPhone 16', brand: 'Apple', offers: [offer] }],
+        devices: [...otherRates, deviceRate],
+        products: [{ id: offer.productId, title: 'iPhone 16', brand: 'Apple', popularity: 1, offers: [alternateOffer, offer] }],
         stores: [store], storeUrl: storefront, catalogReady: true
       } } }));
       await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: [] } }));
-      await page.route(api + '/quote', (route) => route.fulfill({ json: { data: {
-        devices: [device], items: [{ offer, quantity: 1, forProductId: null }],
-        deviceTotal: 1800000, itemTotal: 2299900, due: 499900, remaining: 0, token: 'reviewed'
-      } } }));
+      await page.route(api + '/quote', (route) => {
+        expect(route.request().postDataJSON().items).toEqual([
+          { productId: offer.productId, offerId: offer.id, quantity: 1, forProductId: null }
+        ]);
+        return route.fulfill({ json: { data: {
+          devices: [device], items: [{ offer, quantity: 1, forProductId: null }],
+          deviceTotal: 1800000, itemTotal: 2299900, due: 499900, remaining: 0, token: 'reviewed'
+        } } });
+      });
       await page.route(api + '/applications', async (route) => {
         expect(route.request().postDataJSON()).toMatchObject({ storeId: 'store', quoteToken: 'reviewed', name: 'Олена' });
         await route.fulfill({ status: 201, json: { data: { id: 'application', number: '10428' } } });
@@ -116,6 +126,16 @@ for (const mobile of [false, true]) {
       expect((await element.boundingBox())?.height).toBeLessThan(99999);
 
       await frame.getByRole('button', { name: 'Модель' }).click();
+      const modelMenu = frame.getByRole('listbox', { name: 'Модель' });
+      const modelSearch = modelMenu.getByRole('textbox', { name: 'Пошук моделі' });
+      await modelMenu.evaluate((menu) => { menu.scrollTop = 85; });
+      expect(await modelMenu.evaluate((menu) => menu.scrollTop)).toBeGreaterThan(0);
+      await expect(modelMenu.locator('.custom-select__search')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      expect(await modelMenu.evaluate((menu) => {
+        const header = menu.querySelector('.custom-select__search')!;
+        return Math.abs(header.getBoundingClientRect().top - menu.getBoundingClientRect().top - menu.clientTop);
+      })).toBeLessThanOrEqual(1);
+      await modelSearch.fill('14 Pro');
       await frame.getByRole('option', { name: 'iPhone 14 Pro' }).click();
       await frame.getByRole('button', { name: 'Пам’ять' }).click();
       await frame.getByRole('option', { name: '128 ГБ' }).click();
@@ -124,8 +144,16 @@ for (const mobile of [false, true]) {
       await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
       await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
       await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
-      await frame.getByRole('button', { name: /iPhone 16/ }).click();
-      await frame.getByRole('button', { name: 'Додати до обміну' }).click();
+      const card = frame.getByRole('article', { name: alternateOffer.title });
+      await expect(card.locator('.tic-product-card__image')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(card.getByRole('button', { name: 'Додати до обміну' })).toHaveCSS('background-color', 'rgb(251, 221, 19)');
+      await card.getByRole('button', { name: 'Модифікація' }).click();
+      await frame.getByRole('option', { name: new RegExp(offer.sku) }).click();
+      const selectedCard = frame.getByRole('article', { name: offer.title });
+      await expect(selectedCard.getByText(`Арт. ${offer.sku}`)).toBeVisible();
+      await expect(selectedCard.getByText(/Доплата 4\s999/)).toBeVisible();
+      await expect(frame.getByRole('heading', { name: 'Оберіть смартфон' })).toBeVisible();
+      await selectedCard.getByRole('button', { name: 'Додати до обміну' }).click();
       await frame.getByRole('button', { name: 'Переглянути обмін' }).click();
       await frame.getByRole('button', { name: 'До оформлення' }).click();
       await frame.getByRole('button', { name: 'Місто' }).click();
