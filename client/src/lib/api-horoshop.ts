@@ -165,6 +165,11 @@ export const horoshopApi = {
       `/api/search/horoshop/photos/selections/${encodeURIComponent(selectionId)}/items/${encodeURIComponent(itemId)}`,
       { method: 'DELETE' }
     ),
+    removeSelectionTarget: (selectionId: string, input: { productId: string; modificationId: string | null }) =>
+      request<HoroshopPhotoSelection>(
+        `/api/search/horoshop/photos/selections/${encodeURIComponent(selectionId)}/targets`,
+        { method: 'DELETE', body: jsonBody(input) }
+      ),
     saveDraft: (input: { productId: string; modificationId?: string | null; sourceUrl: string }) => request<{
       id: string;
       sourceUrl: string;
@@ -187,9 +192,9 @@ export const horoshopApi = {
     batch: (batchId: string) => request<HoroshopPhotoBatch>(
       `/api/search/horoshop/photos/batches/${encodeURIComponent(batchId)}`
     ),
-    publishDraft: (draftId: string, mode: HoroshopPhotoPublicationMode) => request<HoroshopPhotoPublishResult>(
+    publishDraft: (draftId: string, mode: HoroshopPhotoPublicationMode, selectionId?: string) => request<HoroshopPhotoPublishResult>(
       `/api/search/horoshop/photos/drafts/${encodeURIComponent(draftId)}/publish`,
-      { method: 'POST', body: jsonBody({ mode }), timeoutMs: 420_000 }
+      { method: 'POST', body: jsonBody({ mode, selectionId }), timeoutMs: 420_000 }
     ),
     publishSelection: (
       selectionId: string,

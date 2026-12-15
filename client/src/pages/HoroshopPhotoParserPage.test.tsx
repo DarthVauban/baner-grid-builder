@@ -319,9 +319,49 @@ describe('HoroshopPhotoParserPage', () => {
     expect(screen.getAllByText('Передано')).toHaveLength(2);
   });
 
-  it('shows partial publication failures and refreshes the selection and its summary', async () => {
+  it('removes an individual modification from the selection after confirmation', async () => {
+    const updated = structuredClone(selection);
+    updated.products[0].modifications = updated.products[0].modifications.slice(1);
+    vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
+    vi.spyOn(api.horoshopPhotos, 'selection').mockResolvedValueOnce(selection).mockResolvedValue(updated);
+    vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
+    const remove = vi.spyOn(api.horoshopPhotos, 'removeSelectionTarget').mockResolvedValue(updated);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: /видалити з вибірки «example one black»/i }));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Видалити позицію' }));
+
+    await waitFor(() => expect(screen.queryByText('Example One Black')).not.toBeInTheDocument());
+    expect(remove).toHaveBeenCalledWith(summary.id, { productId: 'product-1', modificationId: 'modification-black' });
+    expect(screen.getByText('PHONE-1-SILVER')).toBeInTheDocument();
+  });
+
+  it('publishes one draft in the current selection and refreshes the remaining positions', async () => {
+    const updated = structuredClone(selection);
+    updated.products[0].modifications = updated.products[0].modifications.slice(1);
+    vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
+    vi.spyOn(api.horoshopPhotos, 'selection').mockResolvedValueOnce(selection).mockResolvedValue(updated);
+    vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
+    const publish = vi.spyOn(api.horoshopPhotos, 'publishDraft').mockResolvedValue({
+      publishedDrafts: 1, publishedArticles: 1, failedDrafts: 0, failedArticles: 0, failures: [], remainingTargets: 1
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Передати в Хорошоп' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Замінити фотографії' }));
+
+    await waitFor(() => expect(screen.queryByText('Example One Black')).not.toBeInTheDocument());
+    expect(publish).toHaveBeenCalledWith('draft-black', 'replace', summary.id);
+    expect(screen.getByText('PHONE-1-SILVER')).toBeInTheDocument();
+  });
+
+  it('shows partial publication failures and refreshes the selection with only the remaining positions', async () => {
     const loadSummaries = vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
-    const loadSelection = vi.spyOn(api.horoshopPhotos, 'selection').mockResolvedValue(readySelection());
+    const remaining = readySelection();
+    remaining.products[0].modifications = remaining.products[0].modifications.slice(1);
+    const loadSelection = vi.spyOn(api.horoshopPhotos, 'selection')
+      .mockResolvedValueOnce(readySelection()).mockResolvedValue(remaining);
     vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
     vi.spyOn(api.horoshopPhotos, 'publishSelection').mockResolvedValue({
       publishedDrafts: 1,
@@ -342,7 +382,8 @@ describe('HoroshopPhotoParserPage', () => {
     expect(warning).toHaveTextContent('Фото передано частково');
     expect(warning).toHaveTextContent('Передано 1 чернеток для 1 товарів');
     expect(warning).toHaveTextContent('PHONE-1-SILVER: Хорошоп відхилив фотографії.');
-    await waitFor(() => expect(loadSelection.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(screen.queryByText('Example One Black')).not.toBeInTheDocument());
+    expect(loadSelection.mock.calls.length).toBeGreaterThanOrEqual(2);
     await waitFor(() => expect(loadSummaries.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 

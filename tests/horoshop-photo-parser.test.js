@@ -354,6 +354,39 @@ test('selection resolver prioritizes exact article and title matches without gue
   assert.equal(articleTitle.matched[0].target.title, 'Смартфон Example One');
 });
 
+test('manual removal drops only the chosen modification and its queued job', async () => {
+  const service = new HoroshopPhotoService({ databasePool: pool });
+  const fixture = await createPublicationFixture(service, 2);
+  const [removed, kept] = fixture.modifications;
+  const other = await service.createSelection({ entries: [removed.sku], userId: ids.admin });
+  try {
+    await service.addSelectionItem(fixture.selection.id, {
+      productId: fixture.productId, modificationId: removed.id, inputValue: removed.sku
+    });
+    const batch = await service.createBatch({ selectionId: fixture.selection.id, userId: ids.admin, executor: 'desktop' });
+    assert.equal(batch.requestedCount, 2);
+
+    const updated = await service.removeSelectionTarget(fixture.selection.id, fixture.productId, removed.id);
+    assert.deepEqual(updated.products[0].modifications.map((item) => item.id), [kept.id]);
+    assert.equal(updated.products[0].includeAllModifications, false);
+    const remainingBatch = await service.loadBatch(batch.id);
+    assert.equal(remainingBatch.requestedCount, 1);
+    assert.deepEqual(remainingBatch.items.map((item) => item.sku), [kept.sku]);
+    assert.equal((await service.selection(other.id)).products[0].modifications[0].id, removed.id);
+
+    const repeat = await service.removeSelectionTarget(fixture.selection.id, fixture.productId, removed.id);
+    assert.deepEqual(repeat.products, updated.products);
+    const empty = await service.removeSelectionTarget(fixture.selection.id, fixture.productId, kept.id);
+    assert.deepEqual(empty.products, []);
+    assert.equal((await service.loadBatch(batch.id)).requestedCount, 0);
+    assert.equal(await service.activeBatch({ selectionId: fixture.selection.id }), null);
+  } finally {
+    await service.deleteSelection(other.id);
+    await service.deleteSelection(fixture.selection.id);
+    await removePublicationFixture(fixture);
+  }
+});
+
 test('catalog filters can create a selection while direct lists remain available', async () => {
   const calls = [];
   const service = new HoroshopPhotoService({
@@ -596,10 +629,14 @@ test('bulk publication skips a common gallery when a product has unique modifica
   assert.equal(progress.at(-1).stage, 'completed');
   assert.equal(progress.at(-1).percentage, 100);
 
-  const batch = await service.createBatch({ selectionId, userId: null });
+  const remainingSelection = await service.selection(selectionId);
+  assert.deepEqual(remainingSelection.products[0].modifications.map((item) => item.id), [ids.blue]);
+  const batch = await service.createBatch({ selectionId, userId: null, executor: 'desktop' });
   const queued = await pool.query('SELECT draft_id FROM search_horoshop_photo_runs WHERE batch_id = $1', [batch.id]);
   assert.equal(batch.requestedCount, 1);
-  assert.deepEqual(queued.rows.map((row) => row.draft_id), [black.id]);
+  assert.deepEqual(queued.rows.map((row) => row.draft_id), [
+    (await service.selection(selectionId)).products[0].modifications[0].draft.id
+  ]);
   await pool.query('DELETE FROM search_horoshop_photo_runs WHERE batch_id = $1', [batch.id]);
   await pool.query('DELETE FROM search_horoshop_photo_batches WHERE id = $1', [batch.id]);
   await pool.query(`
@@ -708,6 +745,9 @@ test('bulk publication continues after one article fails and retries only the fa
     const failedIndex = fixture.modifications.findIndex((item) => item.sku === failedArticle);
     assert.notEqual(failedIndex, -1);
     const publishedIndex = failedIndex === 0 ? 1 : 0;
+    assert.deepEqual((await service.selection(fixture.selection.id)).products[0].modifications.map((item) => item.sku), [
+      failedArticle
+    ]);
     assert.equal((await pool.query(`
       SELECT publish_status FROM search_horoshop_photo_drafts WHERE id = $1
     `, [fixture.drafts[failedIndex].id])).rows[0].publish_status, 'failed');
@@ -749,6 +789,37 @@ test('bulk publication continues after one article fails and retries only the fa
       SELECT publish_status FROM search_horoshop_photo_drafts WHERE id = $1
     `, [fixture.drafts[directIndex].id]);
     assert.equal(failedDirect.rows[0].publish_status, 'failed');
+  } finally {
+    await removePublicationFixture(fixture);
+  }
+});
+
+test('publishing one draft removes it from the current selection and leaves the other position', async () => {
+  const imported = [];
+  const service = new HoroshopPhotoService({
+    databasePool: pool,
+    publicOrigin: 'https://panel.example',
+    catalogService: { runExclusiveExternalWrite: (operation) => operation() },
+    clientFactory: () => ({
+      async authenticate() { return 'token'; },
+      async importCatalog(_token, [product]) { imported.push(product.article); return {}; }
+    })
+  });
+  const fixture = await createPublicationFixture(service, 2);
+  try {
+    const [first, second] = fixture.drafts;
+    const options = { selectionId: fixture.selection.id, mode: 'append', userId: ids.admin };
+    await addPublicationAsset(fixture, first.id);
+    const result = await service.publishDraft(first.id, options);
+    assert.equal(result.selectionCleared, false);
+    assert.equal(result.remainingTargets, 1);
+    assert.deepEqual((await service.selection(fixture.selection.id)).products[0].modifications.map((item) => item.draft.id), [second.id]);
+
+    await addPublicationAsset(fixture, first.id);
+    await assert.rejects(() => service.publishDraft(first.id, options), { code: 'HOROSHOP_PHOTO_TARGET_NOT_SELECTED' });
+    await addPublicationAsset(fixture, second.id);
+    assert.equal((await service.publishDraft(second.id, options)).selectionCleared, true);
+    assert.deepEqual(imported, fixture.modifications.map((item) => item.sku));
   } finally {
     await removePublicationFixture(fixture);
   }
