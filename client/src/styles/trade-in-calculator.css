@@ -11,6 +11,7 @@
   font-display: swap;
 }
 body:has(#trade-in-calculator-root) {
+  --canvas: #f6f5f2;
   --surface: #FFFFFF;
   --ink: #000000;
   --yellow: #fbdd13;
@@ -20,7 +21,7 @@ body:has(#trade-in-calculator-root) {
 .tic {
   min-height: 100vh;
   color: var(--ink);
-  background: var(--surface);
+  background: var(--canvas);
   font: 16px/1.5 Garet, system-ui, sans-serif;
   color-scheme: light;
 }
@@ -203,7 +204,7 @@ body:has(#trade-in-calculator-root) .custom-select__menu button:is(.active, .hig
 @media (max-width: 840px) {
   .tic-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .tic-summary { display: none; }
-  .tic-actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; align-items: center; padding: .6rem 0 max(.65rem, env(safe-area-inset-bottom)); background: var(--surface); }
+  .tic-actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; align-items: center; padding: .6rem 0 max(.65rem, env(safe-area-inset-bottom)); background: var(--canvas); }
   .tic-actions__estimate { display: flex; justify-content: space-between; width: 100%; font-size: .87rem; }
   .tic-actions .tic-button--primary { flex: 1 1 auto; }
   .tic-layout:has(.tic-confirmation) { margin: 0 auto; }
