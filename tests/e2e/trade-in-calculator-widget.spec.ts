@@ -113,7 +113,10 @@ for (const mobile of [false, true]) {
       const root = frame.locator('#trade-in-calculator-root');
       await expect(frame.getByRole('heading', { name: 'Оцініть свій iPhone' })).toBeVisible();
       await expect(root.locator('.tic')).toHaveCSS('background-color', 'rgb(246, 245, 242)');
-      await expect(root.locator('.tic-panel').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      const devicePanel = root.locator('.tic-panel');
+      await expect(devicePanel).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(devicePanel).toHaveCSS('border-top-width', '0px');
+      await expect(devicePanel).not.toHaveCSS('box-shadow', 'none');
       await expect.poll(async () => {
         const outerHeight = (await element.boundingBox())?.height || 0;
         const innerHeight = (await root.boundingBox())?.height || 0;
@@ -147,8 +150,18 @@ for (const mobile of [false, true]) {
       await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
       await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
       const card = frame.getByRole('article', { name: alternateOffer.title });
+      await expect(card).toHaveCSS('border-top-width', '0px');
       await expect(card.locator('.tic-product-card__image')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-      await expect(card.getByRole('button', { name: 'Додати до обміну' })).toHaveCSS('background-color', 'rgb(251, 221, 19)');
+      const addButton = card.getByRole('button', { name: 'Додати до обміну' });
+      if (!mobile) await page.mouse.move(0, 0);
+      await expect(addButton).toHaveCSS('background-color', 'rgb(251, 221, 19)');
+      if (!mobile) {
+        const restingShadow = await card.evaluate((node) => getComputedStyle(node).boxShadow);
+        await addButton.hover();
+        await expect(addButton).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+        await expect(addButton).toHaveCSS('color', 'rgb(251, 221, 19)');
+        await expect(card).not.toHaveCSS('box-shadow', restingShadow);
+      }
       const modificationButton = card.getByRole('button', { name: 'Модифікація' });
       // The widget is taller than the host viewport, so the menu must expand the iframe where the card sits.
       await modificationButton.evaluate((button) => button.scrollIntoView({ block: 'end' }));
