@@ -155,16 +155,16 @@ export function TradeInProductCard({ group, onAdd, credit, accessory = false }: 
     ? selection : { color: colorKey(initial), storage: initial.storageGb };
   const matches = group.offers.filter((item) => colorKey(item) === chosen.color && item.storageGb === chosen.storage);
   const offer = matches.find((item) => item.id === chosen.offerId) || matches.find(canAdd) || matches[0];
-  const title = offer?.title || group.title;
-  const imageUrl = offer?.imageUrl || (offer ? '' : colors.get(chosen.color)?.imageUrl || '');
-  const price = offer?.price ?? null;
+  const displayedOffer = offer
+    || group.offers.find((item) => colorKey(item) === chosen.color && item.price !== null)
+    || colors.get(chosen.color) || initial;
+  const { title, imageUrl, price, oldPrice, sku } = displayedOffer;
   const showColors = group.offers.length > 1 && [...colors.keys()].some(Boolean);
   const showStorage = group.offers.length > 1 && sizes.some((size) => size !== null);
 
   return <article className="tic-product-card" aria-labelledby={titleId}>
     <div className="tic-product-card__image">
       <TradeInProductImage key={imageUrl} imageUrl={imageUrl} alt="" />
-      {!accessory && offer && <span className="tic-badge">{offer.used ? 'Вживаний' : 'Новий'}</span>}
     </div>
     <h2 id={titleId}>{title}</h2>
     {(showColors || showStorage) && <div className="tic-variants">
@@ -208,12 +208,15 @@ export function TradeInProductCard({ group, onAdd, credit, accessory = false }: 
         }))} />
     </div>}
     <p className="tic-product-card__availability" data-unavailable={!offer?.inStock} aria-live="polite">
-      {offer ? offer.inStock ? 'В наявності' : 'Немає в наявності' : 'Такої комбінації немає'}
+      {offer?.inStock ? 'В наявності' : 'Немає в наявності'}
     </p>
-    {offer && <p className="tic-muted">Арт. {offer.sku}</p>}
-    {price !== null ? <p className="tic-product-card__price">{tradeInMoney(price)}
-      {offer?.oldPrice && offer.oldPrice > price ? <del>{tradeInMoney(offer.oldPrice)}</del> : null}
-    </p> : offer?.inStock && <p className="tic-muted">Ціну уточнюйте в магазині</p>}
+    <p className="tic-muted">Арт. {sku || '—'}{!accessory && displayedOffer.used ? ' · Вживаний' : ''}</p>
+    <p className="tic-product-card__price">
+      {price !== null ? tradeInMoney(price) : <small>Ціну уточнюйте</small>}
+      {price !== null && oldPrice !== null && oldPrice > price && <del>{tradeInMoney(oldPrice)}</del>}
+    </p>
+    {!offer && <p className="tic-muted">Дані іншої модифікації{displayedOffer.storageGb !== null
+      ? ` · ${tradeInStorage(displayedOffer.storageGb)}` : ''}</p>}
     {!accessory && canAdd(offer) && <p className="tic-product-card__due">
       {offer.price <= credit ? 'Без доплати' : `Доплата ${tradeInMoney(offer.price - credit)}`}
     </p>}

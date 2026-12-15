@@ -159,8 +159,11 @@ for (const mobile of [false, true]) {
       await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
       const card = frame.getByRole('article');
       await expect(card.getByRole('heading', { name: alternateOffer.title })).toBeVisible();
+      await expect(card.getByText('Новий', { exact: true })).toHaveCount(0);
       await expect(card).toHaveCSS('border-top-width', '0px');
-      await expect(card.locator('.tic-product-card__image')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      const productImage = card.locator('.tic-product-card__image');
+      await expect(productImage).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      const imageHeight = await productImage.evaluate((node) => node.clientHeight);
       const addButton = card.getByRole('button', { name: 'Додати до обміну' });
       if (!mobile) await page.mouse.move(0, 0);
       await expect(addButton).toHaveCSS('background-color', 'rgb(251, 221, 19)');
@@ -182,6 +185,7 @@ for (const mobile of [false, true]) {
       await black.click();
       await expect(card.getByText('Немає в наявності', { exact: true })).toBeVisible();
       await expect(card.getByText(`Арт. ${unavailableOffer.sku}`)).toBeVisible();
+      await expect(card.getByText('Ціну уточнюйте', { exact: true })).toBeVisible();
       await expect(addButton).toBeDisabled();
       await expect(smaller).toHaveAttribute('data-unavailable', 'false');
       await smaller.click();
@@ -190,7 +194,11 @@ for (const mobile of [false, true]) {
       await expect(larger).toHaveAttribute('data-unavailable', 'true');
       await expect(blue).toHaveAttribute('data-unavailable', 'true');
       await blue.click();
-      await expect(card.getByText('Такої комбінації немає')).toBeVisible();
+      await expect(card.getByText('Немає в наявності', { exact: true })).toBeVisible();
+      await expect(card.getByText(`Арт. ${alternateOffer.sku}`)).toBeVisible();
+      await expect(card.locator('.tic-product-card__price')).toHaveText(/21\s999 ₴/);
+      await expect(card.getByText('Дані іншої модифікації · 256 ГБ')).toBeVisible();
+      expect(await productImage.evaluate((node) => node.clientHeight)).toBe(imageHeight);
       await expect(addButton).toBeDisabled();
       await black.click();
       await expect(card.getByText(/Доплата 4\s999/)).toBeVisible();
