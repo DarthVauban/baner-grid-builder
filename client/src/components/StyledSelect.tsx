@@ -26,6 +26,7 @@ interface StyledSelectProps<T extends SelectValue = string> {
   searchable?: boolean;
   searchPlaceholder?: string;
   placeholder?: string;
+  inline?: boolean;
 }
 
 function sameValue(left: SelectValue, right: SelectValue) {
@@ -44,7 +45,8 @@ export function StyledSelect<T extends SelectValue = string>({
   compact = false,
   searchable = false,
   searchPlaceholder = 'Пошук',
-  placeholder
+  placeholder,
+  inline = false
 }: StyledSelectProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -52,7 +54,7 @@ export function StyledSelect<T extends SelectValue = string>({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const menuId = useId();
-  const dialog = open && typeof HTMLElement.prototype.showPopover === 'function'
+  const dialog = open && !inline && typeof HTMLElement.prototype.showPopover === 'function'
     ? rootRef.current?.closest('[role="dialog"], [role="alertdialog"]')
     : null;
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
@@ -104,7 +106,7 @@ export function StyledSelect<T extends SelectValue = string>({
   }, [open]);
 
   useLayoutEffect(() => {
-    if (!open) return undefined;
+    if (!open || inline) return undefined;
     const list = menuRef.current;
     if (dialog) list?.showPopover();
 
@@ -139,7 +141,7 @@ export function StyledSelect<T extends SelectValue = string>({
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [open, dialog, filteredOptions.length]);
+  }, [open, dialog, filteredOptions.length, inline]);
 
   function move(step: number) {
     if (!filteredOptions.length) return;
@@ -193,7 +195,8 @@ export function StyledSelect<T extends SelectValue = string>({
   }
 
   const menu = <div id={menuId} ref={menuRef} popover={dialog ? 'manual' : undefined}
-    className={`custom-select__menu custom-select__menu--portal${compact ? ' custom-select__menu--compact' : ''}`} role="listbox" aria-label={ariaLabel} style={menuStyle}>
+    className={`custom-select__menu custom-select__menu--${inline ? 'inline' : 'portal'}${compact ? ' custom-select__menu--compact' : ''}`}
+    role="listbox" aria-label={ariaLabel} style={inline ? undefined : menuStyle}>
     {searchable && <div className="custom-select__search">
       <Icon name="search" size={15} />
       <input
@@ -245,6 +248,6 @@ export function StyledSelect<T extends SelectValue = string>({
       <span>{selected?.label || placeholder || ''}</span>
       <Icon name="chevronRight" size={17} />
     </button>
-    {open && createPortal(menu, dialog || document.body)}
+    {open && (inline ? menu : createPortal(menu, dialog || document.body))}
   </div>;
 }
