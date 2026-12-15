@@ -11,6 +11,7 @@ import { cleanText, serializeForm } from '../applications/application.service.js
 import { createPublicApplication } from '../applications/public.routes.js';
 import { cacheSavedTradeInOrigin, normalizeTradeInOrigin } from './trade-in.domain.js';
 import { normalizeTradeInConfig, normalizeTradeInHeaderUrl } from './trade-in.defaults.js';
+import { tradeInCalculatorRoutes } from './calculator.routes.js';
 import {
   ensureTradeInWorkflowForm,
   hydrateTradeInWorkflow,
@@ -25,6 +26,9 @@ const publicRouter = Router();
 const settingsSchema = z.object({
   publicOrigin: z.string().trim().max(500).default(''),
   config: z.record(z.string(), z.unknown()).superRefine((config, context) => {
+    if (config.calculatorEnabled !== undefined && typeof config.calculatorEnabled !== 'boolean') {
+      context.addIssue({ code: 'custom', path: ['calculatorEnabled'], message: 'Виберіть режим сторінки Trade-in.' });
+    }
     const header = config.header && typeof config.header === 'object' && !Array.isArray(config.header)
       ? config.header
       : {};
@@ -96,6 +100,8 @@ async function createTradeInApplication({
 }
 
 adminRouter.use(requireAuth, requireToolAccess(tradeInToolId));
+adminRouter.use('/calculator', tradeInCalculatorRoutes({ preview: true, submitLimiter }));
+publicRouter.use('/calculator', tradeInCalculatorRoutes({ preview: false, submitLimiter }));
 
 adminRouter.get('/forms', asyncHandler(async (req, res) => {
   await ensureTradeInWorkflowForm(req.user.id);

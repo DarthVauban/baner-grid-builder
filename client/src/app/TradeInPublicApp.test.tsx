@@ -23,6 +23,10 @@ vi.mock('../components/trade-in/TradeInPublicPage', () => ({
   )
 }));
 
+vi.mock('../components/trade-in/TradeInCalculator', () => ({
+  TradeInCalculator: ({ preview }: { preview: boolean }) => <div data-testid="trade-in-calculator" data-preview={String(preview)} />
+}));
+
 function renderApp(pathname: string) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -75,5 +79,17 @@ describe('TradeInPublicApp', () => {
       values: { category: 'smartphone' }
     })));
     expect(apiMocks.submitPreviewApplication).not.toHaveBeenCalled();
+  });
+
+  it('uses the calculator on the public page after publication', async () => {
+    apiMocks.publicSettings.mockResolvedValueOnce({ config: { calculatorEnabled: true } });
+    renderApp('/');
+    expect(await screen.findByTestId('trade-in-calculator')).toHaveAttribute('data-preview', 'false');
+  });
+
+  it('allows an authenticated calculator preview independently of the published mode', async () => {
+    renderApp('/trade-in/preview/storefront?calculator=1');
+    expect(await screen.findByTestId('trade-in-calculator')).toHaveAttribute('data-preview', 'true');
+    expect(apiMocks.publicSettings).not.toHaveBeenCalled();
   });
 });

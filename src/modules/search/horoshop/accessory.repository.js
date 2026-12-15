@@ -34,7 +34,7 @@ function mapProduct(row) {
   };
 }
 
-function sourceAccessories(sourceData) {
+export function sourceAccessories(sourceData) {
   const source = jsonObject(sourceData);
   const known = Object.hasOwn(source, 'accessories');
   const items = Array.isArray(source.accessories) ? source.accessories : [];

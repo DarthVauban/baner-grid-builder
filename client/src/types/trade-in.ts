@@ -130,6 +130,7 @@ export interface TradeInSectionTypography {
 
 export interface TradeInConfig {
   version: number;
+  calculatorEnabled?: boolean;
   formReference: {
     formId: string;
     formName: string;

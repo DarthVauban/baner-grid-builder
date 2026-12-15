@@ -11,6 +11,7 @@ const typography = (headingFontSize, bodyFontSize, headingFontWeight = 700, body
 
 export const defaultTradeInConfig = {
   version: 6,
+  calculatorEnabled: false,
   formReference: {
     formId: '',
     formName: ''
@@ -811,6 +812,7 @@ export function normalizeTradeInConfig(value) {
 
   return {
     version: 6,
+    calculatorEnabled: source.calculatorEnabled === true,
     formReference: {
       formId: text(formReference.formId, '', 80),
       formName: text(formReference.formName, '', 160)

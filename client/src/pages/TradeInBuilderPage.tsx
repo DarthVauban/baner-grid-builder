@@ -305,7 +305,7 @@ function PageEditor({ config, mutate }: {
   );
 }
 
-function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onSave, onPublish }: {
+function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onSave, onPublish, onCalculatorChange }: {
   settings: TradeInSettings;
   origin: string;
   setOrigin: (origin: string) => void;
@@ -314,6 +314,7 @@ function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onS
   invalid: boolean;
   onSave: () => void;
   onPublish: () => void;
+  onCalculatorChange: (enabled: boolean) => void;
 }) {
   const graph = getTradeInFormGraph(config.form);
   const stepCount = graph.nodes.filter((node) => node.type === 'fields' || node.type === 'information').length;
@@ -328,6 +329,16 @@ function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onS
         <header><p className="eyebrow">Окремий піддомен</p><h2>Публічна адреса Trade-in</h2><p>Вкажіть повну адресу піддомену. DNS і проксі налаштовуються окремо на сервері.</p></header>
         <TextField label="Публічна адреса" value={origin} onChange={setOrigin} help="Наприклад: https://tradein.mobiletrend.com.ua" />
         {origin && <a href={origin} target="_blank" rel="noreferrer">Відкрити піддомен <Icon name="openInNew" size={14} /></a>}
+      </section>
+      <section className="trade-in-domain-card">
+        <header><h2>Калькулятор Trade-in</h2>
+          <p>Після публікації клієнти зможуть оцінити iPhone, вибрати товари з каталогу та отримати номер заявки.</p>
+        </header>
+        <label className="field"><span><input type="checkbox" checked={config.calculatorEnabled === true}
+          onChange={(event) => onCalculatorChange(event.target.checked)} /> Показувати калькулятор на публічній сторінці</span></label>
+        <a href="/trade-in/preview/storefront?calculator=1" target="_blank" rel="noreferrer">
+          Відкрити тестовий калькулятор <Icon name="openInNew" size={14} />
+        </a>
       </section>
       <section className="trade-in-publish-actions">
         <div><h2>Зберегти чи опублікувати?</h2><p>Збереження оновлює лише чернетку. Публікація копіює поточну версію на піддомен.</p></div>
@@ -498,7 +509,9 @@ export function TradeInBuilderPage() {
             />
             <PageEditor config={config} mutate={mutate} />
           </>}
-          {tab === 'publish' && <PublishEditor settings={settingsQuery.data} origin={origin} setOrigin={setOrigin} config={effectiveConfig || config} busy={save.isPending} invalid={publicationInvalid} onSave={() => save.mutate(false)} onPublish={() => save.mutate(true)} />}
+          {tab === 'publish' && <PublishEditor settings={settingsQuery.data} origin={origin} setOrigin={setOrigin} config={effectiveConfig || config}
+            busy={save.isPending} invalid={publicationInvalid} onSave={() => save.mutate(false)} onPublish={() => save.mutate(true)}
+            onCalculatorChange={(enabled) => mutate((next) => { next.calculatorEnabled = enabled; })} />}
         </section>
 
         {showEmbeddedPreview && <aside className={`trade-in-builder-preview trade-in-builder-preview--${previewDevice}`}>
