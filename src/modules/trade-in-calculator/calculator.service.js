@@ -4,48 +4,25 @@ import { AppError } from '../../lib/app-error.js';
 import { createPublicApplication } from '../applications/public.routes.js';
 import { serializePublicStoreMapPoint } from '../store-map/store-map.service.js';
 import { calculatorAccessories, calculatorCategories, calculatorConnection, calculatorProducts } from './calculator-catalog.js';
+import { intakeModels, intakeProducts, intakeRates, loadIntakeSettings } from './intake.js';
 
 const storeSql = `
   SELECT id, name, city, address, hours_text, schedule, open_status_override, latitude, longitude
   FROM store_map_points
   WHERE archived_at IS NULL AND publication_status = 'ACTIVE'`;
 
-async function readPrices(db) {
-  const { rows } = await db.query(`
-    SELECT id, model, storage_gb, defects_uah, ideal_physical_sim_uah, ideal_esim_uah
-    FROM trade_in_iphone_prices ORDER BY model, storage_gb`);
-  return rows.map((row) => ({
-    id: row.id, model: row.model, storageGb: row.storage_gb,
-    prices: { defects: row.defects_uah * 100, physical: row.ideal_physical_sim_uah * 100, esim: row.ideal_esim_uah * 100 }
-  }));
-}
-
-function comparableTitle(value) {
-  return String(value || '').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
-}
-
-function addDeviceImages(rates, products) {
-  const images = products.flatMap((product) => product.offers.filter((offer) => offer.imageUrl)
-    .map((offer) => ({ ...offer, titleKey: comparableTitle(offer.title || product.title) })));
-  return rates.map((rate) => {
-    const key = comparableTitle(rate.model);
-    const modelAndCapacity = new RegExp(`(?:^| )${key} (?:\\d+ ?(?:гб|gb|тб|tb))(?: |$)`, 'u');
-    const image = images.find((offer) => offer.storageGb === rate.storageGb
-      && modelAndCapacity.test(offer.titleKey));
-    return { ...rate, imageUrl: image?.imageUrl || '' };
-  });
-}
-
-export async function calculatorData({ generation = null, db = pool } = {}) {
-  const [rates, stores, connection] = await Promise.all([
-    readPrices(db),
+export async function calculatorData({ generation = null, intake = null, db = pool } = {}) {
+  const [stores, { connection, products }] = await Promise.all([
     db.query(storeSql + ' ORDER BY normalized_city, normalized_name, id'),
-    calculatorConnection(db, generation)
+    intakeProducts(db, generation)
   ]);
-  const categories = connection ? await calculatorCategories(db, connection) : null;
-  const products = connection ? await calculatorProducts(db, connection, categories) : [];
+  const offers = products.flatMap((product) => product.offers);
+  const settings = await loadIntakeSettings(db, intake, offers);
+  const models = intakeModels(settings, offers);
+  const images = new Map(models.map(({ id, imageUrl }) => [id, imageUrl]));
   return {
-    devices: addDeviceImages(rates, products),
+    devices: intakeRates(settings).map(({ colors: _colors, ...rate }) => ({ ...rate, imageUrl: images.get(rate.modelId) || '' })),
+    models,
     products,
     stores: stores.rows.map(serializePublicStoreMapPoint).map(({ id, name, city, address, hoursText }) => ({
       id, name, city, address, hoursText
@@ -61,13 +38,19 @@ export async function accessoryOptions(productId, { generation = null, db = pool
   return calculatorAccessories(db, connection, await calculatorCategories(db, connection), productId);
 }
 
-export function quoteDevices(rates, devices) {
+export function quoteDevices(rates, devices, requireColor = false) {
   const byId = new Map(rates.map((row) => [row.id, row]));
-  return devices.map(({ rateId, condition, sim }) => {
+  return devices.map(({ rateId, condition, sim, colorId }) => {
     const rate = byId.get(rateId);
     if (!rate) throw new AppError(422, 'TRADE_IN_UNKNOWN_DEVICE', 'Для однієї з вибраних модифікацій немає ціни приймання.');
+    const colors = rate.colors ?? [];
+    const color = colors.find((item) => item.id === colorId);
+    if (!color && (colorId || (requireColor && colors.length))) {
+      throw new AppError(422, 'TRADE_IN_UNKNOWN_COLOR', 'Оберіть доступний колір для моделі iPhone.');
+    }
     const amount = condition === 'defects' ? rate.prices.defects : rate.prices[sim];
-    return { rateId, model: rate.model, storageGb: rate.storageGb, condition, sim, amount };
+    return { rateId, model: rate.model, storageGb: rate.storageGb, condition, sim, amount,
+      ...(color ? { colorId, color: color.name } : {}) };
   });
 }
 
@@ -104,9 +87,17 @@ async function quoteItems(items, db, generation) {
   });
 }
 
-export async function calculatorQuote(selection, { generation = null, db = pool } = {}) {
-  const [rates, items] = await Promise.all([readPrices(db), quoteItems(selection.items, db, generation)]);
-  const devices = quoteDevices(rates, selection.devices);
+async function quoteIntake(db, intake, generation, needsColors) {
+  const { products } = !intake && needsColors ? await intakeProducts(db, generation) : { products: [] };
+  return loadIntakeSettings(db, intake, products.flatMap((product) => product.offers));
+}
+
+export async function calculatorQuote(selection, { generation = null, intake = null, db = pool } = {}) {
+  const [settings, items] = await Promise.all([
+    quoteIntake(db, intake, generation, selection.devices.some(({ colorId }) => colorId)),
+    quoteItems(selection.items, db, generation)
+  ]);
+  const devices = quoteDevices(intakeRates(settings), selection.devices, Boolean(intake));
   const totals = calculatorTotals(devices, items);
   const token = createHash('sha256').update(JSON.stringify({
     devices,
@@ -127,7 +118,9 @@ function applicationFields(quote, store, input) {
     ...quote.devices.map((device, index) => ({
       key: `trade_in_phone_${index + 1}`,
       label: `Здає iPhone №${index + 1}`,
-      value: `${device.model} · ${device.storageGb >= 1024 ? `${device.storageGb / 1024} ТБ` : `${device.storageGb} ГБ`} · ${device.condition === 'ideal' ? 'ідеальний стан' : 'з дефектами'} · ${device.sim === 'esim' ? 'eSIM' : 'фізична SIM'} · ${formatMoney(device.amount)}`
+      value: [device.model, device.storageGb >= 1024 ? `${device.storageGb / 1024} ТБ` : `${device.storageGb} ГБ`, device.color,
+        device.condition === 'ideal' ? 'ідеальний стан' : 'з дефектами', device.sim === 'esim' ? 'eSIM' : 'фізична SIM',
+        formatMoney(device.amount)].filter(Boolean).join(' · ')
     })),
     ...quote.items.map(({ offer, quantity }, index) => ({
       key: `trade_in_product_${index + 1}`,
@@ -164,7 +157,7 @@ export async function submitCalculatorApplication({ widget, input, req, preview,
   const existing = await previousSubmission();
   if (existing) return existing;
   const [quote, stores] = await Promise.all([
-    calculatorQuote(input, { db, generation: preview ? null : widget.connection_generation }),
+    calculatorQuote(input, { db, generation: preview ? null : widget.connection_generation, intake: widget.intake_settings }),
     db.query(storeSql + ' AND id = $1', [input.storeId])
   ]);
   if (quote.token !== input.quoteToken) {

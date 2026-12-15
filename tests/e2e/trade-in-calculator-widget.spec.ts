@@ -21,7 +21,11 @@ const unavailableOffer = {
   ...alternateOffer, id: 'variant-256-black', title: 'iPhone 16 256 ГБ Black', sku: 'IP16-256-BLACK',
   color: offer.color, price: null, availability: 'Немає в наявності', inStock: false
 };
-const device = { rateId: 'iphone-14-pro-128', model: 'iPhone 14 Pro', storageGb: 128, condition: 'ideal', sim: 'physical', amount: 1800000 };
+const device = {
+  rateId: 'iphone-14-pro-128', model: 'iPhone 14 Pro', storageGb: 128, condition: 'ideal', sim: 'physical',
+  amount: 1800000, colorId: 'space-black', color: 'Space Black'
+};
+const pinnedPhoto = `${storefront}/photos/pinned-iphone.webp`;
 const deviceRate = { id: device.rateId, model: device.model, storageGb: 128, prices: { physical: 1800000, esim: 1650000, defects: 1550000 }, imageUrl: '' };
 const otherRates = Array.from({ length: 14 }, (_, index) => ({
   ...deviceRate, id: `iphone-model-${index}-128`, model: `iPhone ${index + 4}`
@@ -76,13 +80,23 @@ for (const mobile of [false, true]) {
       await page.route(workspace + '/web-assets/**', (route) => route.fulfill({
         path: path.join(assets, new URL(route.request().url()).pathname)
       }));
+      await page.route(pinnedPhoto, (route) => route.fulfill({
+        contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+      }));
       await page.route(api, (route) => route.fulfill({ json: { data: {
         devices: [...otherRates, deviceRate],
+        models: [
+          ...otherRates.map(({ model }) => ({ id: model, name: model, imageUrl: '', colors: [] })),
+          { id: device.model, name: device.model, imageUrl: pinnedPhoto, colors: [{ id: device.colorId, name: device.color, hex: '#212121' }] }
+        ],
         products: [{ id: offer.productId, title: 'iPhone 16', brand: 'Apple', popularity: 1, offers: [alternateOffer, offer, unavailableOffer] }],
         stores: [store], storeUrl: storefront, catalogReady: true
       } } }));
       await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: [] } }));
       await page.route(api + '/quote', (route) => {
+        expect(route.request().postDataJSON().devices).toEqual([
+          { rateId: device.rateId, condition: device.condition, sim: device.sim, colorId: device.colorId }
+        ]);
         expect(route.request().postDataJSON().items).toEqual([
           { productId: offer.productId, offerId: offer.id, quantity: 1, forProductId: null }
         ]);
@@ -149,14 +163,33 @@ for (const mobile of [false, true]) {
         return Math.abs(header.getBoundingClientRect().top - menu.getBoundingClientRect().top - menu.clientTop);
       })).toBeLessThanOrEqual(1);
       await modelSearch.fill('14 Pro');
-      await frame.getByRole('option', { name: 'iPhone 14 Pro' }).click();
+      const modelOption = frame.getByRole('option', { name: 'iPhone 14 Pro' });
+      await expect(modelOption.locator('img')).toHaveAttribute('src', pinnedPhoto);
+      await modelOption.click();
       await frame.getByRole('button', { name: 'Пам’ять' }).click();
       await frame.getByRole('option', { name: '128 ГБ' }).click();
+      await expect(frame.getByText('Ваш телефон', { exact: true })).toHaveCount(0);
+      await expect(frame.getByRole('button', { name: 'Перейти до оцінки стану' })).toBeDisabled();
+      await frame.getByRole('button', { name: 'Колір' }).click();
+      await frame.getByRole('option', { name: 'Space Black' }).click();
+      const preview = frame.locator('.tic-device-preview');
+      await expect(preview.getByRole('img', { name: device.model })).toHaveAttribute('src', pinnedPhoto);
+      await expect(preview.getByRole('heading')).toHaveText('iPhone 14 Pro · 128 ГБ · Space Black');
+      await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
+      await frame.getByRole('button', { name: 'Назад', exact: true }).click();
+      await expect(preview).toBeVisible();
       await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
       await frame.getByRole('radio', { name: 'Ідеальний стан' }).check();
       await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
       await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
+      await frame.getByRole('button', { name: 'Додати iPhone', exact: true }).click();
+      await frame.getByRole('button', { name: 'Назад', exact: true }).click();
+      await frame.getByRole('button', { name: 'Назад', exact: true }).click();
+      await expect(frame.getByRole('radio', { name: 'Ідеальний стан' })).toBeChecked();
+      await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
+      await expect(frame.getByRole('button', { name: 'Змінити', exact: true })).toHaveCount(1);
       await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
+      await expect(frame.getByRole('button', { name: 'Вживані', exact: true })).toHaveCount(0);
       const card = frame.getByRole('article');
       await expect(card.getByRole('heading', { name: alternateOffer.title })).toBeVisible();
       await expect(card.getByText('Новий', { exact: true })).toHaveCount(0);
@@ -204,7 +237,10 @@ for (const mobile of [false, true]) {
       await expect(card.getByText(/Доплата 4\s999/)).toBeVisible();
       await expect(frame.getByRole('heading', { name: 'Оберіть смартфон' })).toBeVisible();
       await addButton.click();
-      await frame.getByRole('button', { name: 'Переглянути обмін' }).click();
+      await frame.getByRole('heading', { name: 'Додайте аксесуари' }).waitFor();
+      await frame.getByRole('button', { name: 'Назад', exact: true }).click();
+      await expect(frame.getByRole('heading', { name: 'Додайте ще смартфон' })).toBeVisible();
+      await frame.getByRole('button', { name: 'До підсумку' }).click();
       await frame.getByRole('button', { name: 'До оформлення' }).click();
       await frame.getByRole('button', { name: 'Місто' }).click();
       await frame.getByRole('option', { name: 'Київ' }).click();

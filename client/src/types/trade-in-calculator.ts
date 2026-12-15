@@ -1,8 +1,35 @@
 export type TradeInConditionChoice = 'ideal' | 'defects';
 export type TradeInSim = 'physical' | 'esim';
 
+export interface TradeInIntakeColor {
+  id: string;
+  name: string;
+  hex: string;
+}
+
+export interface TradeInIntakeModel {
+  id: string;
+  name: string;
+  photoOfferId: string | null;
+  colorIds: string[];
+  rates: Array<{ id: string; storageGb: number; pricesUah: Record<TradeInSim | 'defects', number> }>;
+}
+
+export interface TradeInIntakeSettings {
+  models: TradeInIntakeModel[];
+  colors: TradeInIntakeColor[];
+}
+
+export interface TradeInIntakePhoto {
+  id: string;
+  title: string;
+  sku: string;
+  imageUrl: string;
+}
+
 export interface TradeInRate {
   id: string;
+  modelId?: string;
   model: string;
   storageGb: number;
   prices: Record<TradeInSim | 'defects', number>;
@@ -13,12 +40,14 @@ export interface TradeInDeviceSelection {
   rateId: string;
   condition: TradeInConditionChoice;
   sim: TradeInSim;
+  colorId?: string;
 }
 
 export interface TradeInEstimatedDevice extends TradeInDeviceSelection {
   model: string;
   storageGb: number;
   amount: number;
+  color?: string;
 }
 
 export interface TradeInCatalogOffer {
@@ -64,6 +93,7 @@ export interface TradeInStore {
 
 export interface TradeInCalculatorData {
   devices: TradeInRate[];
+  models?: Array<{ id: string; name: string; imageUrl: string; colors: TradeInIntakeColor[] }>;
   products: TradeInProductGroup[];
   stores: TradeInStore[];
   storeUrl: string;

@@ -44,11 +44,13 @@ export async function updateCalculatorWidget(userId, id, input) {
   }
   const generation = input.published === undefined ? widget.connection_generation
     : input.published ? connection.generation : null;
+  const intake = input.intake ?? widget.intake_settings;
   const { rows } = await pool.query(`
     UPDATE trade_in_calculators
-    SET name = $1, connection_generation = $2, revision = revision + 1, updated_at = NOW()
+    SET name = $1, connection_generation = $2, intake_settings = $6::jsonb, revision = revision + 1, updated_at = NOW()
     WHERE id = $3 AND user_id = $4 AND revision = $5
-    RETURNING *`, [input.name ?? widget.name, generation, id, userId, input.revision]);
+    RETURNING *`, [input.name ?? widget.name, generation, id, userId, input.revision,
+    intake ? JSON.stringify(intake) : null]);
   if (!rows[0]) throw new AppError(409, 'TRADE_IN_CALCULATOR_CHANGED', 'Калькулятор вже змінено. Оновіть список.');
   return serialize(rows[0], connection);
 }

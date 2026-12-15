@@ -6,6 +6,8 @@ import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
 import { accessoryOptions, calculatorData, calculatorQuote, submitCalculatorApplication } from './calculator.service.js';
+import { intakeForEditor, intakeInput, searchIntakePhotos } from './intake.js';
+import { pool } from '../../db/pool.js';
 import { tradeInCalculatorEmbed } from './widget.embed.js';
 import {
   calculatorFrameOrigins, createCalculatorWidget, listCalculatorWidgets, ownedCalculatorWidget,
@@ -22,7 +24,8 @@ const selectionFields = {
   devices: z.array(z.object({
     rateId: z.string().trim().min(1).max(80),
     condition: z.enum(['ideal', 'defects']),
-    sim: z.enum(['physical', 'esim'])
+    sim: z.enum(['physical', 'esim']),
+    colorId: z.string().trim().min(1).max(80).optional()
   })).min(1).max(10),
   items: z.array(itemSchema).min(1).max(30)
 };
@@ -70,8 +73,10 @@ const submitLimiter = rateLimit({
 });
 const id = z.uuid();
 const name = z.string().trim().min(1).max(120);
-const updateInput = z.object({ revision: z.number().int().positive(), name: name.optional(), published: z.boolean().optional() })
-  .strict().refine((input) => input.name !== undefined || input.published !== undefined, 'Вкажіть, що потрібно змінити.');
+const updateInput = z.object({
+  revision: z.number().int().positive(), name: name.optional(), published: z.boolean().optional(), intake: intakeInput.optional()
+}).strict().refine((input) => input.name !== undefined || input.published !== undefined || input.intake !== undefined,
+  'Вкажіть, що потрібно змінити.');
 
 const previewWidget = (req) => ownedCalculatorWidget(req.user.id, parseInput(id, req.params.id));
 const publishedWidget = (req) => publishedCalculatorWidget(parseInput(id, req.params.publicId));
@@ -85,14 +90,16 @@ function calculatorFlow({ preview, resolveWidget }) {
     next();
   }));
   router.get('/', readLimiter, asyncHandler(async (_req, res) => {
-    res.json({ data: await calculatorData({ generation: res.locals.generation }) });
+    res.json({ data: await calculatorData({ generation: res.locals.generation, intake: res.locals.widget.intake_settings }) });
   }));
   router.get('/accessories/:productId', readLimiter, asyncHandler(async (req, res) => {
     const productId = parseInput(z.uuid(), req.params.productId);
     res.json({ data: await accessoryOptions(productId, { generation: res.locals.generation }) });
   }));
   router.post('/quote', readLimiter, asyncHandler(async (req, res) => {
-    res.json({ data: await calculatorQuote(parseInput(quoteInput, req.body), { generation: res.locals.generation }) });
+    res.json({ data: await calculatorQuote(parseInput(quoteInput, req.body), {
+      generation: res.locals.generation, intake: res.locals.widget.intake_settings
+    }) });
   }));
   router.post('/applications', submitLimiter, asyncHandler(async (req, res) => {
     const result = await submitCalculatorApplication({
@@ -115,6 +122,15 @@ tradeInCalculatorAdminRoutes.get('/', asyncHandler(async (req, res) => {
 tradeInCalculatorAdminRoutes.post('/', asyncHandler(async (req, res) => {
   const input = parseInput(z.object({ name }).strict(), req.body);
   res.status(201).json({ data: await createCalculatorWidget(req.user.id, input.name) });
+}));
+tradeInCalculatorAdminRoutes.get('/:id/intake', asyncHandler(async (req, res) => {
+  const widget = await previewWidget(req);
+  res.json({ data: await intakeForEditor(pool, widget.intake_settings) });
+}));
+tradeInCalculatorAdminRoutes.get('/:id/intake/photos', readLimiter, asyncHandler(async (req, res) => {
+  await previewWidget(req);
+  const search = parseInput(z.string().trim().min(2).max(100), req.query.q);
+  res.json({ data: await searchIntakePhotos(pool, search) });
 }));
 tradeInCalculatorAdminRoutes.put('/:id', asyncHandler(async (req, res) => {
   res.json({ data: await updateCalculatorWidget(req.user.id, parseInput(id, req.params.id), parseInput(updateInput, req.body)) });

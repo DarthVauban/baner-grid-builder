@@ -1,6 +1,7 @@
 import { jsonBody, request } from './api-client';
 import type {
-  TradeInCalculatorApplication, TradeInCalculatorData, TradeInCartSelection, TradeInProductGroup, TradeInQuote
+  TradeInCalculatorApplication, TradeInCalculatorData, TradeInCartSelection, TradeInIntakePhoto, TradeInIntakeSettings,
+  TradeInProductGroup, TradeInQuote
 } from '../types/trade-in-calculator';
 
 const adminBase = '/api/trade-in-calculators';
@@ -22,8 +23,12 @@ export interface TradeInCalculatorLibrary {
 export const tradeInCalculatorWidgets = {
   list: (signal?: AbortSignal) => request<TradeInCalculatorLibrary>(adminBase, { signal }),
   create: (name: string) => request<TradeInCalculatorWidget>(adminBase, { method: 'POST', body: jsonBody({ name }) }),
-  update: (id: string, input: { revision: number; name?: string; published?: boolean }) =>
-    request<TradeInCalculatorWidget>(`${adminBase}/${encodeURIComponent(id)}`, { method: 'PUT', body: jsonBody(input) })
+  update: (id: string, input: { revision: number; name?: string; published?: boolean; intake?: TradeInIntakeSettings }) =>
+    request<TradeInCalculatorWidget>(`${adminBase}/${encodeURIComponent(id)}`, { method: 'PUT', body: jsonBody(input) }),
+  intake: (id: string, signal?: AbortSignal) =>
+    request<{ settings: TradeInIntakeSettings; images: Record<string, string> }>(`${adminBase}/${encodeURIComponent(id)}/intake`, { signal }),
+  intakePhotos: (id: string, query: string, signal?: AbortSignal) =>
+    request<TradeInIntakePhoto[]>(`${adminBase}/${encodeURIComponent(id)}/intake/photos?q=${encodeURIComponent(query)}`, { signal })
 };
 
 export function tradeInCalculatorSnippet(publicId: string, origin: string) {

@@ -26,17 +26,15 @@ export function TradeInProductImage({ imageUrl, alt }: { imageUrl?: string; alt:
 
 export interface ShopFilters {
   search: string;
-  kind: 'all' | 'new' | 'used';
   brand: string;
   storage: string;
   order: 'popular' | 'newest' | 'price' | 'expensive';
-  noSurcharge: boolean;
   min: string;
   max: string;
 }
 
 export const defaultShopFilters: ShopFilters = {
-  search: '', kind: 'all', brand: '', storage: '', order: 'popular', noSurcharge: false, min: '', max: ''
+  search: '', brand: '', storage: '', order: 'popular', min: '', max: ''
 };
 
 export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready }: {
@@ -56,9 +54,7 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
     const offers = product.offers.filter((offer) => {
       const name = `${product.title} ${offer.title} ${offer.sku} ${product.brand} ${offer.color?.label || ''}`.toLocaleLowerCase('uk');
       return terms.every((term) => name.includes(term))
-        && (filters.kind === 'all' || offer.used === (filters.kind === 'used'))
         && (!filters.storage || offer.storageGb === Number(filters.storage))
-        && (!filters.noSurcharge || (offer.price !== null && offer.price <= credit))
         && (!filters.min || (offer.price !== null && offer.price >= Number(filters.min) * 100))
         && (!filters.max || (offer.price !== null && offer.price <= Number(filters.max) * 100));
     }).sort((a, b) => Number(canAdd(b)) - Number(canAdd(a)) || compareOfferPrice(a, b));
@@ -91,13 +87,6 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
               { value: 'price', label: 'Спочатку дешевші' }, { value: 'expensive', label: 'Спочатку дорожчі' }
             ]} />
         </div>
-      </div>
-      <div className="tic-chips" aria-label="Стан смартфона">
-        {(['all', 'new', 'used'] as const).map((kind) =>
-          <button className="tic-chip" key={kind} type="button" aria-pressed={filters.kind === kind}
-            onClick={() => change({ kind })}>{{ all: 'Усі', new: 'Нові', used: 'Вживані' }[kind]}</button>)}
-        <button className="tic-chip" type="button" aria-pressed={filters.noSurcharge}
-          onClick={() => change({ noSurcharge: !filters.noSurcharge })}>Без доплати</button>
       </div>
       <details>
         <summary>Бренд, пам’ять і ціна</summary>
