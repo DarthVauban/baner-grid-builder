@@ -1,3 +1,13 @@
+const desktopLayout = '.layout:has(> .layout-main > .layout-main-inner > section.page [data-mt-trade-in-calculator] > iframe[data-mt-trade-in-frame])';
+const desktopLayoutStyles = `
+${desktopLayout} > aside.layout-aside:has(nav.sideMenu) {
+  display: none !important;
+}
+${desktopLayout}:has(> aside.layout-aside nav.sideMenu) > .layout-main > .layout-main-inner {
+  padding-left: 0 !important;
+}
+`;
+
 export function tradeInCalculatorEmbed(publicId, storeOrigins) {
   return `(() => {
   const publicId = ${JSON.stringify(publicId)};
@@ -27,6 +37,12 @@ export function tradeInCalculatorEmbed(publicId, storeOrigins) {
       frame.contentWindow?.postMessage({ type: 'mt-trade-in:init', publicId }, url.origin);
     });
     container.appendChild(frame);
+    if (!document.getElementById('mt-trade-in-desktop-layout') && container.closest('section.page')) {
+      const style = document.createElement('style');
+      style.id = 'mt-trade-in-desktop-layout';
+      style.textContent = ${JSON.stringify(desktopLayoutStyles)};
+      document.head.appendChild(style);
+    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true });
   else mount();
