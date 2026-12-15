@@ -73,9 +73,10 @@ describe('Trade-in calculator', () => {
     const sidebar = screen.getByRole('complementary', { name: 'Ваш обмін' });
     expect(within(sidebar).getByText(/27\s500/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Вибрати смартфон' }));
-    fireEvent.click(screen.getByRole('button', { name: /iPhone 16/ }));
-    expect(screen.getByRole('img', { name: smartphone.title })).toHaveAttribute('src', smartphone.imageUrl);
-    fireEvent.click(screen.getByRole('button', { name: 'Додати до обміну' }));
+    const card = screen.getByRole('article', { name: smartphone.title });
+    expect(card.querySelector('img')).toHaveAttribute('src', smartphone.imageUrl);
+    expect(within(card).queryByRole('button', { name: 'Модифікація' })).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: 'Додати до обміну' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Додати аксесуар' }));
     expect(within(sidebar).getByText(/6\s300/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Переглянути обмін' }));

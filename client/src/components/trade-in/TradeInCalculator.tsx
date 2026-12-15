@@ -4,18 +4,18 @@ import { ApiError } from '../../lib/api-client';
 import { tradeInCalculatorApi } from '../../lib/api-trade-in-calculator';
 import type {
   TradeInCalculatorData, TradeInCartLine, TradeInCartSelection, TradeInConditionChoice, TradeInContact,
-  TradeInDeviceSelection, TradeInEstimatedDevice, TradeInOffer, TradeInProductGroup, TradeInQuote, TradeInSim, TradeInStore
+  TradeInDeviceSelection, TradeInEstimatedDevice, TradeInOffer, TradeInQuote, TradeInSim, TradeInStore
 } from '../../types/trade-in-calculator';
 import { Icon } from '../Icon';
 import { StyledSelect } from '../StyledSelect';
 import {
-  defaultShopFilters, TradeInCatalog, TradeInOfferPicker, TradeInProductImage, tradeInMoney, tradeInStorage
+  defaultShopFilters, TradeInCatalog, TradeInProductCard, TradeInProductImage, tradeInMoney, tradeInStorage
 } from './TradeInCalculatorShop';
 
-type Step = 'device' | 'condition' | 'estimate' | 'catalog' | 'product' | 'accessories' | 'review' | 'checkout' | 'success';
+type Step = 'device' | 'condition' | 'estimate' | 'catalog' | 'accessories' | 'review' | 'checkout' | 'success';
 const stages = ['Ваші iPhone', 'Оцінка стану', 'Покупка', 'Заявка'];
 const stageFor: Record<Step, number> = {
-  device: 0, condition: 1, estimate: 1, catalog: 2, product: 2, accessories: 2, review: 2, checkout: 3, success: 3
+  device: 0, condition: 1, estimate: 1, catalog: 2, accessories: 2, review: 2, checkout: 3, success: 3
 };
 const blankDevice: { rateId: string; condition: TradeInConditionChoice | ''; sim: TradeInSim | '' } = {
   rateId: '', condition: '', sim: ''
@@ -135,7 +135,6 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
   const [editing, setEditing] = useState<number | null>(null);
   const [cart, setCart] = useState<TradeInCartLine[]>([]);
   const [filters, setFilters] = useState(defaultShopFilters);
-  const [chosenGroup, setChosenGroup] = useState<TradeInProductGroup | null>(null);
   const [accessoryPhoneId, setAccessoryPhoneId] = useState('');
   const [quote, setQuote] = useState<TradeInQuote | null>(null);
   const [contact, setContact] = useState(blankContact);
@@ -285,7 +284,6 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     condition: ['У якому стані iPhone?', selectedRate ? `${selectedRate.model} · ${tradeInStorage(selectedRate.storageGb)}` : ''],
     estimate: ['Ваші iPhone оцінено', 'Додайте ще один iPhone або перейдіть до вибору товарів.'],
     catalog: [anyPhone ? 'Додайте ще смартфон' : 'Оберіть смартфон', `Доступно для зарахування ${tradeInMoney(credit)}.`],
-    product: [chosenGroup?.title || 'Смартфон', 'Виберіть конкретну модифікацію.'],
     accessories: ['Додайте аксесуари', 'Сумісні товари з каталогу магазину. Цей крок можна пропустити.'],
     review: ['Перевірте ваш обмін', 'Перегляньте пристрої, товари та попередню доплату.'],
     checkout: ['Оформіть заявку', 'Оберіть магазин і залиште контакти.'],
@@ -367,13 +365,8 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     case 'catalog':
       back = () => go(anyPhone ? 'review' : 'estimate');
       content = <TradeInCatalog products={data.products} filters={filters} setFilters={setFilters} credit={credit}
-        select={(group) => { setChosenGroup(group); go('product'); }} ready={data.catalogReady} />;
+        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} />;
       action = anyPhone ? primary('До підсумку', () => go('review')) : null;
-      break;
-    case 'product':
-      back = () => go('catalog');
-      content = chosenGroup && <TradeInOfferPicker key={chosenGroup.id} group={chosenGroup} credit={credit}
-        onAdd={(offer) => addOffer(offer, null)} />;
       break;
     case 'accessories':
       back = () => go('review');
@@ -384,8 +377,8 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
           <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
         </div>}
         {accessories.data?.length === 0 && <p>Для вибраного смартфона наразі немає доступних аксесуарів.</p>}
-        <div className="tic-accessories">{accessories.data?.map((group) =>
-          <TradeInOfferPicker key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
+        <div className="tic-product-grid">{accessories.data?.map((group) =>
+          <TradeInProductCard key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
         )}</div>
       </>;
       action = primary('Переглянути обмін', () => go('review'));

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { TradeInOffer, TradeInProductGroup } from '../../types/trade-in-calculator';
 import { Icon } from '../Icon';
 import { StyledSelect } from '../StyledSelect';
@@ -29,12 +29,12 @@ export const defaultShopFilters: ShopFilters = {
   search: '', kind: 'all', brand: '', storage: '', order: 'popular', noSurcharge: false, min: '', max: ''
 };
 
-export function TradeInCatalog({ products, filters, setFilters, credit, select, ready }: {
+export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready }: {
   products: TradeInProductGroup[];
   filters: ShopFilters;
   setFilters: (filters: ShopFilters) => void;
   credit: number;
-  select: (product: TradeInProductGroup) => void;
+  onAdd: (offer: TradeInOffer) => void;
   ready: boolean;
 }) {
   const [limit, setLimit] = useState(12);
@@ -109,19 +109,9 @@ export function TradeInCatalog({ products, filters, setFilters, credit, select, 
       </details>
     </section>
     {results.length ? <div className="tic-product-grid">
-      {results.slice(0, limit).map((product) => {
-        const offer = product.offers[0];
-        return <button type="button" className="tic-product-card" key={product.id} onClick={() => select(product)}>
-          <div className="tic-product-card__image">
-            <TradeInProductImage key={offer.imageUrl} imageUrl={offer.imageUrl} alt="" />
-            <span className="tic-badge">{offer.used ? 'Вживаний' : 'Новий'}</span>
-          </div>
-          <strong>{product.title}</strong>
-          <span>{product.offers.length > 1 ? `Варіантів: ${product.offers.length}` : offer.sku}</span>
-          <b>{product.offers.length > 1 ? 'від ' : ''}{tradeInMoney(offer.price)}</b>
-          <span className="tic-green">{offer.price <= credit ? 'Без доплати' : `Доплата ${product.offers.length > 1 ? 'від ' : ''}${tradeInMoney(offer.price - credit)}`}</span>
-        </button>;
-      })}
+      {results.slice(0, limit).map((group) =>
+        <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} />
+      )}
     </div> : <div className="tic-panel tic-empty">
       <h2>{ready ? 'Нічого не знайдено' : 'Каталог тимчасово недоступний'}</h2>
       <p>{ready ? 'Спробуйте іншу модель або змініть фільтри.' : 'Спробуйте повернутися до вибору трохи пізніше.'}</p>
@@ -131,32 +121,37 @@ export function TradeInCatalog({ products, filters, setFilters, credit, select, 
   </>;
 }
 
-export function TradeInOfferPicker({ group, onAdd, credit, accessory = false }: {
+export function TradeInProductCard({ group, onAdd, credit, accessory = false }: {
   group: TradeInProductGroup;
   onAdd: (offer: TradeInOffer) => void;
   credit: number;
   accessory?: boolean;
 }) {
-  const [offerId, setOfferId] = useState(group.offers[0].id);
+  const titleId = useId();
+  const [offerId, setOfferId] = useState<string>();
   const offer = group.offers.find((item) => item.id === offerId) || group.offers[0];
-  return <article className={`tic-panel tic-offer${accessory ? ' tic-offer--accessory' : ''}`}>
-    <div className="tic-offer__image"><TradeInProductImage key={offer.imageUrl} imageUrl={offer.imageUrl} alt={offer.title} /></div>
-    <div className="tic-offer__body">
-      <h2>{accessory ? group.title : 'Модифікація'}</h2>
-      {group.offers.length > 1 ? <div className="tic-field"><span>Варіант товару</span>
-        <StyledSelect ariaLabel="Варіант товару" value={offer.id} onChange={setOfferId}
-          options={group.offers.map((item) => ({ value: item.id, label: `${item.title} · ${item.sku} · ${tradeInMoney(item.price)}` }))} />
-      </div> : <p>{offer.title}</p>}
-      <p className="tic-muted">Артикул {offer.sku}</p>
-      <p className="tic-offer__price">{tradeInMoney(offer.price)}
-        {offer.oldPrice && offer.oldPrice > offer.price && <del>{tradeInMoney(offer.oldPrice)}</del>}
-      </p>
-      {!accessory && <p className="tic-green">{offer.price <= credit
-        ? `Після додавання залишиться ${tradeInMoney(credit - offer.price)}`
-        : `Попередня доплата за цей смартфон ${tradeInMoney(offer.price - credit)}`}</p>}
-      <button className="tic-button tic-button--primary" type="button" onClick={() => onAdd(offer)}>
-        {accessory ? 'Додати аксесуар' : 'Додати до обміну'}
-      </button>
+  return <article className="tic-product-card" aria-labelledby={titleId}>
+    <div className="tic-product-card__image">
+      <TradeInProductImage key={offer.imageUrl} imageUrl={offer.imageUrl} alt="" />
+      {!accessory && <span className="tic-badge">{offer.used ? 'Вживаний' : 'Новий'}</span>}
     </div>
+    <h2 id={titleId}>{offer.title}</h2>
+    {group.offers.length > 1 && <div className="tic-field">
+      <span>Модифікація</span>
+      <StyledSelect ariaLabel="Модифікація" value={offer.id} onChange={setOfferId}
+        options={group.offers.map((item) => ({
+          value: item.id, label: `${item.sku} · ${item.title} · ${tradeInMoney(item.price)}`
+        }))} />
+    </div>}
+    <p className="tic-muted">Арт. {offer.sku}</p>
+    <p className="tic-product-card__price">{tradeInMoney(offer.price)}
+      {offer.oldPrice !== null && offer.oldPrice > offer.price && <del>{tradeInMoney(offer.oldPrice)}</del>}
+    </p>
+    {!accessory && <p className="tic-product-card__due">
+      {offer.price <= credit ? 'Без доплати' : `Доплата ${tradeInMoney(offer.price - credit)}`}
+    </p>}
+    <button className="tic-button tic-button--primary" type="button" onClick={() => onAdd(offer)}>
+      {accessory ? 'Додати аксесуар' : 'Додати до обміну'}
+    </button>
   </article>;
 }
