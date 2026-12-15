@@ -21,7 +21,7 @@ export interface TradeInEstimatedDevice extends TradeInDeviceSelection {
   amount: number;
 }
 
-export interface TradeInOffer {
+export interface TradeInCatalogOffer {
   id: string;
   productId: string;
   externalProductId: string;
@@ -31,11 +31,18 @@ export interface TradeInOffer {
   imageUrl: string;
   pageUrl: string;
   /** Prices are integer kopecks throughout the calculator. */
-  price: number;
+  price: number | null;
   oldPrice: number | null;
   availability: string;
+  inStock: boolean;
   used: boolean;
   storageGb: number | null;
+  color: { label: string; hex: string | null } | null;
+}
+
+export interface TradeInOffer extends TradeInCatalogOffer {
+  price: number;
+  inStock: true;
 }
 
 export interface TradeInProductGroup {
@@ -44,7 +51,7 @@ export interface TradeInProductGroup {
   brand: string;
   popularity: number;
   createdAt: string | null;
-  offers: TradeInOffer[];
+  offers: TradeInCatalogOffer[];
 }
 
 export interface TradeInStore {

@@ -97,7 +97,7 @@ async function quoteItems(items, db, generation) {
     const offer = forProductId && phoneIds.includes(forProductId)
       ? accessoryOffers.get(forProductId)?.get(offerId)
       : !forProductId ? phoneOffers.get(offerId) : null;
-    if (!offer || offer.productId !== productId) {
+    if (!offer?.inStock || offer.price === null || offer.productId !== productId) {
       throw new AppError(409, 'TRADE_IN_ITEM_UNAVAILABLE', 'Один із товарів більше недоступний для цього обміну.', { offerId });
     }
     return { offer, quantity, forProductId: forProductId || null };
