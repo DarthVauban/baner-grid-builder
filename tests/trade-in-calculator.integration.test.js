@@ -66,6 +66,50 @@ before(async () => {
 
 after(() => pool.end());
 
+test('calculator saves intake models, color assignments, prices and a photo from the imported catalog', async () => {
+  const client = request(app);
+  const admin = request.agent(app);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const widget = (await admin.post(adminBase).send({ name: 'Налаштування приймання' }).expect(201)).body.data;
+  const config = `${adminBase}/${widget.id}/intake`;
+  await client.get(config).expect(401);
+  const initial = (await admin.get(config).expect(200)).body.data;
+  const initialModel = initial.settings.models.find(({ name }) => name === 'iPhone 16');
+  assert.equal(initialModel.rates.find(({ storageGb }) => storageGb === 128).id, 'iphone-16-128');
+  assert.ok(initialModel.colorIds.length > 0);
+  const photos = (await admin.get(`${config}/photos`).query({ q: 'APPLE-16-256' }).expect(200)).body.data;
+  assert.deepEqual(photos.map(({ id }) => id), [unavailablePhone]);
+  const color = { id: 'custom-blue', name: 'Темно-синій', hex: '#274073' };
+  const rate = { id: 'custom-16-512', storageGb: 512, pricesUah: { defects: 10000, physical: 12000, esim: 11000 } };
+  const model = { id: 'custom-iphone-16', name: 'iPhone 16', photoOfferId: photos[0].id, colorIds: [color.id], rates: [rate] };
+  const intake = { colors: [color], models: [model] };
+  await admin.put(`${adminBase}/${widget.id}`).send({
+    revision: widget.revision, intake: { colors: [], models: [model] }
+  }).expect(422);
+  const active = (await admin.put(`${adminBase}/${widget.id}`).send({ revision: widget.revision, intake, published: true }).expect(200)).body.data;
+  const base = `/api/public/trade-in-calculators/${active.publicId}`;
+  const catalog = (await client.get(base).expect(200)).body.data;
+  assert.deepEqual(catalog.models, [{ id: model.id, name: model.name, imageUrl: photos[0].imageUrl, colors: [color] }]);
+  assert.deepEqual(catalog.devices.map(({ id, storageGb }) => [id, storageGb]), [[rate.id, 512]]);
+  assert.deepEqual((await admin.get(config).expect(200)).body.data.settings, intake);
+  const device = { rateId: rate.id, condition: 'ideal', sim: 'esim' };
+  const requestSelection = (choice) => ({ devices: [choice], items: [{ productId: parent, offerId: phone, quantity: 1 }] });
+  for (const choice of [device, { ...device, colorId: 'wrong' }]) {
+    const rejected = await client.post(`${base}/quote`).send(requestSelection(choice)).expect(422);
+    assert.equal(rejected.body.error.code, 'TRADE_IN_UNKNOWN_COLOR');
+  }
+  const selection = requestSelection({ ...device, colorId: color.id });
+  const quote = (await client.post(`${base}/quote`).send(selection).expect(200)).body.data;
+  assert.equal(quote.devices[0].color, color.name);
+  assert.equal(quote.deviceTotal, 1100000);
+  const application = (await client.post(`${base}/applications`).send({
+    ...selection, quoteToken: quote.token, storeId: store, name: 'Олена', phone: '0501112233',
+    idempotencyKey: '44a0d520-8a04-47d5-87f9-a64d9d06f215'
+  }).expect(201)).body.data;
+  const { rows } = await pool.query("SELECT value FROM application_values WHERE application_id = $1 AND field_key_snapshot = 'trade_in_phone_1'", [application.id]);
+  assert.match(rows[0].value, /Темно-синій/u);
+});
+
 test('calculator uses the workbook rates, imported modifications and accessories to create a single workspace application', async () => {
   const client = request(app);
   const admin = request.agent(app);

@@ -4,7 +4,10 @@ import { copyToClipboard } from '../lib/banner-generator';
 import { tradeInCalculatorSnippet, tradeInCalculatorWidgets, type TradeInCalculatorLibrary, type TradeInCalculatorWidget } from '../lib/api-trade-in-calculator';
 import { useToast } from '../toast/ToastContext';
 import { Icon } from '../components/Icon';
+import { TradeInIntakeEditor, tradeInIntakeKey } from '../components/trade-in/TradeInIntakeEditor';
+import type { TradeInIntakeSettings } from '../types/trade-in-calculator';
 import '../styles/thematic-campaigns.css';
+import '../styles/trade-in-intake-editor.css';
 
 const libraryKey = ['trade-in-calculator-widgets'] as const;
 
@@ -35,6 +38,7 @@ export default function TradeInCalculatorsPage() {
         ...previous, items: [saved, ...previous.items.filter((item) => item.id !== saved.id)]
       }));
       open(saved);
+      return saved;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не вдалося зберегти калькулятор.');
     } finally {
@@ -49,6 +53,15 @@ export default function TradeInCalculatorsPage() {
     void run(() => selected
       ? tradeInCalculatorWidgets.update(selected.id, { name: value, revision: selected.revision })
       : tradeInCalculatorWidgets.create(value));
+  }
+
+  async function saveIntake(intake: TradeInIntakeSettings) {
+    if (!selected || busy) return;
+    const saved = await run(() => tradeInCalculatorWidgets.update(selected.id, { revision: selected.revision, intake }));
+    if (saved) {
+      await queryClient.invalidateQueries({ queryKey: tradeInIntakeKey(saved.id) });
+      showToast('Налаштування приймання збережено.');
+    }
   }
 
   async function copy() {
@@ -80,6 +93,7 @@ export default function TradeInCalculatorsPage() {
           </label>
           <button type="submit" className="button button--primary" disabled={!canSave}><Icon name="save" size={16} />Зберегти</button>
         </form>
+        {selected && <TradeInIntakeEditor key={selected.id} widgetId={selected.id} save={(value) => void saveIntake(value)} />}
         {selected && <section className="campaign-panel">
           <h2>Публікація на Хорошопі</h2>
           <p>{selected.active ? 'Опубліковано' : selected.published ? 'Підключення каталогу змінилося. Опублікуйте калькулятор повторно.' : 'Чернетка'}</p>

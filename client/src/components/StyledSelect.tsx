@@ -27,6 +27,7 @@ interface StyledSelectProps<T extends SelectValue = string> {
   searchPlaceholder?: string;
   placeholder?: string;
   inline?: boolean;
+  showSelectedIcon?: boolean;
 }
 
 function sameValue(left: SelectValue, right: SelectValue) {
@@ -46,7 +47,8 @@ export function StyledSelect<T extends SelectValue = string>({
   searchable = false,
   searchPlaceholder = 'Пошук',
   placeholder,
-  inline = false
+  inline = false,
+  showSelectedIcon = false
 }: StyledSelectProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -245,7 +247,9 @@ export function StyledSelect<T extends SelectValue = string>({
       onClick={() => !disabled && setOpen((current) => !current)}
       onKeyDown={handleKeyDown}
     >
-      <span>{selected?.label || placeholder || ''}</span>
+      {showSelectedIcon && selected?.icon
+        ? <span className="custom-select__value">{selected.icon}<span>{selected.label}</span></span>
+        : <span>{selected?.label || placeholder || ''}</span>}
       <Icon name="chevronRight" size={17} />
     </button>
     {open && (inline ? menu : createPortal(menu, dialog || document.body))}

@@ -88,6 +88,7 @@ body:has(#trade-in-calculator-root) {
 .tic-fields, .tic-filters__top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
 .tic-fields--filters { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-top: .75rem; }
 .tic-field { display: grid; gap: .4rem; min-width: 0; }
+.tic-field--model { grid-column: 1 / -1; }
 .tic-field + .tic-field { margin-top: .85rem; }
 .tic-fields .tic-field, .tic-filters__top .tic-field { margin: 0; }
 .tic-field > span, .tic-options legend { font-size: .87rem; font-weight: 700; }
@@ -142,8 +143,17 @@ body:has(#trade-in-calculator-root) .custom-select__menu button:is(.active, .hig
 }
 
 .tic-field textarea { resize: vertical; }
-.tic-device-preview { display: flex; gap: 1.25rem; align-items: center; margin: 1.15rem 0; }
-.tic-device-preview > img, .tic-device-preview > .tic-image-placeholder { width: 105px; height: 110px; object-fit: contain; border-radius: 10px; }
+.tic-device-preview { display: flex; gap: 1rem; align-items: center; margin: 1.15rem 0; padding: 1rem; background: var(--canvas); border-radius: 14px; }
+.tic-device-preview > img, .tic-device-preview > .tic-image-placeholder { flex: none; width: 76px; height: 76px; object-fit: contain; background: var(--surface); border-radius: 10px; }
+.tic .custom-select__value,
+body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is(.tic-model-thumb, .tic-color-dot)) {
+  display: inline-flex; align-items: center; gap: .65rem;
+}
+.tic-model-thumb { display: grid; flex: none; width: 32px; height: 32px; }
+.tic-model-thumb > img { width: 100%; height: 100%; object-fit: contain; }
+.tic-model-thumb > .tic-image-placeholder { min-height: 0; }
+.tic-model-thumb svg { max-width: 20px; max-height: 20px; }
+.tic-color-dot { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--divider); background: var(--canvas); }
 .tic-panel > .tic-muted:last-child { margin-top: .9rem; }
 .tic-image-placeholder { display: grid; place-items: center; min-height: 60px; color: var(--ink); background: var(--surface); }
 .tic-options { display: grid; gap: .55rem; padding: 0; margin: .4rem 0 1.1rem; min-width: 0; border: 0; }
@@ -168,8 +178,10 @@ body:has(#trade-in-calculator-root) .custom-select__menu button:is(.active, .hig
 .tic-summary__note { padding-top: .8rem; font-size: .82rem; }
 .tic-actions { display: flex; justify-content: space-between; gap: .6rem; margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--divider); }
 .tic-actions__estimate { display: none; }
+.tic-actions--summary { display: none; }
+.tic .tic-back { margin-bottom: .75rem; }
 .tic-actions .tic-button--primary { margin-left: auto; }
-.tic-button, .tic-chip {
+.tic-button {
   display: inline-flex; align-items: center; justify-content: center; min-height: 45px; padding: .62rem 1rem;
   color: var(--ink); background: var(--surface); border: 1px solid var(--divider); border-radius: 11px;
   font-weight: 700 !important; text-align: center; text-decoration: none;
@@ -179,8 +191,6 @@ body:has(#trade-in-calculator-root) .custom-select__menu button:is(.active, .hig
 .tic-button:disabled { background: var(--canvas); color: rgb(0 0 0 / .58); box-shadow: none; border-color: var(--divider); }
 .tic-button--small { min-height: 34px; padding: .35rem .6rem; font-size: .8rem !important; }
 .tic-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
-.tic-chip { min-height: 34px; border-radius: 999px; padding: .34rem .76rem; font-size: .85rem !important; }
-.tic-chip[aria-pressed=true] { background: var(--yellow-tint); border-color: var(--yellow); }
 .tic-filters { display: grid; gap: .75rem; }
 .tic-filters summary { cursor: pointer; font-size: .88rem; font-weight: 700; }
 .tic-product-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
@@ -245,7 +255,6 @@ body:has(#trade-in-calculator-root) .custom-select__menu button:is(.active, .hig
   .tic-option:not(:has(input:checked)):hover,
   .tic-quantity button:hover:not(:disabled) { background: var(--canvas); }
   .tic .custom-select--open .custom-select__button:hover { background: var(--yellow-tint); }
-  .tic-chip:hover:not([aria-pressed=true]) { background: var(--canvas); }
   .tic-button:hover:not(:disabled) { background: var(--canvas); box-shadow: var(--shadow-panel); }
   .tic-button--primary:hover:not(:disabled) { color: var(--yellow); background: var(--ink); box-shadow: var(--shadow-raised); }
   .tic-product-card:hover { box-shadow: var(--shadow-raised); }
