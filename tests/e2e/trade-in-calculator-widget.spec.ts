@@ -147,8 +147,15 @@ for (const mobile of [false, true]) {
       const card = frame.getByRole('article', { name: alternateOffer.title });
       await expect(card.locator('.tic-product-card__image')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
       await expect(card.getByRole('button', { name: 'Додати до обміну' })).toHaveCSS('background-color', 'rgb(251, 221, 19)');
-      await card.getByRole('button', { name: 'Модифікація' }).click();
-      await frame.getByRole('option', { name: new RegExp(offer.sku) }).click();
+      const modificationButton = card.getByRole('button', { name: 'Модифікація' });
+      // The widget is taller than the host viewport, so the menu must expand the iframe where the card sits.
+      await modificationButton.evaluate((button) => button.scrollIntoView({ block: 'end' }));
+      const closedHeight = await root.evaluate((node) => Math.ceil(node.getBoundingClientRect().height));
+      await modificationButton.click();
+      const modifications = card.getByRole('listbox', { name: 'Модифікація' });
+      await expect(modifications).toBeVisible();
+      await expect.poll(() => element.evaluate((iframe) => iframe.clientHeight)).toBeGreaterThan(closedHeight);
+      await modifications.getByRole('option', { name: new RegExp(offer.sku) }).click();
       const selectedCard = frame.getByRole('article', { name: offer.title });
       await expect(selectedCard.getByText(`Арт. ${offer.sku}`)).toBeVisible();
       await expect(selectedCard.getByText(/Доплата 4\s999/)).toBeVisible();

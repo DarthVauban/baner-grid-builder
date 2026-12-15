@@ -138,7 +138,7 @@ export function TradeInProductCard({ group, onAdd, credit, accessory = false }: 
     <h2 id={titleId}>{offer.title}</h2>
     {group.offers.length > 1 && <div className="tic-field">
       <span>Модифікація</span>
-      <StyledSelect ariaLabel="Модифікація" value={offer.id} onChange={setOfferId}
+      <StyledSelect inline ariaLabel="Модифікація" value={offer.id} onChange={setOfferId}
         options={group.offers.map((item) => ({
           value: item.id, label: `${item.sku} · ${item.title} · ${tradeInMoney(item.price)}`
         }))} />
