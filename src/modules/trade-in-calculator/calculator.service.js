@@ -17,7 +17,7 @@ export async function calculatorData({ generation = null, intake = null, db = po
     intakeProducts(db, generation)
   ]);
   const offers = products.flatMap((product) => product.offers);
-  const settings = await loadIntakeSettings(db, intake, offers);
+  const settings = await loadIntakeSettings(db, intake);
   const models = intakeModels(settings, offers);
   const images = new Map(models.map(({ id, imageUrl }) => [id, imageUrl]));
   return {
@@ -87,14 +87,9 @@ async function quoteItems(items, db, generation) {
   });
 }
 
-async function quoteIntake(db, intake, generation, needsColors) {
-  const { products } = !intake && needsColors ? await intakeProducts(db, generation) : { products: [] };
-  return loadIntakeSettings(db, intake, products.flatMap((product) => product.offers));
-}
-
 export async function calculatorQuote(selection, { generation = null, intake = null, db = pool } = {}) {
   const [settings, items] = await Promise.all([
-    quoteIntake(db, intake, generation, selection.devices.some(({ colorId }) => colorId)),
+    loadIntakeSettings(db, intake),
     quoteItems(selection.items, db, generation)
   ]);
   const devices = quoteDevices(intakeRates(settings), selection.devices, Boolean(intake));

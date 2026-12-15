@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import TradeInCalculatorsPage from './TradeInCalculatorsPage';
 import type { TradeInCalculatorWidget } from '../lib/api-trade-in-calculator';
@@ -41,30 +41,57 @@ describe('Trade-in calculator tool', () => {
     await waitFor(() => expect(screen.queryByLabelText('Код вставки')).not.toBeInTheDocument());
   });
 
-  it('saves an imported photo, a color and storage prices for the selected calculator', async () => {
+  it('edits model cards, creates model colors and finds photos while typing', async () => {
     const widget = {
       id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
       name: 'Trade-in iPhone', revision: 1, active: false, published: false
     };
     const photo = { id: 'a543be42-f2e9-4e9d-8087-ffb43647f227', title: 'iPhone 16 Blue', sku: 'BLUE-16', imageUrl: 'https://example.test/blue.webp' };
-    const model = { id: 'iphone-16', name: 'iPhone 16', photoOfferId: null, colorIds: [],
+    const model = { id: 'iphone-16', name: 'iPhone 16', photoOfferId: null, colorIds: ['blue'],
       rates: [{ id: 'iphone-16-128', storageGb: 128, pricesUah: { physical: 16000, esim: 15000, defects: 13000 } }] };
+    const other = { ...model, id: 'iphone-15', name: 'iPhone 15', rates: [{ ...model.rates[0], id: 'iphone-15-128' }] };
     const blue = { id: 'blue', name: 'Blue', hex: '#334477' };
     mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua' });
-    mocks.intake.mockResolvedValue({ settings: { models: [model], colors: [blue] }, images: {} });
+    mocks.intake.mockResolvedValue({ settings: { models: [model, other], colors: [blue] }, images: {} });
     mocks.intakePhotos.mockResolvedValue([photo]);
     mocks.update.mockReset().mockResolvedValue({ ...widget, revision: 2 });
     render(<QueryClientProvider client={new QueryClient()}><TradeInCalculatorsPage /></QueryClientProvider>);
     fireEvent.click(await screen.findByRole('button', { name: widget.name }));
-    fireEvent.click(await screen.findByRole('checkbox', { name: blue.name }));
+    const modelButton = await screen.findByRole('button', { name: 'iPhone 16' });
+    expect(modelButton).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(modelButton);
+    fireEvent.change(screen.getByLabelText('Назва кольору'), { target: { value: 'Ocean Blue' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Додати колір' }));
+    const colors = within(screen.getByRole('group', { name: 'Кольори' }));
+    fireEvent.change(colors.getAllByLabelText('Назва кольору')[1], { target: { value: 'Natural' } });
+    fireEvent.change(colors.getAllByLabelText('HEX')[1], { target: { value: '#E1D5C3' } });
     fireEvent.change(screen.getByLabelText('Пошук фото в каталозі'), { target: { value: photo.sku } });
-    fireEvent.click(screen.getByRole('button', { name: 'Знайти фото' }));
     fireEvent.click(await screen.findByRole('button', { name: /iPhone 16 Blue/ }));
-    fireEvent.change(screen.getByLabelText('ГБ'), { target: { value: '256' } });
+    expect(mocks.intakePhotos).toHaveBeenCalledWith(widget.id, photo.sku, expect.objectContaining({ aborted: false }));
+    fireEvent.change(screen.getByLabelText('Обсяг, ГБ'), { target: { value: '256' } });
+    fireEvent.click(screen.getByRole('button', { name: 'iPhone 15' }));
+    expect(screen.getByLabelText('Назва кольору')).toHaveValue(blue.name);
+    fireEvent.click(screen.getByRole('button', { name: 'iPhone 16' }));
+    expect(screen.getByLabelText('Обсяг, ГБ')).toHaveValue(256);
+    fireEvent.click(screen.getByRole('button', { name: 'Додати модель' }));
+    expect(screen.getByRole('button', { name: 'Нова модель' })).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.change(screen.getByLabelText('Назва моделі'), { target: { value: 'iPhone 17' } });
+    fireEvent.change(screen.getByLabelText('Обсяг, ГБ'), { target: { value: '512' } });
+    fireEvent.change(screen.getByLabelText('З дефектами'), { target: { value: '12000' } });
+    fireEvent.change(screen.getByLabelText('Ідеальний, фізична SIM'), { target: { value: '15500' } });
+    fireEvent.change(screen.getByLabelText('Ідеальний, eSIM'), { target: { value: '14500' } });
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування приймання' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(widget.id, {
-      revision: 1, intake: { colors: [blue], models: [{ ...model, photoOfferId: photo.id, colorIds: [blue.id],
-        rates: [{ ...model.rates[0], storageGb: 256 }] }] }
+      revision: 1,
+      intake: {
+        colors: [{ id: expect.any(String), name: 'Ocean Blue', hex: blue.hex }, { id: expect.any(String), name: 'Natural', hex: '#E1D5C3' }, blue],
+        models: [
+          { id: expect.any(String), name: 'iPhone 17', photoOfferId: null, colorIds: [],
+            rates: [{ id: expect.any(String), storageGb: 512, pricesUah: { defects: 12000, physical: 15500, esim: 14500 } }] },
+          { ...model, photoOfferId: photo.id, colorIds: [expect.not.stringMatching(/^blue$/), expect.any(String)],
+            rates: [{ ...model.rates[0], storageGb: 256 }] }, other
+        ]
+      }
     }));
-  });
+  }, 15_000);
 });

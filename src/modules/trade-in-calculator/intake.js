@@ -9,7 +9,7 @@ export const intakeInput = z.object({
     id: key,
     name: z.string().trim().min(1).max(80),
     hex: z.union([z.literal(''), z.string().regex(/^#[0-9a-f]{6}$/iu)])
-  }).strict()).max(250),
+  }).strict()).max(6000),
   models: z.array(z.object({
     id: key,
     name: z.string().trim().max(80).regex(/^iPhone\s+\S/iu, 'Укажіть назву моделі iPhone.'),
@@ -24,9 +24,9 @@ export const intakeInput = z.object({
 }).strict().superRefine(({ models, colors }, context) => {
   const distinct = (values) => new Set(values).size === values.length;
   const names = (items) => items.map(({ name }) => name.toLocaleLowerCase('uk-UA'));
-  const colorIds = new Set(colors.map(({ id }) => id));
-  if (!distinct(colors.map(({ id }) => id)) || !distinct(names(colors))) {
-    context.addIssue({ code: 'custom', path: ['colors'], message: 'Кольори мають бути унікальними.' });
+  const colorsById = new Map(colors.map((color) => [color.id, color]));
+  if (colorsById.size !== colors.length) {
+    context.addIssue({ code: 'custom', path: ['colors'], message: 'Ідентифікатори кольорів мають бути унікальними.' });
   }
   if (!distinct(models.map(({ id }) => id)) || !distinct(names(models)) || !distinct(models.flatMap(({ rates }) => rates.map(({ id }) => id)))) {
     context.addIssue({ code: 'custom', path: ['models'], message: 'Моделі та ідентифікатори оцінок мають бути унікальними.' });
@@ -35,15 +35,15 @@ export const intakeInput = z.object({
     if (!distinct(model.rates.map(({ storageGb }) => storageGb))) {
       context.addIssue({ code: 'custom', path: ['models', index, 'rates'], message: 'Обсяги пам’яті моделі мають бути унікальними.' });
     }
-    if (!distinct(model.colorIds) || model.colorIds.some((id) => !colorIds.has(id))) {
-      context.addIssue({ code: 'custom', path: ['models', index, 'colorIds'], message: 'Виберіть кольори зі списку калькулятора.' });
+    const modelColors = model.colorIds.map((id) => colorsById.get(id)).filter(Boolean);
+    if (modelColors.length !== model.colorIds.length || !distinct(names(modelColors))) {
+      context.addIssue({ code: 'custom', path: ['models', index, 'colorIds'], message: 'Кольори моделі мають бути унікальними.' });
     }
   });
 });
 
 const normalized = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
 const seedKey = (kind, name) => kind + '-' + createHash('sha256').update(name.toLowerCase()).digest('hex').slice(0, 24);
-const hexColor = (hex) => hex?.length === 4 ? '#' + [...hex.slice(1)].map((digit) => digit + digit).join('') : hex || '';
 
 function offersForModel(name, offers) {
   const pattern = new RegExp(`(?:^| )${normalized(name)}(?:$| (?:\\d+ ?(?:гб|gb|тб|tb))(?: |$))`, 'u');
@@ -56,32 +56,22 @@ export async function intakeProducts(db, generation = null) {
   return { connection, products };
 }
 
-export async function loadIntakeSettings(db, saved, offers = []) {
+export async function loadIntakeSettings(db, saved) {
   if (saved) return saved;
   const { rows } = await db.query(`
     SELECT id, model, storage_gb, defects_uah, ideal_physical_sim_uah, ideal_esim_uah
     FROM trade_in_iphone_prices ORDER BY model, storage_gb`);
   const models = new Map();
-  const colors = new Map();
   for (const row of rows) {
     if (!models.has(row.model)) {
-      const matches = offersForModel(row.model, offers);
-      const colorIds = [];
-      for (const { color } of matches) {
-        if (!color?.label) continue;
-        const id = seedKey('color', color.label);
-        const hex = hexColor(color.hex);
-        if (!colors.has(id) || (!colors.get(id).hex && hex)) colors.set(id, { id, name: color.label, hex });
-        if (!colorIds.includes(id)) colorIds.push(id);
-      }
-      models.set(row.model, { id: seedKey('model', row.model), name: row.model, photoOfferId: null, colorIds, rates: [] });
+      models.set(row.model, { id: seedKey('model', row.model), name: row.model, photoOfferId: null, colorIds: [], rates: [] });
     }
     models.get(row.model).rates.push({
       id: row.id, storageGb: row.storage_gb,
       pricesUah: { defects: row.defects_uah, physical: row.ideal_physical_sim_uah, esim: row.ideal_esim_uah }
     });
   }
-  return { models: [...models.values()], colors: [...colors.values()] };
+  return { models: [...models.values()], colors: [] };
 }
 
 export function intakeModels(settings, offers) {
@@ -107,14 +97,17 @@ export function intakeRates(settings) {
 export async function intakeForEditor(db, saved) {
   const { products } = await intakeProducts(db);
   const offers = products.flatMap((product) => product.offers);
-  const settings = await loadIntakeSettings(db, saved, offers);
+  const settings = await loadIntakeSettings(db, saved);
   const models = intakeModels(settings, offers);
   return { settings, images: Object.fromEntries(models.map(({ id, imageUrl }) => [id, imageUrl])) };
 }
 
 export async function searchIntakePhotos(db, query) {
-  const { products } = await intakeProducts(db);
+  const connection = await calculatorConnection(db);
+  if (!connection) return [];
   const words = query.toLocaleLowerCase('uk-UA').split(/\s+/u);
+  const categories = await calculatorCategories(db, connection);
+  const products = await calculatorProducts(db, connection, categories, null, words);
   const matches = [];
   for (const product of products) {
     for (const { id, sku, title, imageUrl } of product.offers) {
