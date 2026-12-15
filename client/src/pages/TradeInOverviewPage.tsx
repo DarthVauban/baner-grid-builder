@@ -4,18 +4,18 @@ import { Icon } from '../components/Icon';
 const processSteps = [
   {
     number: '01',
-    title: 'Клієнт оцінює iPhone',
-    text: 'Обирає модель, пам’ять, стан і тип SIM для кожного iPhone.'
+    title: 'Клієнт описує пристрій',
+    text: 'Обирає категорію, модель, комплектацію та чесно відповідає на запитання про стан техніки.'
   },
   {
     number: '02',
-    title: 'Клієнт обирає товари',
-    text: 'Оцінку старих iPhone зараховуємо в ціну смартфонів та аксесуарів.'
+    title: 'Менеджер отримує заявку',
+    text: 'У наступній версії анкета створюватиме окрему Trade-in заявку з усіма відповідями клієнта.'
   },
   {
     number: '03',
-    title: 'Менеджер отримує заявку',
-    text: 'Клієнт зберігає номер заявки. Остаточну суму підтверджують після огляду в магазині.'
+    title: 'Фінальна оцінка після перевірки',
+    text: 'Попередня анкета допомагає підготуватися, а остаточна вартість визначається після діагностики.'
   }
 ];
 
@@ -32,7 +32,8 @@ export function TradeInOverviewPage() {
           <p className="eyebrow">Trade-in у Mobile Trend</p>
           <h1>Стара техніка може стати частиною нової покупки</h1>
           <p>
-            Клієнт оцінює свої iPhone, обирає товари з каталогу та залишає заявку до візиту в магазин.
+            Розкажіть про свій пристрій у короткій покроковій анкеті. Ми передамо інформацію менеджеру,
+            щоб він підготував попередню оцінку та пояснив наступні кроки.
           </p>
           <div className="trade-in-hero__actions">
             <Link className="button button--primary" to="/trade-in/editor">
@@ -40,9 +41,6 @@ export function TradeInOverviewPage() {
             </Link>
             <a className="button button--secondary" href="/trade-in/preview/storefront" target="_blank" rel="noreferrer">
               Тестова сторінка <Icon name="openInNew" size={16} />
-            </a>
-            <a className="button button--secondary" href="/trade-in/preview/storefront?calculator=1" target="_blank" rel="noreferrer">
-              Тестовий калькулятор <Icon name="openInNew" size={16} />
             </a>
             <span>Сторінка та форма зберігаються як окрема чернетка</span>
           </div>
@@ -65,7 +63,8 @@ export function TradeInOverviewPage() {
 
       <section className="trade-in-section">
         <header>
-          <h2>Як працює Trade-in</h2>
+          <p className="eyebrow">Майбутній сценарій</p>
+          <h2>Як працюватиме Trade-in</h2>
         </header>
         <div className="trade-in-process">
           {processSteps.map((step) => (
@@ -80,7 +79,8 @@ export function TradeInOverviewPage() {
 
       <section className="trade-in-status-card">
         <div>
-          <h2>Інструменти Trade-in</h2>
+          <p className="eyebrow">Поточний етап</p>
+          <h2>Що входить у цей каркас</h2>
         </div>
         <ul>
           <li><Icon name="check" size={17} /> Окремий розділ і навігація Trade-in</li>

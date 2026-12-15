@@ -48,6 +48,14 @@ export const toolCategories: ToolCategoryDefinition[] = [
 
 export const tools: ToolDefinition[] = [
   {
+    id: 'trade_in_calculator',
+    name: 'Калькулятор Trade-in',
+    description: 'Оцінка iPhone, вибір товарів і заявки на обмін. Код вставки для окремої сторінки Хорошопа.',
+    path: '/tools/trade-in-calculators',
+    icon: 'tradeIn',
+    category: 'horoshop_widgets'
+  },
+  {
     id: 'site_themes',
     name: 'Теми сайту',
     description: 'Бібліотека оформлення вітрини та редактор верхньої промосмуги з попереднім переглядом.',

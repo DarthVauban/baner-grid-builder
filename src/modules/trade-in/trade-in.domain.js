@@ -93,5 +93,6 @@ export function isAllowedStandaloneTradeInRequest(req) {
   const readable = method === 'GET' || method === 'HEAD';
   if (readable && (path === '/' || path === '/trade-in')) return true;
   if (readable && (path.startsWith('/web-assets/') || path === '/favicon.ico')) return true;
-  return ['GET', 'POST', 'OPTIONS'].includes(method) && path.startsWith('/api/public/trade-in');
+  return ['GET', 'POST', 'OPTIONS'].includes(method)
+    && (path === '/api/public/trade-in' || path.startsWith('/api/public/trade-in/'));
 }

@@ -66,6 +66,7 @@ test('allows only Trade-in public resources on the standalone hostname', () => {
     { path: '/login' },
     { path: '/trade-in/editor' },
     { path: '/api/trade-in/settings' },
+    { path: '/api/public/trade-in-calculators/example/frame' },
     { path: '/api/auth/me' },
     { path: '/api/public/trade-in/settings', method: 'PATCH' }
   ]) {

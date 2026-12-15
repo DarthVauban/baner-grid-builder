@@ -1,0 +1,69 @@
+import { pool } from '../../db/pool.js';
+import { AppError } from '../../lib/app-error.js';
+import { mobileTrendFrameOrigins } from '../../lib/widget-frame-origins.js';
+import { calculatorConnection } from './calculator-catalog.js';
+
+export const tradeInCalculatorToolId = 'trade_in_calculator';
+
+const notFound = () => new AppError(404, 'TRADE_IN_CALCULATOR_NOT_FOUND', 'Калькулятор Trade-in не знайдено.');
+
+function serialize(row, connection) {
+  return {
+    id: row.id,
+    publicId: row.public_id,
+    name: row.name,
+    revision: row.revision,
+    published: Boolean(row.connection_generation),
+    active: Boolean(connection && row.connection_generation === connection.generation)
+  };
+}
+
+export async function listCalculatorWidgets(userId) {
+  const [{ rows }, connection] = await Promise.all([
+    pool.query('SELECT * FROM trade_in_calculators WHERE user_id = $1 ORDER BY updated_at DESC, id', [userId]),
+    calculatorConnection(pool)
+  ]);
+  return { items: rows.map((row) => serialize(row, connection)), storeDomain: connection?.store_domain || null };
+}
+
+export async function ownedCalculatorWidget(userId, id) {
+  const { rows } = await pool.query('SELECT * FROM trade_in_calculators WHERE id = $1 AND user_id = $2', [id, userId]);
+  if (!rows[0]) throw notFound();
+  return rows[0];
+}
+
+export async function createCalculatorWidget(userId, name) {
+  const { rows } = await pool.query('INSERT INTO trade_in_calculators (user_id, name) VALUES ($1, $2) RETURNING *', [userId, name]);
+  return serialize(rows[0], null);
+}
+
+export async function updateCalculatorWidget(userId, id, input) {
+  const [widget, connection] = await Promise.all([ownedCalculatorWidget(userId, id), calculatorConnection(pool)]);
+  if (input.published === true && !connection) {
+    throw new AppError(409, 'TRADE_IN_CATALOG_UNAVAILABLE', 'Підключіть каталог Horoshop перед публікацією.');
+  }
+  const generation = input.published === undefined ? widget.connection_generation
+    : input.published ? connection.generation : null;
+  const { rows } = await pool.query(`
+    UPDATE trade_in_calculators
+    SET name = $1, connection_generation = $2, revision = revision + 1, updated_at = NOW()
+    WHERE id = $3 AND user_id = $4 AND revision = $5
+    RETURNING *`, [input.name ?? widget.name, generation, id, userId, input.revision]);
+  if (!rows[0]) throw new AppError(409, 'TRADE_IN_CALCULATOR_CHANGED', 'Калькулятор вже змінено. Оновіть список.');
+  return serialize(rows[0], connection);
+}
+
+export async function publishedCalculatorWidget(publicId) {
+  const { rows } = await pool.query(`
+    SELECT widget.*, connection.store_domain
+    FROM trade_in_calculators AS widget
+    JOIN search_horoshop_connections AS connection ON connection.generation = widget.connection_generation
+    WHERE widget.public_id = $1 AND connection.singleton = TRUE AND connection.status IN ('connected', 'syncing')`, [publicId]);
+  if (!rows[0]) throw notFound();
+  return rows[0];
+}
+
+export function calculatorFrameOrigins(storeDomain) {
+  const origin = `https://${storeDomain}`;
+  return mobileTrendFrameOrigins.includes(origin) ? mobileTrendFrameOrigins : [origin];
+}

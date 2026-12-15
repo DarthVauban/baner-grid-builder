@@ -1,0 +1,106 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { test, expect, devices } from '@playwright/test';
+import { tradeInCalculatorEmbed } from '../../src/modules/trade-in-calculator/widget.embed.js';
+
+const storefront = 'https://trade-in-store.test';
+const workspace = 'https://trade-in-workspace.test';
+const publicId = '2669bf42-3b07-4656-bb31-6f886839897f';
+const api = `${workspace}/api/public/trade-in-calculators/${publicId}`;
+const assets = process.env.TRADE_IN_CALCULATOR_WEB_DIR || path.resolve('dist/web');
+const offer = {
+  id: 'variant', productId: 'smartphone', title: 'iPhone 16 128 ГБ', sku: 'IP16-128', imageUrl: '',
+  price: 2299900, oldPrice: null, used: false, storageGb: 128, availability: 'В наявності'
+};
+const device = { rateId: 'iphone-14-pro-128', model: 'iPhone 14 Pro', storageGb: 128, condition: 'ideal', sim: 'physical', amount: 1800000 };
+const store = { id: 'store', name: 'Mobile Trend', city: 'Київ', address: 'вул. Прикладна, 5', hoursText: '10:00–19:00' };
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'Мобільна сторінка Хорошопа' : 'Десктопна сторінка Хорошопа', () => {
+    const deviceSettings = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
+    test.use({ viewport: deviceSettings.viewport, userAgent: deviceSettings.userAgent, isMobile: mobile, hasTouch: mobile });
+
+    test('mounts only inside the snippet and completes an exchange application', async ({ page }) => {
+      const expectedSnippet = `<div data-mt-trade-in-calculator="${publicId}"></div>
+        <script async src="${api}/embed.js"></script><script async src="${api}/embed.js"></script>`;
+      await page.route(storefront + '/trade-in', async (route) => {
+        const requestMobile = /Android|Mobile/u.test(route.request().headers()['user-agent']);
+        expect(requestMobile).toBe(mobile);
+        const content = requestMobile
+          ? `<section class="blog wrapper"><div class="blog__inner"><h1 class="heading">Trade-in магазину</h1><div class="text">${expectedSnippet}</div></div></section>`
+          : `<section class="page"><h1 class="main-h">Trade-in магазину</h1><div class="page-content"><div class="article-text __fullWidth text">${expectedSnippet}</div></div></section>`;
+        await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+          <header>Каталог магазину</header><main>${content}<section class="text">Сусідній блок</section></main>` });
+      });
+      await page.route(api + '/embed.js', (route) => route.fulfill({
+        contentType: 'application/javascript; charset=utf-8', body: tradeInCalculatorEmbed(publicId, [storefront])
+      }));
+      await page.route(api + '/frame', async (route) => route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        headers: { 'content-security-policy': `frame-ancestors ${storefront}` },
+        body: await readFile(path.join(assets, 'trade-in-calculator.html'), 'utf8')
+      }));
+      await page.route(workspace + '/web-assets/**', (route) => route.fulfill({
+        path: path.join(assets, new URL(route.request().url()).pathname)
+      }));
+      await page.route(api, (route) => route.fulfill({ json: { data: {
+        devices: [{ id: device.rateId, model: device.model, storageGb: 128, prices: { physical: 1800000, esim: 1650000, defects: 1550000 }, imageUrl: '' }],
+        products: [{ id: offer.productId, title: 'iPhone 16', brand: 'Apple', offers: [offer] }],
+        stores: [store], storeUrl: storefront, catalogReady: true
+      } } }));
+      await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: [] } }));
+      await page.route(api + '/quote', (route) => route.fulfill({ json: { data: {
+        devices: [device], items: [{ offer, quantity: 1, forProductId: null }],
+        deviceTotal: 1800000, itemTotal: 2299900, due: 499900, remaining: 0, token: 'reviewed'
+      } } }));
+      await page.route(api + '/applications', async (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({ storeId: 'store', quoteToken: 'reviewed', name: 'Олена' });
+        await route.fulfill({ status: 201, json: { data: { id: 'application', number: '10428' } } });
+      });
+
+      await page.goto(storefront + '/trade-in');
+      const container = page.locator(`[data-mt-trade-in-calculator="${publicId}"]`);
+      const element = container.locator('iframe');
+      await expect(element).toHaveCount(1);
+      await expect(page.getByRole('heading', { name: 'Trade-in магазину' })).toBeVisible();
+      await expect(page.getByText('Сусідній блок')).toBeVisible();
+      expect(page.viewportSize()).toEqual(deviceSettings.viewport);
+      const frame = container.frameLocator('iframe');
+      const root = frame.locator('#trade-in-calculator-root');
+      await expect(frame.getByRole('heading', { name: 'Оцініть свій iPhone' })).toBeVisible();
+      await expect.poll(async () => {
+        const outerHeight = (await element.boundingBox())?.height || 0;
+        const innerHeight = (await root.boundingBox())?.height || 0;
+        return Math.abs(outerHeight - Math.ceil(innerHeight));
+      }).toBeLessThanOrEqual(1);
+
+      await page.evaluate(({ origin, id }) => {
+        window.dispatchEvent(new MessageEvent('message', {
+          source: window, origin, data: { type: 'mt-trade-in:height', publicId: id, height: 99999 }
+        }));
+      }, { origin: workspace, id: publicId });
+      expect((await element.boundingBox())?.height).toBeLessThan(99999);
+
+      await frame.getByRole('button', { name: 'Модель' }).click();
+      await frame.getByRole('option', { name: 'iPhone 14 Pro' }).click();
+      await frame.getByRole('button', { name: 'Пам’ять' }).click();
+      await frame.getByRole('option', { name: '128 ГБ' }).click();
+      await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
+      await frame.getByRole('radio', { name: 'Ідеальний стан' }).check();
+      await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
+      await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
+      await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
+      await frame.getByRole('button', { name: /iPhone 16/ }).click();
+      await frame.getByRole('button', { name: 'Додати до обміну' }).click();
+      await frame.getByRole('button', { name: 'Переглянути обмін' }).click();
+      await frame.getByRole('button', { name: 'До оформлення' }).click();
+      await frame.getByRole('button', { name: 'Місто' }).click();
+      await frame.getByRole('option', { name: 'Київ' }).click();
+      await frame.getByRole('radio', { name: /вул. Прикладна/ }).check();
+      await frame.getByLabel('Ім’я').fill('Олена');
+      await frame.getByLabel('Номер телефону').fill('0501112233');
+      await frame.getByRole('button', { name: 'Надіслати заявку' }).click();
+      await expect(frame.getByText('10428')).toBeVisible();
+    });
+  });
+}
