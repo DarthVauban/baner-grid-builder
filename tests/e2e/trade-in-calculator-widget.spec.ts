@@ -26,11 +26,31 @@ for (const mobile of [false, true]) {
       await page.route(storefront + '/trade-in', async (route) => {
         const requestMobile = /Android|Mobile/u.test(route.request().headers()['user-agent']);
         expect(requestMobile).toBe(mobile);
+        const desktopPage = (title: string, snippet: string, menu: string) => `<div class="layout">
+          <div class="layout-main"><div class="layout-main-inner"><section class="page">
+            <nav class="breadcrumbs" aria-label="Навігаційний шлях">Головна / ${title}</nav>
+            <h1 class="main-h">${title}</h1><div class="page-content">
+              <div class="article-text __fullWidth text">${snippet}</div>
+            </div>
+          </section></div></div>
+          <aside class="layout-aside"><div class="layout-aside-inner"><nav class="sideMenu" aria-label="${menu}">
+            <a href="/delivery">Оплата і доставка</a>
+          </nav></div></aside>
+        </div>`;
         const content = requestMobile
-          ? `<section class="blog wrapper"><div class="blog__inner"><h1 class="heading">Trade-in магазину</h1><div class="text">${expectedSnippet}</div></div></section>`
-          : `<section class="page"><h1 class="main-h">Trade-in магазину</h1><div class="page-content"><div class="article-text __fullWidth text">${expectedSnippet}</div></div></section>`;
+          ? `<section class="blog wrapper"><div class="blog__inner">
+              <nav class="breadcrumbs" aria-label="Навігаційний шлях">Головна / Trade-in магазину</nav>
+              <h1 class="heading">Trade-in магазину</h1><div class="text">${expectedSnippet}</div>
+            </div></section>`
+          : `<div class="wrapper">${desktopPage('Trade-in магазину', expectedSnippet, 'Меню Trade-in')}
+              ${desktopPage('Інша сторінка', '', 'Меню іншої сторінки')}</div>`;
         await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-          <header>Каталог магазину</header><main>${content}<section class="text">Сусідній блок</section></main>` });
+          <style>
+            .layout { display: flex } .layout-main { order: 1; flex-grow: 1; min-width: 0 }
+            .layout-main-inner { padding-left: 20px } .layout-aside { flex: 0 0 220px }
+          </style>
+          <header><nav aria-label="Головне меню"><a href="/catalog">Каталог магазину</a></nav></header>
+          <main>${content}<section class="text">Сусідній блок</section></main>` });
       });
       await page.route(api + '/embed.js', (route) => route.fulfill({
         contentType: 'application/javascript; charset=utf-8', body: tradeInCalculatorEmbed(publicId, [storefront])
@@ -63,8 +83,22 @@ for (const mobile of [false, true]) {
       const element = container.locator('iframe');
       await expect(element).toHaveCount(1);
       await expect(page.getByRole('heading', { name: 'Trade-in магазину' })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Головне меню' })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Навігаційний шлях' }).filter({ hasText: 'Trade-in магазину' })).toBeVisible();
       await expect(page.getByText('Сусідній блок')).toBeVisible();
       expect(page.viewportSize()).toEqual(deviceSettings.viewport);
+      if (mobile) {
+        await expect(page.locator('aside.layout-aside')).toHaveCount(0);
+        await expect(page.locator('#mt-trade-in-desktop-layout')).toHaveCount(0);
+      } else {
+        const layout = page.locator('.layout').filter({ has: container });
+        await expect(layout.locator('aside.layout-aside')).toHaveCount(1);
+        await expect(layout.locator('aside.layout-aside')).toBeHidden();
+        await expect(page.getByRole('navigation', { name: 'Меню іншої сторінки' })).toBeVisible();
+        await expect(layout.locator('.layout-main-inner')).toHaveCSS('padding-left', '0px');
+        const bounds = await layout.boundingBox();
+        expect(await element.boundingBox()).toMatchObject({ x: bounds?.x, width: bounds?.width });
+      }
       const frame = container.frameLocator('iframe');
       const root = frame.locator('#trade-in-calculator-root');
       await expect(frame.getByRole('heading', { name: 'Оцініть свій iPhone' })).toBeVisible();
