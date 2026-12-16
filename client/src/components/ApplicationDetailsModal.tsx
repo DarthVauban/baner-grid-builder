@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { applicationStatusLabels, formatApplicationDate } from '../lib/application';
 import { copyToClipboard } from '../lib/banner-generator';
+import { tradeInApplicationDetails } from '../lib/trade-in-application';
 import { useToast } from '../toast/ToastContext';
 import type { ApplicationRecord, ApplicationStatus } from '../types/application';
 import { Icon } from './Icon';
 import { StyledSelect } from './StyledSelect';
+import { TradeInApplicationDetails } from './TradeInApplicationDetails';
 
 interface Props {
   application: ApplicationRecord;
@@ -60,10 +62,14 @@ export function ApplicationDetailsModal({ application, busy, onClose, onShare, o
   const dialogTitle = legacyCustomerName || application.campaignName || application.formName;
   const utmEntries = Object.entries(application.utm || {}).filter(([, value]) => value);
   const canClaim = application.status === 'new' && !application.assignedManager;
-  const summaryValues = application.values.filter((value) => value.showInSummary && !value.systemFieldType);
-  const workflowValues = application.values.filter((value) => value.stepId || value.stepTitle);
-  const additionalValues = application.values.filter((value) => (
+  const tradeIn = tradeInApplicationDetails(application);
+  const detailValues = tradeIn ? application.values.filter((value) => !tradeIn.displayedKeys.has(value.key)) : application.values;
+  const storeIdField = tradeIn ? detailValues.find(({ key }) => key === 'trade_in_store_id') : undefined;
+  const summaryValues = detailValues.filter((value) => (value.showInSummary || value === storeIdField) && !value.systemFieldType);
+  const workflowValues = detailValues.filter((value) => value.stepId || value.stepTitle);
+  const additionalValues = detailValues.filter((value) => (
     !value.showInSummary
+    && value !== storeIdField
     && !value.systemFieldType
     && !value.stepId
     && !value.stepTitle
@@ -111,60 +117,71 @@ export function ApplicationDetailsModal({ application, busy, onClose, onShare, o
     }
   }
 
+  const statusBadge = <span className={`application-status application-status--${application.status}`}>{application.statusLabel}</span>;
+  const managerBadge = <span className={application.assignedManager ? 'application-manager-pill' : 'application-manager-pill application-manager-pill--empty'}>
+    {application.assignedManager?.name || 'Не взято в роботу'}
+  </span>;
+  const claimButton = canClaim && <button className="button button--primary" type="button" disabled={busy} onClick={() => onClaim(application)}>Взяти в роботу</button>;
+  const productPreview = <section className="application-product-preview">
+    <ProductImagePreview src={application.product?.imageProxyUrl || application.product?.imageUrl} />
+    <div>
+      {!tradeIn && <div className="application-details-modal__badges">{statusBadge}{managerBadge}</div>}
+      <div className="application-product-preview__title">
+        <h3>{productTitle}</h3>
+        <button className="icon-button application-product-preview__copy" type="button" onClick={() => void copyProductText('Назву товару', productTitle)} aria-label="Скопіювати назву товару" title="Скопіювати назву товару"><Icon name="copy" size={15} /></button>
+      </div>
+      <dl>
+        {application.product?.price && <><dt>Ціна</dt><dd>{application.product.price} {application.product.currency}</dd></>}
+        {application.product?.oldPrice && <><dt>Стара ціна</dt><dd>{application.product.oldPrice}</dd></>}
+        {application.product?.sku && <><dt>SKU</dt><dd>{application.product.sku}</dd></>}
+        {application.product?.productCode && <><dt>Код</dt><dd>{application.product.productCode}</dd></>}
+        {application.product?.externalModificationId && <><dt>ID модифікації</dt><dd>{application.product.externalModificationId}</dd></>}
+        {application.product?.availability && <><dt>Наявність</dt><dd>{application.product.availability}</dd></>}
+        {application.product?.domain && <><dt>Домен</dt><dd>{application.product.domain}</dd></>}
+      </dl>
+      {(sourceUrl || productCode) && <div className="application-product-preview__actions">
+        {sourceUrl && <a className="button button--secondary button--small" href={sourceUrl} target="_blank" rel="noreferrer">Перейти до товару <Icon name="openInNew" size={14} /></a>}
+        {productCode && <button className="button button--secondary button--small" type="button" onClick={() => void copyProductText('Код товару', productCode)}><Icon name="copy" size={14} /> Скопіювати код товару</button>}
+      </div>}
+    </div>
+  </section>;
+
+  const mainInformation = <div className="task-details-grid">
+    {!tradeIn && legacyCustomerName && <div><Icon name="users" size={18} /><span><small>Покупець</small><strong>{legacyCustomerName}</strong></span></div>}
+    {!tradeIn && application.customer.phone && <div><Icon name="phone" size={18} /><span><small>Телефон</small><strong><a href={`tel:${application.customer.phone}`}>{application.customer.phone}</a></strong></span></div>}
+    {application.customer.bankLabel && <div><Icon name="publication" size={18} /><span><small>Банк</small><strong>{application.customer.bankLabel}</strong></span></div>}
+    <div><Icon name="schedule" size={18} /><span><small>Створено</small><strong>{formatApplicationDate(application.createdAt)}</strong></span></div>
+    <div><Icon name="edit" size={18} /><span><small>Форма</small><strong>{application.formName}</strong></span></div>
+    {application.campaignName && <div><Icon name="productPage" size={18} /><span><small>Розміщення</small><strong>{application.campaignName}</strong></span></div>}
+    <div><Icon name="calendar" size={18} /><span><small>Оновлено</small><strong>{formatApplicationDate(application.updatedAt)}</strong></span></div>
+    <div><Icon name="users" size={18} /><span><small>Менеджер</small><strong>{application.assignedManager ? application.assignedManager.name : 'Не взято в роботу'}</strong></span></div>
+    <div><Icon name="schedule" size={18} /><span><small>Взято в роботу</small><strong>{application.assignedManager?.assignedAt ? formatApplicationDate(application.assignedManager.assignedAt) : '—'}</strong></span></div>
+    {summaryValues.map((value) => <div key={value.id}><Icon name="edit" size={18} /><span><small>{value.label}</small><strong>{value.optionLabel || value.value || 'Не заповнено'}</strong></span></div>)}
+  </div>;
+
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <section className="modal application-details-modal" role="dialog" aria-modal="true" aria-labelledby="application-details-title">
+    <section className={`modal application-details-modal${tradeIn ? ' application-details-modal--trade-in' : ''}`}
+      role="dialog" aria-modal="true" aria-labelledby="application-details-title">
       <header className="modal__header">
         <div>
-          <p className="eyebrow">Заявка №{application.number}</p>
+          <p className="eyebrow">Заявка №{application.number}{tradeIn && (application.source === 'trade_in_demo' ? ' · Демо Trade-in' : ' · Trade-in')}</p>
           <h2 id="application-details-title">{dialogTitle}</h2>
+          {tradeIn && <time dateTime={application.createdAt} className="trade-in-application__created">{formatApplicationDate(application.createdAt)}</time>}
         </div>
+        {tradeIn && <div className="trade-in-application__status">{!canClaim && statusBadge}{managerBadge}</div>}
         <button className="icon-button" type="button" onClick={onClose} aria-label="Закрити"><Icon name="close" size={20} /></button>
       </header>
-
       <div className="application-details-modal__content">
-        <section className="application-product-preview">
-          <ProductImagePreview src={application.product?.imageProxyUrl || application.product?.imageUrl} />
-          <div>
-            <div className="application-details-modal__badges">
-              <span className={`application-status application-status--${application.status}`}>{application.statusLabel}</span>
-              <span className={application.assignedManager ? 'application-manager-pill' : 'application-manager-pill application-manager-pill--empty'}>{application.assignedManager?.name || 'Не взято в роботу'}</span>
-            </div>
-            <div className="application-product-preview__title">
-              <h3>{productTitle}</h3>
-              <button className="icon-button application-product-preview__copy" type="button" onClick={() => void copyProductText('Назву товару', productTitle)} aria-label="Скопіювати назву товару" title="Скопіювати назву товару"><Icon name="copy" size={15} /></button>
-            </div>
-            <dl>
-              {application.product?.price && <><dt>Ціна</dt><dd>{application.product.price} {application.product.currency}</dd></>}
-              {application.product?.oldPrice && <><dt>Стара ціна</dt><dd>{application.product.oldPrice}</dd></>}
-              {application.product?.sku && <><dt>SKU</dt><dd>{application.product.sku}</dd></>}
-              {application.product?.productCode && <><dt>Код</dt><dd>{application.product.productCode}</dd></>}
-              {application.product?.externalModificationId && <><dt>ID модифікації</dt><dd>{application.product.externalModificationId}</dd></>}
-              {application.product?.availability && <><dt>Наявність</dt><dd>{application.product.availability}</dd></>}
-              {application.product?.domain && <><dt>Домен</dt><dd>{application.product.domain}</dd></>}
-            </dl>
-            {(sourceUrl || productCode) && <div className="application-product-preview__actions">
-              {sourceUrl && <a className="button button--secondary button--small" href={sourceUrl} target="_blank" rel="noreferrer">Перейти до товару <Icon name="openInNew" size={14} /></a>}
-              {productCode && <button className="button button--secondary button--small" type="button" onClick={() => void copyProductText('Код товару', productCode)}><Icon name="copy" size={14} /> Скопіювати код товару</button>}
-            </div>}
-          </div>
-        </section>
-
-        <section className="application-main-information">
-          <h3>Основна інформація</h3>
-          <div className="task-details-grid">
-            {legacyCustomerName && <div><Icon name="users" size={18} /><span><small>Покупець</small><strong>{legacyCustomerName}</strong></span></div>}
-            {application.customer.phone && <div><Icon name="phone" size={18} /><span><small>Телефон</small><strong><a href={`tel:${application.customer.phone}`}>{application.customer.phone}</a></strong></span></div>}
-            {application.customer.bankLabel && <div><Icon name="publication" size={18} /><span><small>Банк</small><strong>{application.customer.bankLabel}</strong></span></div>}
-            <div><Icon name="schedule" size={18} /><span><small>Створено</small><strong>{formatApplicationDate(application.createdAt)}</strong></span></div>
-            <div><Icon name="edit" size={18} /><span><small>Форма</small><strong>{application.formName}</strong></span></div>
-            {application.campaignName && <div><Icon name="productPage" size={18} /><span><small>Розміщення</small><strong>{application.campaignName}</strong></span></div>}
-            <div><Icon name="calendar" size={18} /><span><small>Оновлено</small><strong>{formatApplicationDate(application.updatedAt)}</strong></span></div>
-            <div><Icon name="users" size={18} /><span><small>Менеджер</small><strong>{application.assignedManager ? application.assignedManager.name : 'Не взято в роботу'}</strong></span></div>
-            <div><Icon name="schedule" size={18} /><span><small>Взято в роботу</small><strong>{application.assignedManager?.assignedAt ? formatApplicationDate(application.assignedManager.assignedAt) : '—'}</strong></span></div>
-            {summaryValues.map((value) => <div key={value.id}><Icon name="edit" size={18} /><span><small>{value.label}</small><strong>{value.optionLabel || value.value || 'Не заповнено'}</strong></span></div>)}
-          </div>
-        </section>
-
+        {tradeIn
+          ? <><TradeInApplicationDetails details={tradeIn} phone={application.customer.phone} />
+            <details className="trade-in-application__disclosure">
+              <summary>Службова інформація</summary>
+              {mainInformation}
+            </details></>
+          : <>{productPreview}
+            <section className="application-main-information">
+              <h3>Основна інформація</h3>{mainInformation}
+            </section></>}
         <section className="task-details-section">
           <h3>Джерело заявки</h3>
           <div className="application-source-grid">
@@ -173,6 +190,9 @@ export function ApplicationDetailsModal({ application, busy, onClose, onShare, o
             <article><small>Referrer</small>{application.referrer ? <a href={application.referrer} target="_blank" rel="noreferrer">{application.referrer}</a> : <strong>Не вказано</strong>}</article>
             <article><small>UTM</small>{utmEntries.length ? <div className="application-utm-list">{utmEntries.map(([key, value]) => <span key={key}>{key}: {value}</span>)}</div> : <strong>Не передано</strong>}</article>
           </div>
+          {tradeIn && application.product && <details className="trade-in-application__disclosure">
+            <summary>Дані основного товару</summary>{productPreview}
+          </details>}
         </section>
 
         {workflowSteps.length > 0 && <section className="task-details-section application-workflow-answers">
@@ -238,9 +258,10 @@ export function ApplicationDetailsModal({ application, busy, onClose, onShare, o
 
       <footer className="task-details-modal__footer">
         {canDelete && <button className="button button--danger" type="button" disabled={busy || deleteBusy} onClick={() => { setDeleteCode(''); setDeleteError(''); setDeleteOpen(true); }}><Icon name="delete" size={17} /> Видалити заявку</button>}
-        {canClaim && <button className="button button--primary" type="button" disabled={busy} onClick={() => onClaim(application)}>Взяти в роботу</button>}
+        {!tradeIn && claimButton}
         <button className="button button--secondary" type="button" onClick={() => onShare(application)}><Icon name="share" size={17} /> Поділитися</button>
         <button className="button button--secondary" type="button" onClick={onClose}>Закрити</button>
+        {tradeIn && claimButton}
       </footer>
     </section>
     {deleteOpen && <div className="modal-backdrop modal-backdrop--nested" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDeleteOpen(false)}>
