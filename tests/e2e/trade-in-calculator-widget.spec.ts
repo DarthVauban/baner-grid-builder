@@ -50,6 +50,7 @@ for (const mobile of [false, true]) {
     test.use({ viewport: deviceSettings.viewport, userAgent: deviceSettings.userAgent, isMobile: mobile, hasTouch: mobile });
 
     test('mounts only inside the snippet and completes an exchange application', async ({ page }) => {
+      let showModelListPhotos = true;
       const expectedSnippet = `<div data-mt-trade-in-calculator="${publicId}"></div>
         <script async src="${api}/embed.js"></script><script async src="${api}/embed.js"></script>`;
       await page.route(storefront + '/trade-in', async (route) => {
@@ -97,6 +98,7 @@ for (const mobile of [false, true]) {
       }));
       await page.route(api, (route) => route.fulfill({ json: { data: {
         devices: [...otherRates, deviceRate],
+        showModelListPhotos,
         models: [
           ...otherRates.map(({ model }) => ({ id: model, name: model, imageUrl: '', colors: [] })),
           { id: device.model, name: device.model, imageUrl: pinnedPhoto, colors: [{ id: device.colorId, name: device.color, hex: '#212121' }] }
@@ -179,7 +181,8 @@ for (const mobile of [false, true]) {
       }, { origin: workspace, id: publicId });
       expect((await element.boundingBox())?.height).toBeLessThan(99999);
 
-      await frame.getByRole('button', { name: 'Модель' }).click();
+      const modelField = frame.getByRole('button', { name: 'Модель' });
+      await modelField.click();
       const modelMenu = frame.getByRole('listbox', { name: 'Модель' });
       const modelSearch = modelMenu.getByRole('textbox', { name: 'Пошук моделі' });
       await modelMenu.evaluate((menu) => { menu.scrollTop = 85; });
@@ -193,6 +196,16 @@ for (const mobile of [false, true]) {
       const modelOption = frame.getByRole('option', { name: 'iPhone 14 Pro' });
       await expect(modelOption.locator('img')).toHaveAttribute('src', pinnedPhoto);
       await modelOption.click();
+      await expect(modelField.locator('img')).toHaveAttribute('src', pinnedPhoto);
+
+      showModelListPhotos = false;
+      await page.reload();
+      await modelField.click();
+      await modelSearch.fill('14 Pro');
+      await expect(modelOption).toBeVisible();
+      await expect(modelOption.locator('img')).toHaveCount(0);
+      await modelOption.click();
+      await expect(modelField.locator('img')).toHaveCount(0);
       await frame.getByRole('button', { name: 'Пам’ять' }).click();
       await frame.getByRole('option', { name: '128 ГБ' }).click();
       await expect(frame.getByText('Ваш телефон', { exact: true })).toHaveCount(0);

@@ -103,6 +103,7 @@ test('calculator saves intake models, color assignments, prices and a photo from
   await client.get(config).expect(401);
   const initial = (await admin.get(config).expect(200)).body.data;
   const initialModel = initial.settings.models.find(({ name }) => name === 'iPhone 16');
+  assert.equal(initial.settings.showModelListPhotos, true);
   assert.equal(initialModel.rates.find(({ storageGb }) => storageGb === 128).id, 'iphone-16-128');
   assert.deepEqual(initial.settings.colors, []);
   assert.deepEqual(initialModel.colorIds, []);
@@ -120,9 +121,23 @@ test('calculator saves intake models, color assignments, prices and a photo from
   const active = (await admin.put(`${adminBase}/${widget.id}`).send({ revision: widget.revision, intake, published: true }).expect(200)).body.data;
   const base = `/api/public/trade-in-calculators/${active.publicId}`;
   const catalog = (await client.get(base).expect(200)).body.data;
+  assert.equal(catalog.showModelListPhotos, true);
   assert.deepEqual(catalog.models, [{ id: model.id, name: model.name, imageUrl: photos[0].imageUrl, colors: [color] }]);
   assert.deepEqual(catalog.devices.map(({ id, storageGb }) => [id, storageGb]), [[rate.id, 512]]);
-  assert.deepEqual((await admin.get(config).expect(200)).body.data.settings, intake);
+  assert.deepEqual((await admin.get(config).expect(200)).body.data.settings, { ...intake, showModelListPhotos: true });
+  const updateMode = (revision, showModelListPhotos) => admin.put(`${adminBase}/${widget.id}`).send({
+    revision, intake: { ...intake, showModelListPhotos }
+  });
+  await updateMode(active.revision, 'false').expect(422);
+  const textList = (await updateMode(active.revision, false).expect(200)).body.data;
+  const legacyUpdate = (await updateMode(textList.revision, undefined).expect(200)).body.data;
+  assert.equal((await admin.get(config).expect(200)).body.data.settings.showModelListPhotos, false);
+  for (const response of [await client.get(base).expect(200), await admin.get(`${adminBase}/${widget.id}/preview`).expect(200)]) {
+    assert.equal(response.body.data.showModelListPhotos, false);
+    assert.equal(response.body.data.models[0].imageUrl, photos[0].imageUrl);
+  }
+  await updateMode(legacyUpdate.revision, true).expect(200);
+  assert.equal((await client.get(base).expect(200)).body.data.showModelListPhotos, true);
   const device = { rateId: rate.id, condition: 'ideal', sim: 'esim' };
   const requestSelection = (choice) => ({ devices: [choice], items: [{ productId: parent, offerId: phone, quantity: 1 }] });
   for (const choice of [device, { ...device, colorId: 'wrong' }]) {

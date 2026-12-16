@@ -371,7 +371,8 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
           <div className="tic-field tic-field--model"><span>Модель</span>
             <StyledSelect ariaLabel="Модель" value={model} placeholder="Оберіть модель iPhone" searchable searchPlaceholder="Пошук моделі" showSelectedIcon
               options={models.map(({ id, name, imageUrl }) => ({
-                value: id, label: name, icon: imageUrl && <span className="tic-model-thumb"><TradeInProductImage imageUrl={imageUrl} alt="" /></span>
+                value: id, label: name,
+                icon: data.showModelListPhotos !== false && imageUrl && <span className="tic-model-thumb"><TradeInProductImage imageUrl={imageUrl} alt="" /></span>
               }))}
               onChange={(id) => { setModel(id); setDraft(blankDevice); }} />
           </div>
