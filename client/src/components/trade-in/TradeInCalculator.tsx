@@ -20,6 +20,10 @@ const stageFor: Record<Step, number> = {
 const blankDevice: { rateId: string; colorId?: string; condition: TradeInConditionChoice | ''; sim: TradeInSim | '' } = {
   rateId: '', colorId: undefined, condition: '', sim: ''
 };
+interface EvaluatedDevice {
+  selection: TradeInDeviceSelection;
+  selectedForSale: boolean;
+}
 interface CalculatorHistoryEntry {
   step: Step;
   accessoryPhoneId: string;
@@ -78,7 +82,7 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone,
           <small>Поточний вибір</small><span>{draftPhone.title}</span>
           {draftPhone.condition && <small>{draftPhone.condition}</small>}
         </div>}
-        {!devices.length && !draftPhone && <p>Оберіть iPhone для оцінки.</p>}
+        {!devices.length && !draftPhone && <p>{sale ? 'Оберіть iPhone для викупу.' : 'Оберіть iPhone для оцінки.'}</p>}
       </div>
       {!sale && <div className="tic-summary__group tic-summary__cart">
         <h3>Обираєте</h3>
@@ -179,7 +183,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
   const [mode, setMode] = useState<TradeInMode>('exchange');
   const [reachedStage, setReachedStage] = useState(0);
   const [history, setHistory] = useState<CalculatorHistoryEntry[]>([]);
-  const [devices, setDevices] = useState<TradeInDeviceSelection[]>([]);
+  const [devices, setDevices] = useState<EvaluatedDevice[]>([]);
   const [model, setModel] = useState('');
   const [draft, setDraft] = useState(blankDevice);
   const [editing, setEditing] = useState<number | null>(null);
@@ -217,22 +221,27 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
   const selectedPhonePhoto = currentModel?.imageUrl || selectedRate?.imageUrl;
   const selectedColor = currentModel?.colors.find(({ id }) => id === draft.colorId);
   const deviceReady = Boolean(selectedRate && (!currentModel?.colors.length || selectedColor));
-  const estimates = devices.flatMap((device) => {
+  const sale = mode === 'sale';
+  const estimates = devices.flatMap(({ selection: device, selectedForSale }, index) => {
     const rate = data.devices.find((item) => item.id === device.rateId);
     if (!rate) return [];
     const color = models.find(({ id }) => id === (rate.modelId ?? rate.model))?.colors.find(({ id }) => id === device.colorId)?.name;
-    return [{ ...device, model: rate.model, storageGb: rate.storageGb, color,
-      amount: device.condition === 'defects' ? rate.prices.defects : rate.prices[device.sim] }];
+    return [{
+      index, selectedForSale,
+      device: { ...device, model: rate.model, storageGb: rate.storageGb, color,
+        amount: device.condition === 'defects' ? rate.prices.defects : rate.prices[device.sim] }
+    }];
   });
-  const sale = mode === 'sale';
-  const shownDevices = quote?.devices || estimates;
+  const shownDevices = quote?.devices || estimates
+    .filter(({ selectedForSale }) => !sale || selectedForSale)
+    .map(({ device }) => device);
   const shownCart = sale ? [] : quote?.items || cart;
   const deviceTotal = shownDevices.reduce((sum, device) => sum + device.amount, 0);
   const itemTotal = shownCart.reduce((sum, { offer, quantity }) => sum + offer.price * quantity, 0);
   const credit = Math.max(0, deviceTotal - itemTotal);
   const due = Math.max(0, itemTotal - deviceTotal);
   const anyPhone = cart.some((item) => !item.forProductId);
-  const draftPhone: SummaryDraft | null = (step === 'device' || step === 'condition') && selectedRate && deviceReady ? {
+  const draftPhone: SummaryDraft | null = !sale && (step === 'device' || step === 'condition') && selectedRate && deviceReady ? {
     title: [selectedRate.model, tradeInStorage(selectedRate.storageGb), selectedColor?.name].filter(Boolean).join(' · '),
     condition: draft.condition ? (draft.condition === 'ideal' ? 'Ідеальний стан' : 'З дефектами') : '',
     amount: draft.condition && draft.sim ? selectedRate.prices[draft.condition === 'defects' ? 'defects' : draft.sim]
@@ -244,20 +253,29 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     ? summaryDevices.reduce((sum, device) => sum + device.amount, draftPhone.amount) : deviceTotal;
   const selection: TradeInSelection = {
     mode,
-    devices,
+    devices: devices.filter(({ selectedForSale }) => !sale || selectedForSale).map(({ selection }) => selection),
     items: sale ? [] : cart.map(({ offer, quantity, forProductId }) => ({ productId: offer.productId, offerId: offer.id, quantity, forProductId }))
   };
+  const hasSelectedDevices = selection.devices.length > 0;
   const chosenStore = data.stores.find((store) => store.id === contact.storeId);
   const stage = stageFor[step];
   const stages = ['Ваші iPhone', 'Оцінка стану', sale ? 'Викуп' : 'Покупка', 'Заявка'];
-  const availableStages = [true, devices.length > 0 || deviceReady, devices.length > 0, Boolean(quote) && (sale || anyPhone) && devices.length > 0];
+  const availableStages = [true, devices.length > 0 || deviceReady, hasSelectedDevices, Boolean(quote) && (sale || anyPhone) && hasSelectedDevices];
 
   function changeMode(next: TradeInMode) {
     if (mode === next) return;
     setMode(next);
+    if (next === 'sale' && devices.length === 1) setDevices([{ ...devices[0], selectedForSale: true }]);
     setQuote(null);
     setHistory((previous) => previous.filter((entry) => stageFor[entry.step] < 2));
     setReachedStage(1);
+    idempotency.current = '';
+  }
+
+  function selectForSale(index: number, selectedForSale: boolean) {
+    setDevices((previous) => previous.map((entry, i) => i === index ? { ...entry, selectedForSale } : entry));
+    setQuote(null);
+    setError('');
     idempotency.current = '';
   }
 
@@ -297,7 +315,11 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
 
   function goBack() {
     let previousIndex = history.length - 1;
-    while (!availableStages[3] && history[previousIndex]?.step === 'checkout') previousIndex -= 1;
+    while (previousIndex >= 0) {
+      const previousStage = stageFor[history[previousIndex].step];
+      if (previousStage < 2 || availableStages[previousStage]) break;
+      previousIndex -= 1;
+    }
     const previous = history[previousIndex];
     if (!previous || busy) return;
     setHistory(history.slice(0, previousIndex));
@@ -339,7 +361,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
   }
 
   function editDevice(index: number | null) {
-    const saved = index === null ? null : devices[index];
+    const saved = index === null ? null : devices[index]?.selection;
     setEditing(index);
     setDraft(saved || blankDevice);
     const rate = saved && data.devices.find((item) => item.id === saved.rateId);
@@ -351,11 +373,39 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     if (!selectedRate || !deviceReady || !draft.condition || !draft.sim) return;
     const choice = { rateId: selectedRate.id, condition: draft.condition, sim: draft.sim, colorId: selectedColor?.id };
     const index = editing ?? devices.length;
-    setDevices(editing === null ? [...devices, choice] : devices.map((item, index) => index === editing ? choice : item));
+    setDevices(editing === null
+      ? [...devices, { selection: choice, selectedForSale: sale && devices.length === 0 }]
+      : devices.map((entry, i) => i === editing ? { ...entry, selection: choice } : entry));
     setEditing(index);
     setQuote(null);
     idempotency.current = '';
     go('estimate', accessoryPhoneId, { draft: choice, editing: index, model });
+  }
+
+  function removeDevice(index: number) {
+    const next = devices.filter((_, i) => i !== index);
+    setDevices(next);
+    setQuote(null);
+    idempotency.current = '';
+    if (!next.length) {
+      setHistory([]);
+      setReachedStage(0);
+      setEditing(null);
+      setDraft(blankDevice);
+      setModel('');
+      setStep('device');
+      return;
+    }
+    if (editing === index) {
+      setDraft(blankDevice);
+      setModel('');
+    }
+    const afterRemoval = (savedIndex: number | null) => savedIndex === index ? null
+      : savedIndex !== null && savedIndex > index ? savedIndex - 1 : savedIndex;
+    setEditing(afterRemoval);
+    setHistory((entries) => entries.map((entry) => !entry.savedDevice ? entry : {
+      ...entry, savedDevice: { ...entry.savedDevice, editing: afterRemoval(entry.savedDevice.editing) }
+    }));
   }
 
   async function verifySelection() {
@@ -483,54 +533,41 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       action = next(saveDevice, !draft.condition || !draft.sim);
       break;
     case 'estimate':
-      content = <><section className="tic-panel">
-        <h2>Пристрої, які здаєте</h2>
-        <ul className="tic-lines">{estimates.map((device, index) => <li key={index}>
-          <div><strong>{device.model}</strong><small>{[tradeInStorage(device.storageGb), device.color,
-            device.condition === 'ideal' ? 'Ідеальний стан' : 'З дефектами'].filter(Boolean).join(' · ')}</small></div>
-          <b>{tradeInMoney(device.amount)}</b>
-          <button className="tic-button tic-button--small" type="button" onClick={() => editDevice(index)}>Змінити</button>
-          <button className="tic-button tic-button--small" type="button" aria-label={`Прибрати ${device.model}`} onClick={() => {
-            const next = devices.filter((_, i) => i !== index);
-            setDevices(next);
-            setQuote(null);
-            idempotency.current = '';
-            if (!next.length) {
-              setHistory([]);
-              setReachedStage(0);
-              setEditing(null);
-              setDraft(blankDevice);
-              setModel('');
-              setStep('device');
-            } else {
-              if (editing === index) {
-                setDraft(blankDevice);
-                setModel('');
-              }
-              const afterRemoval = (savedIndex: number | null) => savedIndex === index ? null
-                : savedIndex !== null && savedIndex > index ? savedIndex - 1 : savedIndex;
-              setEditing(afterRemoval);
-              setHistory((entries) => entries.map((entry) => !entry.savedDevice ? entry : {
-                ...entry, savedDevice: { ...entry.savedDevice, editing: afterRemoval(entry.savedDevice.editing) }
-              }));
-            }
-          }}>×</button>
-        </li>)}</ul>
-        <button className="tic-button" type="button" disabled={devices.length >= 10} onClick={() => editDevice(null)}>Додати iPhone</button>
-      </section>
-      <section className="tic-panel">
-        <fieldset className="tic-options tic-options--choices"><legend>Як хочете здати iPhone?</legend>
-          <label className="tic-option">
-            <input type="radio" name="tic-mode" checked={!sale} onChange={() => changeMode('exchange')} />
-            <span>Обміняти на смартфон<small>Використайте оцінку для покупки.</small></span>
-          </label>
-          <label className="tic-option">
-            <input type="radio" name="tic-mode" checked={sale} onChange={() => changeMode('sale')} />
-            <span>Продати як б/в<small>Оформіть викуп оцінених iPhone без покупки.</small></span>
-          </label>
-        </fieldset>
-      </section></>;
-      action = next(() => go(sale || anyPhone ? 'review' : 'catalog'), !devices.length);
+      content = <>
+        <section className="tic-panel">
+          <fieldset className="tic-options tic-options--choices"><legend>Як хочете здати iPhone?</legend>
+            <label className="tic-option">
+              <input type="radio" name="tic-mode" checked={!sale} onChange={() => changeMode('exchange')} />
+              <span>Обміняти на смартфон<small>Використайте оцінку для покупки.</small></span>
+            </label>
+            <label className="tic-option">
+              <input type="radio" name="tic-mode" checked={sale} onChange={() => changeMode('sale')} />
+              <span>Продати як б/в<small>Оформіть викуп без покупки.</small></span>
+            </label>
+          </fieldset>
+        </section>
+        <section className="tic-panel">
+          <h2>{sale ? 'Телефони для викупу' : 'Пристрої, які здаєте'}</h2>
+          {sale && <p className="tic-muted">Відмітьте iPhone, які хочете продати.</p>}
+          <ul className="tic-lines">{estimates.map(({ device, index, selectedForSale }) => {
+            const details = <span><strong>{device.model}</strong><small>{[tradeInStorage(device.storageGb), device.color,
+              device.condition === 'ideal' ? 'Ідеальний стан' : 'З дефектами',
+              sale && (device.sim === 'esim' ? 'Лише eSIM' : 'Фізична SIM')].filter(Boolean).join(' · ')}</small></span>;
+            return <li key={index}>
+              {sale ? <label className="tic-sale-phone">
+                <input type="checkbox" checked={selectedForSale} onChange={(event) => selectForSale(index, event.target.checked)} />
+                {details}
+              </label> : details}
+              <b>{tradeInMoney(device.amount)}</b>
+              <button className="tic-button tic-button--small" type="button" onClick={() => editDevice(index)}>Змінити</button>
+              <button className="tic-button tic-button--small" type="button" aria-label={`Прибрати ${device.model}`}
+                onClick={() => removeDevice(index)}>×</button>
+            </li>;
+          })}</ul>
+          <button className="tic-button" type="button" disabled={devices.length >= 10} onClick={() => editDevice(null)}>Додати iPhone</button>
+        </section>
+      </>;
+      action = next(() => go(sale || anyPhone ? 'review' : 'catalog'), !hasSelectedDevices);
       break;
     case 'catalog':
       content = <TradeInCatalog products={data.products} filters={filters} setFilters={setFilters} credit={credit}
@@ -554,7 +591,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     case 'review':
       content = <>
         <section className="tic-panel tic-review">
-          <div className="tic-review-head"><h2>Здаєте {devices.length} iPhone</h2>
+          <div className="tic-review-head"><h2>Здаєте {shownDevices.length} iPhone</h2>
             <button className="tic-button tic-button--small" type="button" onClick={() => go('estimate')}>Змінити пристрої</button></div>
           <ul className="tic-lines">{shownDevices.map((device, index) => <li key={index}>
             <span>{[device.model, tradeInStorage(device.storageGb), device.color].filter(Boolean).join(' · ')}</span>
@@ -586,7 +623,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
         </section>}
         {!sale && credit > 0 && <p className="tic-notice">Залишок {tradeInMoney(credit)} можна використати на інші товари. Грошима різницю не повертаємо.</p>}
       </>;
-      action = next(() => void verifySelection(), (!sale && !anyPhone) || !devices.length);
+      action = next(() => void verifySelection(), (!sale && !anyPhone) || !hasSelectedDevices);
       break;
     case 'checkout':
       content = <Checkout stores={data.stores} contact={contact} change={setContact} submit={(event) => void sendApplication(event)}
