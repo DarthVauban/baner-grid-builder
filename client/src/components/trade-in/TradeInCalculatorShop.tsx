@@ -37,15 +37,14 @@ export const defaultShopFilters: ShopFilters = {
   search: '', brand: '', storage: '', order: 'popular', min: '', max: ''
 };
 
-export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready, intro, summary }: {
+export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready, header }: {
   products: TradeInProductGroup[];
   filters: ShopFilters;
   setFilters: (filters: ShopFilters) => void;
   credit: number;
   onAdd: (offer: TradeInOffer) => void;
   ready: boolean;
-  intro: ReactNode;
-  summary: ReactNode;
+  header: ReactNode;
 }) {
   const [limit, setLimit] = useState(12);
   const brands = [...new Set(products.map((product) => product.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'uk'));
@@ -110,11 +109,9 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
       </details>
   </section>;
   return <>
-    <div className="tic-layout">
-      <div>{intro}{filterPanel}</div>
-      {summary}
-    </div>
+    {header}
     <div className="tic-content">
+      {filterPanel}
       {results.length ? <div className="tic-product-grid">
         {results.slice(0, limit).map((group) =>
           <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} />
