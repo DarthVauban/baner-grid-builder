@@ -24,6 +24,9 @@ const unavailableOffer = {
 const duplicateCombination = { ...offer, id: 'variant-other-sku', sku: 'IP16-128-OTHER', price: 2399900 };
 const accessory = { ...offer, id: 'cover-offer', productId: 'cover', title: 'Чохол з каталогу', sku: 'COVER-16',
   storageGb: null, color: null, price: 79900 };
+const accessories = [accessory, ...['Зарядний пристрій', 'Кабель', 'Захисне скло'].map((title, index) => ({
+  ...accessory, id: `accessory-offer-${index}`, productId: `accessory-${index}`, title, sku: `ACCESSORY-${index}`
+}))].map((item) => ({ id: item.productId, title: item.title, offers: [item] }));
 const products = [
   { id: offer.productId, title: 'iPhone 16', brand: 'Apple', popularity: 1, offers: [alternateOffer, duplicateCombination, offer, unavailableOffer] },
   ...['15', '14', '13'].map((model) => ({ id: `phone-${model}`, title: `iPhone ${model}`, brand: 'Apple', popularity: 0,
@@ -100,9 +103,7 @@ for (const mobile of [false, true]) {
         products,
         stores: [store], storeUrl: storefront, catalogReady: true
       } } }));
-      await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: [
-        { id: accessory.productId, title: accessory.title, offers: [accessory] }
-      ] } }));
+      await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: accessories } }));
       await page.route(api + '/quote', (route) => {
         expect(route.request().postDataJSON().devices).toEqual([
           { rateId: device.rateId, condition: device.condition, sim: device.sim, colorId: device.colorId }
@@ -265,10 +266,38 @@ for (const mobile of [false, true]) {
       await expect(card.getByText(/Доплата 4\s999/)).toBeVisible();
       await expect(frame.getByRole('heading', { name: 'Оберіть смартфон' })).toBeVisible();
       await addButton.click();
-      await frame.getByRole('heading', { name: 'Додайте аксесуари' }).waitFor();
+      await expect(frame.getByRole('heading', { name: 'Додайте аксесуари' })).toBeVisible();
       const accessoryCard = frame.getByRole('article', { name: accessory.title });
       await expect(accessoryCard.getByText(`Арт. ${accessory.sku}`)).toBeVisible();
       await expect(accessoryCard.getByRole('button', { name: 'Додати аксесуар' })).toBeEnabled();
+      await expect(cards).toHaveCount(accessories.length);
+      const accessorySummary = frame.getByRole('complementary', { name: 'Ваш обмін' });
+      const disclosure = accessorySummary.locator('details');
+      await expect(disclosure).toHaveJSProperty('open', false);
+      await expect(accessorySummary.getByText(/4\s999 ₴/)).toBeVisible();
+      await expect(accessorySummary.getByText(offer.title, { exact: true })).toBeHidden();
+      const accessoryRow = await cards.evaluateAll((items) => {
+        const first = items[0].getBoundingClientRect();
+        const row = items.map((item) => item.getBoundingClientRect()).filter((item) => item.top === first.top);
+        return { size: row.length, left: first.left, right: row[row.length - 1].right };
+      });
+      expect(accessoryRow.size).toBe(mobile ? 2 : 4);
+      expect(Math.abs(accessoryRow.left - main.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(accessoryRow.right - main.right)).toBeLessThanOrEqual(1);
+      const introText = frame.getByText('Товари з каталогу магазину. Цей крок можна пропустити.');
+      const [introBounds, cardBounds, summaryBounds] = await Promise.all([
+        introText.boundingBox(), accessoryCard.boundingBox(), accessorySummary.boundingBox()
+      ]);
+      const gap = cardBounds!.y - (introBounds!.y + introBounds!.height);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThanOrEqual(mobile ? 130 : 36);
+      expect(summaryBounds!.height).toBeLessThan(100);
+      const toggle = disclosure.locator('summary');
+      await toggle.click();
+      await expect(disclosure).toHaveJSProperty('open', true);
+      await expect(accessorySummary.getByText(offer.title, { exact: true })).toBeVisible();
+      await toggle.click();
+      await expect(disclosure).toHaveJSProperty('open', false);
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(frame.getByRole('heading', { name: 'Додайте ще смартфон' })).toBeVisible();
       await frame.getByRole('button', { name: 'До підсумку' }).click();

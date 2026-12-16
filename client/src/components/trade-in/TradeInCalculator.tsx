@@ -31,16 +31,20 @@ function phoneHasValidFormat(value: string) {
   return /^(?:\+?38)?0\d{9}$/.test(value.replace(/[\s().-]/g, ''));
 }
 
-function CartSummary({ devices, cart, estimate, maximum = null }: {
+function CartSummary({ devices, cart, estimate, maximum = null, compact = false }: {
   devices: TradeInEstimatedDevice[];
   cart: TradeInCartLine[];
   estimate: number;
   maximum?: number | null;
+  compact?: boolean;
 }) {
   const total = cart.reduce((sum, item) => sum + item.offer.price * item.quantity, 0);
   const due = Math.max(total - estimate, 0);
-  return <aside className="tic-summary" aria-label="Ваш обмін">
-    <h2><Icon name="tradeIn" size={22} /> Ваш обмін</h2>
+  const label = cart.length ? (due > 0 ? 'Доплата в магазині' : 'Залишок оцінки')
+    : maximum === null ? 'Попередня оцінка' : 'Максимальна попередня оцінка';
+  const amount = cart.length ? tradeInMoney(due || Math.max(estimate - total, 0))
+    : maximum !== null ? `до ${tradeInMoney(maximum)}` : devices.length ? tradeInMoney(estimate) : '—';
+  const lines = <>
     <p className="tic-summary__label">Здаєте</p>
     {devices.length ? <ul>{devices.map((device, index) => <li key={index}>
       <span>{device.model} · {tradeInStorage(device.storageGb)}{device.color && ` · ${device.color}`}</span><strong>{tradeInMoney(device.amount)}</strong>
@@ -51,13 +55,23 @@ function CartSummary({ devices, cart, estimate, maximum = null }: {
         <span>{offer.title}{quantity > 1 && ` × ${quantity}`}</span><strong>{tradeInMoney(offer.price * quantity)}</strong>
       </li>)}</ul>
     </>}
-    <div className="tic-summary__total">
-      <p>{cart.length ? (due > 0 ? 'Доплата в магазині' : 'Залишок оцінки')
-        : maximum === null ? 'Попередня оцінка' : 'Максимальна попередня оцінка'}</p>
-      <strong>{cart.length ? tradeInMoney(due || Math.max(estimate - total, 0))
-        : maximum !== null ? `до ${tradeInMoney(maximum)}` : devices.length ? tradeInMoney(estimate) : '—'}</strong>
-    </div>
-    <p className="tic-summary__note">Остаточну оцінку підтвердимо після огляду в магазині.</p>
+  </>;
+  const note = <p className="tic-summary__note">Остаточну оцінку підтвердимо після огляду в магазині.</p>;
+
+  return <aside className={`tic-summary${compact ? ' tic-summary--compact' : ''}`} aria-label="Ваш обмін">
+    {compact ? <details>
+      <summary className="tic-summary__toggle">
+        <span className="tic-summary__title"><Icon name="tradeIn" size={20} /> Ваш обмін</span>
+        <span className="tic-summary__amount" aria-live="polite"><span>{label}</span><strong>{amount}</strong></span>
+        <Icon name="chevronRight" size={18} />
+      </summary>
+      <div className="tic-summary__details">{lines}{note}</div>
+    </details> : <>
+      <h2><Icon name="tradeIn" size={22} /> Ваш обмін</h2>
+      {lines}
+      <div className="tic-summary__total"><p>{label}</p><strong>{amount}</strong></div>
+      {note}
+    </>}
   </aside>;
 }
 
@@ -329,7 +343,8 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     <h1 ref={heading} tabIndex={-1}>{titles[step][0]}</h1>
     {titles[step][1] && <p className="tic-intro">{titles[step][1]}</p>}
   </>;
-  const summary = step !== 'success' && <CartSummary devices={shownDevices} cart={shownCart} estimate={deviceTotal} maximum={maximum} />;
+  const summary = step !== 'success' && <CartSummary devices={shownDevices} cart={shownCart} estimate={deviceTotal} maximum={maximum} compact={shop} />;
+  const shopHeader = <div className="tic-layout tic-shop-header"><div>{intro}</div>{summary}</div>;
 
   let content: ReactNode;
   let action: ReactNode;
@@ -426,12 +441,12 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       break;
     case 'catalog':
       content = <TradeInCatalog products={data.products} filters={filters} setFilters={setFilters} credit={credit}
-        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} intro={intro} summary={summary} />;
+        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} header={shopHeader} />;
       action = anyPhone ? primary('До підсумку', () => go('review')) : null;
       break;
     case 'accessories':
       content = <>
-        <div className="tic-layout"><div>{intro}</div>{summary}</div>
+        {shopHeader}
         <div className="tic-content">
           {accessories.isPending && <p role="status">Завантажуємо аксесуари…</p>}
           {accessories.error && <div className="tic-panel">
@@ -439,9 +454,9 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
             <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
           </div>}
           {accessories.data?.length === 0 && <p>Наразі немає доступних аксесуарів.</p>}
-          <div className="tic-product-grid">{accessories.data?.map((group) =>
+          {accessories.data && accessories.data.length > 0 && <div className="tic-product-grid">{accessories.data.map((group) =>
             <TradeInProductCard key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
-          )}</div>
+          )}</div>}
         </div>
       </>;
       action = primary('Переглянути обмін', () => go('review'));
@@ -518,11 +533,11 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
           {shop ? content : <div className="tic-content">{content}</div>}
           {error && step !== 'checkout' && <p className="tic-error" role="alert">{error}</p>}
           {(history.length > 0 || action) && step !== 'success' && <footer className={`tic-actions${action ? '' : ' tic-actions--summary'}`}>
-            <p className="tic-actions__estimate" aria-live="polite">
+            {!shop && <p className="tic-actions__estimate" aria-live="polite">
               <span>{shownCart.length ? (due > 0 ? 'Доплата' : 'Залишок оцінки') : 'Попередня оцінка'}</span>
               <strong>{shownCart.length ? tradeInMoney(due || credit)
                 : maximum !== null ? `до ${tradeInMoney(maximum)}` : devices.length ? tradeInMoney(deviceTotal) : '—'}</strong>
-            </p>
+            </p>}
             {action}
           </footer>}
         </div>
