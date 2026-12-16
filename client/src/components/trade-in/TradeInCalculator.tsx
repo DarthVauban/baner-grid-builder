@@ -9,7 +9,7 @@ import type {
 import { Icon } from '../Icon';
 import { StyledSelect } from '../StyledSelect';
 import {
-  defaultShopFilters, TradeInCatalog, TradeInProductCard, TradeInProductImage, tradeInMoney, tradeInStorage
+  defaultShopFilters, TradeInCatalog, TradeInProductImage, TradeInProductPages, tradeInMoney, tradeInStorage
 } from './TradeInCalculatorShop';
 
 type Step = 'device' | 'condition' | 'estimate' | 'catalog' | 'accessories' | 'review' | 'checkout' | 'success';
@@ -38,7 +38,7 @@ interface SummaryDraft {
   maximum: boolean;
 }
 
-function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone, addingDisabled }: {
+function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone, addingDisabled, nextAction }: {
   devices: TradeInEstimatedDevice[];
   cart: TradeInCartLine[];
   estimate: number;
@@ -46,6 +46,7 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone,
   draftPhone: SummaryDraft | null;
   addPhone?: () => void;
   addingDisabled: boolean;
+  nextAction?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
@@ -75,9 +76,9 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone,
         </div>}
         {!devices.length && !draftPhone && <p>Оберіть iPhone для оцінки.</p>}
       </div>
-      <div className="tic-summary__group">
+      <div className="tic-summary__group tic-summary__cart">
         <h3>Обираєте</h3>
-        {cart.length ? <ul className="tic-summary__items">{cart.map(({ offer, quantity, forProductId }) => <li key={`${forProductId}:${offer.id}`}>
+        {cart.length ? <ul className="tic-summary__items" aria-label="Обрані товари" tabIndex={0}>{cart.map(({ offer, quantity, forProductId }) => <li key={`${forProductId}:${offer.id}`}>
           <span>{offer.title}{quantity > 1 && ` × ${quantity}`}</span>
           <span className="tic-summary__price">{tradeInMoney(offer.price * quantity)}</span>
         </li>)}</ul> : <p>Товари ще не обрано.</p>}
@@ -89,10 +90,11 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone,
     </div>
     <p className="tic-summary__amount" aria-live="polite"><span>{label}</span><strong>{amount}</strong></p>
     <p className="tic-summary__note">Остаточну оцінку підтвердимо після огляду в магазині.</p>
-    {addPhone && <div className="tic-summary__footer">
-      <button className="tic-summary__add-phone" type="button" onClick={addPhone} disabled={addingDisabled}>
+    {(addPhone || nextAction) && <div className="tic-summary__footer">
+      {addPhone && <button className="tic-summary__add-phone" type="button" onClick={addPhone} disabled={addingDisabled}>
         <span className="tic-summary__icon"><Icon name="add" size={16} /></span>Здати ще один телефон
-      </button>
+      </button>}
+      {nextAction}
     </div>}
   </aside>;
 }
@@ -170,6 +172,7 @@ export function TradeInCalculator({ widgetId, preview, embedded = false, onStepC
 function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: CalculatorProps & { data: TradeInCalculatorData }) {
   const api = tradeInCalculatorApi(widgetId, preview);
   const [step, setStep] = useState<Step>('device');
+  const [reachedStage, setReachedStage] = useState(0);
   const [history, setHistory] = useState<CalculatorHistoryEntry[]>([]);
   const [devices, setDevices] = useState<TradeInDeviceSelection[]>([]);
   const [model, setModel] = useState('');
@@ -238,18 +241,45 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     items: cart.map(({ offer, quantity, forProductId }) => ({ productId: offer.productId, offerId: offer.id, quantity, forProductId }))
   };
   const chosenStore = data.stores.find((store) => store.id === contact.storeId);
+  const stage = stageFor[step];
+  const availableStages = [true, devices.length > 0 || deviceReady, devices.length > 0, Boolean(quote) && anyPhone && devices.length > 0];
 
   function go(next: Step, nextAccessoryPhoneId = accessoryPhoneId, savedDevice?: CalculatorHistoryEntry['savedDevice']) {
     setError('');
     if (next !== step) setHistory((previous) => [...previous, { step, accessoryPhoneId, savedDevice }]);
     setAccessoryPhoneId(nextAccessoryPhoneId);
+    setReachedStage((previous) => Math.max(previous, stageFor[next]));
     setStep(next);
   }
 
+  function goToStage(index: number) {
+    if (index === stage || busy || index > reachedStage || !availableStages[index]) return;
+    switch (index) {
+      case 0:
+        if (!model && devices.length) editDevice(devices.length - 1);
+        else go('device');
+        break;
+      case 1: go(devices.length ? 'estimate' : 'condition'); break;
+      case 2: {
+        const lastPurchase = [...history].reverse().find((entry) => stageFor[entry.step] === 2);
+        if (lastPurchase?.step === 'accessories' && cart.some(({ offer, forProductId }) =>
+          !forProductId && offer.productId === lastPurchase.accessoryPhoneId)) {
+          go('accessories', lastPurchase.accessoryPhoneId);
+        } else {
+          go(lastPurchase?.step === 'catalog' || !anyPhone ? 'catalog' : 'review');
+        }
+        break;
+      }
+      case 3: go('checkout'); break;
+    }
+  }
+
   function goBack() {
-    const previous = history.at(-1);
+    let previousIndex = history.length - 1;
+    while (!availableStages[3] && history[previousIndex]?.step === 'checkout') previousIndex -= 1;
+    const previous = history[previousIndex];
     if (!previous || busy) return;
-    setHistory(history.slice(0, -1));
+    setHistory(history.slice(0, previousIndex));
     setError('');
     setAccessoryPhoneId(previous.accessoryPhoneId);
     if (previous.savedDevice) {
@@ -444,11 +474,16 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
             idempotency.current = '';
             if (!next.length) {
               setHistory([]);
+              setReachedStage(0);
               setEditing(null);
               setDraft(blankDevice);
               setModel('');
               setStep('device');
             } else {
+              if (editing === index) {
+                setDraft(blankDevice);
+                setModel('');
+              }
               const afterRemoval = (savedIndex: number | null) => savedIndex === index ? null
                 : savedIndex !== null && savedIndex > index ? savedIndex - 1 : savedIndex;
               setEditing(afterRemoval);
@@ -464,8 +499,8 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       break;
     case 'catalog':
       content = <TradeInCatalog products={data.products} filters={filters} setFilters={setFilters} credit={credit}
-        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} />;
-      action = anyPhone ? primary('До підсумку', () => go('review')) : null;
+        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} onPageChange={onStepChange} />;
+      action = primary('До підсумку', () => go('review'), !anyPhone || !devices.length);
       break;
     case 'accessories':
       content = <>
@@ -475,9 +510,9 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
           <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
         </div>}
         {accessories.data?.length === 0 && <p>Наразі немає доступних аксесуарів.</p>}
-        {accessories.data && accessories.data.length > 0 && <div className="tic-product-grid">{accessories.data.map((group) =>
-          <TradeInProductCard key={group.id} group={group} accessory credit={credit} onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />
-        )}</div>}
+        {accessories.data && accessories.data.length > 0 && <TradeInProductPages key={accessoryPhoneId}
+          products={accessories.data} accessory credit={credit} onPageChange={onStepChange}
+          onAdd={(offer) => addOffer(offer, accessoryPhoneId)} />}
       </>;
       action = primary('Переглянути обмін', () => go('review'));
       break;
@@ -538,7 +573,6 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       </section>;
       break;
   }
-  const stage = stageFor[step];
   const showAddPhone = devices.length > 0 && (step === 'estimate' || stage === 2);
   return <div className={`tic${embedded ? ' tic--embedded' : ''}`}>
     {!embedded && <header className="tic-header">
@@ -547,13 +581,18 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     </header>}
     <main className="tic-main">
       {step !== 'success' && <ol className="tic-progress" aria-label="Кроки обміну">
-        {stages.map((label, index) => <li key={label} data-complete={index < stage} aria-current={index === stage ? 'step' : undefined}>
-          <span aria-hidden="true">{index < stage ? '✓' : index + 1}</span>{label}
-        </li>)}
+        {stages.map((label, index) => {
+          const complete = index !== stage && index < reachedStage && availableStages[index];
+          return <li key={label} data-complete={complete} aria-current={index === stage ? 'step' : undefined}>
+            <button type="button" className="tic-progress__step" disabled={busy || index === stage || index > reachedStage || !availableStages[index]}
+              onClick={() => goToStage(index)}><span aria-hidden="true">{complete ? '✓' : index + 1}</span>{label}</button>
+          </li>;
+        })}
       </ol>}
       <div className="tic-layout">
         <CartSummary devices={summaryDevices} cart={shownCart} estimate={summaryEstimate} itemTotal={itemTotal} draftPhone={draftPhone}
-          addPhone={showAddPhone ? () => editDevice(null) : undefined} addingDisabled={busy || devices.length >= 10} />
+          addPhone={showAddPhone ? () => editDevice(null) : undefined} addingDisabled={busy || devices.length >= 10}
+          nextAction={stage === 2 ? action : undefined} />
         <div className="tic-work">
           <header className="tic-work__header">
             <div><h1 ref={heading} tabIndex={-1}>{titles[step][0]}</h1>

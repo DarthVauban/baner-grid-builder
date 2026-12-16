@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { TradeInCatalogOffer, TradeInOffer, TradeInProductGroup } from '../../types/trade-in-calculator';
 import { Icon } from '../Icon';
 import { StyledSelect } from '../StyledSelect';
@@ -37,15 +37,15 @@ export const defaultShopFilters: ShopFilters = {
   search: '', brand: '', storage: '', order: 'popular', min: '', max: ''
 };
 
-export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready }: {
+export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready, onPageChange }: {
   products: TradeInProductGroup[];
   filters: ShopFilters;
   setFilters: (filters: ShopFilters) => void;
   credit: number;
   onAdd: (offer: TradeInOffer) => void;
   ready: boolean;
+  onPageChange?: () => void;
 }) {
-  const [limit, setLimit] = useState(12);
   const brands = [...new Set(products.map((product) => product.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'uk'));
   const sizes = [...new Set(products.flatMap((product) => product.offers.map((offer) => offer.storageGb).filter((value) => value !== null)))].sort((a, b) => a - b);
   const terms = filters.search.toLocaleLowerCase('uk').trim().split(/\s+/).filter(Boolean);
@@ -66,14 +66,7 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
     if (filters.order === 'newest') return (b.createdAt || '').localeCompare(a.createdAt || '');
     return b.popularity - a.popularity || a.title.localeCompare(b.title, 'uk');
   });
-  const change = (patch: Partial<ShopFilters>) => {
-    setFilters({ ...filters, ...patch });
-    setLimit(12);
-  };
-  const reset = () => {
-    setFilters(defaultShopFilters);
-    setLimit(12);
-  };
+  const change = (patch: Partial<ShopFilters>) => setFilters({ ...filters, ...patch });
   return <>
     <section className="tic-panel tic-filters" aria-label="Фільтри каталогу">
       <div className="tic-filters__top">
@@ -108,16 +101,61 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
         </div>
       </details>
     </section>
-    {results.length ? <div className="tic-product-grid">
-      {results.slice(0, limit).map((group) =>
-        <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} />
-      )}
-    </div> : <div className="tic-panel tic-empty">
+    {results.length ? <TradeInProductPages key={JSON.stringify(filters)} products={results} credit={credit}
+      onAdd={onAdd} onPageChange={onPageChange} /> : <div className="tic-panel tic-empty">
       <h2>{ready ? 'Нічого не знайдено' : 'Каталог тимчасово недоступний'}</h2>
       <p>{ready ? 'Спробуйте іншу модель або змініть фільтри.' : 'Спробуйте повернутися до вибору трохи пізніше.'}</p>
-      {ready && <button className="tic-button" type="button" onClick={reset}>Скинути фільтри</button>}
+      {ready && <button className="tic-button" type="button" onClick={() => setFilters(defaultShopFilters)}>Скинути фільтри</button>}
     </div>}
-    {limit < results.length && <button className="tic-button tic-shop-more" type="button" onClick={() => setLimit(limit + 12)}>Показати ще</button>}
+  </>;
+}
+
+export function TradeInProductPages({ products, credit, onAdd, onPageChange, accessory = false }: {
+  products: TradeInProductGroup[];
+  credit: number;
+  onAdd: (offer: TradeInOffer) => void;
+  onPageChange?: () => void;
+  accessory?: boolean;
+}) {
+  const grid = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const [columns, setColumns] = useState(2);
+  const [page, setPage] = useState(0);
+  const pageSize = 5 * columns;
+  const lastPage = Math.max(0, Math.ceil(products.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+
+  useLayoutEffect(() => {
+    const node = grid.current;
+    if (!node) return;
+    const measure = () => setColumns(Number(getComputedStyle(node).getPropertyValue('--tic-product-columns')) || 2);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  function showPage(next: number) {
+    setPage(next);
+    grid.current?.focus({ preventScroll: true });
+    if (onPageChange) onPageChange();
+    else grid.current?.scrollIntoView?.({ block: 'start' });
+  }
+
+  return <>
+    <div className="tic-product-grid" id={id} ref={grid} tabIndex={-1} role="region"
+      aria-label={accessory ? 'Товари з каталогу аксесуарів' : 'Товари з каталогу смартфонів'}>
+      {products.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((group) =>
+        <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} accessory={accessory} />
+      )}
+    </div>
+    {lastPage > 0 && <div className="tic-shop-pages">
+      {currentPage > 0 && <button className="tic-button" type="button" aria-controls={id}
+        onClick={() => showPage(currentPage - 1)}>Попередні товари</button>}
+      {currentPage < lastPage && <button className="tic-button" type="button" aria-controls={id}
+        onClick={() => showPage(currentPage + 1)}>Завантажити ще</button>}
+    </div>}
   </>;
 }
 

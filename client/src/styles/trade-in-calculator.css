@@ -73,11 +73,16 @@ body:has(#trade-in-calculator-root) {
   box-shadow: var(--shadow-panel);
 }
 .tic .tic-progress { margin-bottom: 1.25rem; }
-.tic-progress li { display: flex; align-items: center; gap: .65rem; padding: .5rem .65rem; border-radius: 9px; font-size: .88rem; }
-.tic-progress li > span { display: grid; width: 30px; height: 30px; place-items: center; background: var(--canvas); border-radius: 7px; flex: none; }
+.tic-progress li { min-width: 0; border-radius: 9px; font-size: .88rem; }
+.tic-progress .tic-progress__step {
+  display: flex; align-items: center; gap: .65rem; width: 100%; height: 100%; min-height: 44px; padding: .5rem .65rem;
+  text-align: start; color: inherit; background: transparent; border: 0; border-radius: inherit;
+  transition: background-color var(--hover-transition);
+}
+.tic-progress__step > span { display: grid; width: 30px; height: 30px; place-items: center; background: var(--canvas); border-radius: 7px; flex: none; }
 .tic-progress li[aria-current] { font-weight: 800; color: var(--surface); background: var(--ink); }
-.tic-progress li[aria-current] > span { background: var(--yellow); color: var(--ink); }
-.tic-progress li[data-complete=true] > span { background: var(--ink); color: var(--surface); }
+.tic-progress li[aria-current] .tic-progress__step > span { background: var(--yellow); color: var(--ink); }
+.tic-progress li[data-complete=true] .tic-progress__step > span { background: var(--ink); color: var(--surface); }
 .tic-layout {
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(245px, 24%, 312px);
   grid-template-areas: "work summary"; align-items: start; gap: 1.35rem;
@@ -176,9 +181,12 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
 .tic-option small, .tic-lines small { display: block; }
 
 .tic-summary {
-  grid-area: summary; position: sticky; top: 1rem; min-width: 0; display: grid; gap: .9rem;
+  grid-area: summary; position: sticky; top: calc(var(--tic-viewport-top, 0px) + 1rem);
+  min-width: 0; display: flex; flex-direction: column; gap: .9rem;
+  max-block-size: min(44rem, max(20rem, calc(var(--tic-viewport-height, 100dvh) - 2rem)));
   padding: 1.05rem; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-panel);
 }
+.tic-summary > :not(.tic-summary__body) { flex-shrink: 0; }
 .tic-summary__head, .tic-summary__head h2 { display: flex; align-items: center; gap: .55rem; }
 .tic-summary__head { justify-content: space-between; }
 .tic-summary__head h2 { font-size: 1.05rem; }
@@ -197,23 +205,28 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
 .tic-summary__amount > span { padding-inline-end: 1rem; }
 .tic-summary__amount strong { color: var(--yellow); font-size: clamp(1.5rem, 2.7vw, 2.2rem); line-height: 1.18; overflow-wrap: anywhere; }
 .tic-summary__toggle { display: none; }
-.tic-summary__body { display: grid; gap: .85rem; }
+.tic-summary__body { display: flex; flex-direction: column; gap: .85rem; min-block-size: 0; overflow-y: auto; }
 .tic-summary__group { display: grid; gap: .42rem; min-width: 0; font-size: .83rem; overflow-wrap: anywhere; }
 .tic-summary__group h3 { font-size: .85rem; font-weight: 400; color: rgb(0 0 0 / .7); }
-.tic-summary__trade-in { padding: .65rem .75rem; border-radius: 10px; background: rgb(0 0 0 / .05); }
+.tic-summary__trade-in {
+  flex: none; max-block-size: 8rem; overflow-y: auto; padding: .65rem .75rem;
+  border-radius: 10px; background: rgb(0 0 0 / .05);
+}
+.tic-summary__cart { display: flex; flex-direction: column; min-block-size: 3.75rem; }
 .tic-summary ul { display: grid; gap: .5rem; padding: 0; list-style: none; }
+.tic-summary .tic-summary__items { min-block-size: 0; overflow-y: auto; }
 .tic-summary li, .tic-summary__totals > div { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
 .tic-summary__price, .tic-summary dd { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tic-summary__items li + li { padding-top: .5rem; border-top: 1px solid var(--divider); }
 .tic-summary__draft { display: grid; gap: .15rem; padding-inline-start: .55rem; border-inline-start: 3px solid var(--yellow); }
 .tic-summary__trade-in ul + .tic-summary__draft { margin-top: .2rem; }
 .tic-summary__draft small, .tic-summary__note { color: rgb(0 0 0 / .68); }
-.tic-summary__totals { display: grid; gap: .3rem; margin: 0; padding: .7rem 0 0; border-top: 1px solid var(--divider); font-size: .8rem; }
+.tic-summary__totals { display: grid; flex: none; gap: .3rem; margin: 0; padding: .7rem 0 0; border-top: 1px solid var(--divider); font-size: .8rem; }
 .tic-summary dd { margin: 0; }
 .tic-summary__note { font-size: .77rem; }
-.tic-summary__footer { padding-top: .6rem; border-top: 1px solid var(--divider); }
+.tic-summary__footer { display: grid; gap: .45rem; padding-top: .6rem; border-top: 1px solid var(--divider); }
 .tic .tic-summary__add-phone {
-  display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; max-width: 100%; padding: .35rem .45rem;
+  display: flex; align-items: center; gap: .5rem; min-height: 44px; width: 100%; padding: .35rem .45rem;
   border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-size: .84rem; text-align: start;
   transition: color var(--hover-transition), background-color var(--hover-transition);
 }
@@ -234,14 +247,14 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
 .tic-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
 .tic-filters { display: grid; gap: .75rem; }
 .tic-filters summary { cursor: pointer; font-size: .88rem; font-weight: 700; }
-.tic-product-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.tic-product-grid { --tic-product-columns: 2; display: grid; grid-template-columns: repeat(var(--tic-product-columns), minmax(0, 1fr)); gap: .8rem; }
 @container (min-width: 620px) {
-  .tic-product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tic-product-grid { --tic-product-columns: 3; }
 }
 @container (min-width: 880px) {
-  .tic-product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tic-product-grid { --tic-product-columns: 4; }
 }
-.tic-shop-more { justify-self: center; }
+.tic-shop-pages { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
 .tic-product-card {
   display: flex; flex-direction: column; gap: .45rem; min-width: 0; padding: .75rem;
   overflow-wrap: anywhere; font-size: .84rem; background: var(--surface); border-radius: 15px;
@@ -311,6 +324,7 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
   .tic-button:hover:not(:disabled) { background: var(--canvas); box-shadow: var(--shadow-panel); }
   .tic-button--primary:hover:not(:disabled) { color: var(--yellow); background: var(--ink); box-shadow: var(--shadow-raised); }
   .tic .tic-summary__add-phone:hover:not(:disabled) { color: var(--yellow); background: var(--ink); }
+  .tic-progress__step:hover:not(:disabled) { background: var(--yellow-tint); }
   .tic-product-card:hover { box-shadow: var(--shadow-raised); }
 }
 
@@ -319,14 +333,19 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
 }
 
 @media (max-width: 840px) {
-  .tic-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "work"; gap: 1rem; }
-  .tic-summary { position: static; }
-  .tic-summary[data-expanded=false] :is(.tic-summary__body, .tic-summary__note) { display: none; }
-  .tic .tic-summary[data-expanded=false] .tic-summary__amount {
-    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .45rem;
+  .tic-layout { display: flex; flex-direction: column; align-items: stretch; gap: 1rem; }
+  .tic-summary {
+    z-index: 2; top: calc(var(--tic-viewport-top, 0px) + .45rem); gap: .6rem; padding: .8rem;
+    max-block-size: min(33rem, max(18.5rem, calc(var(--tic-viewport-height, 100dvh) * .6)));
   }
-  .tic-summary[data-expanded=false] .tic-summary__amount::after { display: none; }
-  .tic-summary[data-expanded=false] .tic-summary__amount > span { padding-inline-end: 0; }
+  .tic-summary__body { gap: .65rem; }
+  .tic-summary[data-expanded=false] :is(.tic-summary__body, .tic-summary__note) { display: none; }
+  .tic .tic-summary__amount {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: .45rem; padding: .65rem .75rem;
+  }
+  .tic-summary__amount::after { display: none; }
+  .tic-summary__amount > span { padding-inline-end: 0; }
   .tic-summary__toggle {
     display: inline-flex; align-items: center; gap: .3rem; padding: .35rem .45rem; border: 1px solid var(--divider);
     border-radius: 8px; background: transparent; color: var(--ink); font-size: .8rem !important;
@@ -346,9 +365,10 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
   .tic-main { width: calc(100% - 2rem); padding: 1rem 0 1.5rem; }
   .tic .tic-progress { gap: .35rem; padding: 0; margin-bottom: 1.2rem; background: none; box-shadow: none; }
   .tic-progress li { border-top: 3px solid var(--divider); border-radius: 0; padding: .35rem 0 0; justify-content: center; text-align: center; font-size: .69rem; }
+  .tic-progress .tic-progress__step { justify-content: center; padding: 0 .15rem; text-align: center; }
   .tic-progress li[aria-current] { border-top-color: var(--yellow); color: var(--ink); background: transparent; }
   .tic-progress li[data-complete=true] { border-top-color: var(--ink); }
-  .tic-progress li > span { display: none; }
+  .tic-progress__step > span { display: none; }
   .tic-panel { padding: 1rem; }
   .tic-fields--filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tic-fields:not(.tic-fields--filters), .tic-checkout, .tic-options--choices { grid-template-columns: 1fr; }
