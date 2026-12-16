@@ -145,4 +145,41 @@ describe('Trade-in calculator', () => {
     expect(screen.getByRole('heading', { name: 'Перевірте ваш обмін' })).toBeVisible();
     expect(within(screen.getByRole('complementary', { name: 'Ваш обмін' })).getByText(smartphone.title)).toBeVisible();
   });
+
+  it('recalculates sale selection and requires a new quote when the selected phones change', async () => {
+    renderCalculator();
+    await screen.findByRole('heading', { name: 'Оцініть свій iPhone' });
+    await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
+    fireEvent.click(screen.getByRole('button', { name: 'Додати iPhone' }));
+    await addDevice('iPhone 13', 'З дефектами', 'Лише eSIM');
+    fireEvent.click(screen.getByRole('radio', { name: /Продати як б\/в/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /iPhone 14 Pro/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /iPhone 13/ }));
+
+    const summary = within(screen.getByRole('complementary', { name: 'Ваш викуп' }));
+    expect(summary.getByText(/27\s500 ₴/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    const saleQuote: TradeInQuote = {
+      ...quote, mode: 'sale', items: [], itemTotal: 0, remaining: 0, payout: quote.deviceTotal
+    };
+    api.quote.mockResolvedValueOnce(saleQuote).mockResolvedValueOnce({
+      ...saleQuote, devices: [quote.devices[1]], deviceTotal: 950000, payout: 950000
+    });
+    fireEvent.click(summary.getByRole('button', { name: 'Далі' }));
+    await screen.findByRole('heading', { name: 'Оформіть заявку' });
+
+    const steps = within(screen.getByRole('list', { name: 'Кроки обміну' }));
+    fireEvent.click(steps.getByRole('button', { name: 'Оцінка стану' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /iPhone 14 Pro/ }));
+    expect(steps.getByRole('button', { name: 'Заявка' })).toBeDisabled();
+    expect(summary.queryByText(/iPhone 14 Pro/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Прибрати iPhone 14 Pro' }));
+    expect(screen.getByRole('checkbox', { name: /iPhone 13/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    fireEvent.click(summary.getByRole('button', { name: 'Далі' }));
+    await screen.findByRole('heading', { name: 'Оформіть заявку' });
+    expect(api.quote).toHaveBeenLastCalledWith({
+      mode: 'sale', items: [], devices: [{ rateId: '13-128', condition: 'defects', sim: 'esim' }]
+    });
+  });
 });

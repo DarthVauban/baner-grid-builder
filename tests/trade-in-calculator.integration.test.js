@@ -388,7 +388,7 @@ test('uses a photo from the exact intake model even for catalog titles with code
   assert.equal(data.devices.find(({ id: rateId }) => rateId === 'iphone-12-256').imageUrl, basePhoto);
 });
 
-test('quotes and saves a used iPhone sale without purchases in both public and preview flows', async () => {
+test('quotes a used iPhone sale and saves only the selected phones in public and preview flows', async () => {
   const client = request(app);
   const admin = request.agent(app);
   await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
@@ -418,15 +418,17 @@ test('quotes and saves a used iPhone sale without purchases in both public and p
     assert.equal(quote.payout, 2750000);
     assert.equal(quote.due, 0);
     assert.equal(quote.remaining, 0);
+    const selected = { ...selection, devices: [selection.devices[1]] };
     const input = {
-      ...selection, quoteToken: quote.token, storeId: store, name: 'Олена', phone: '0501112233',
+      ...selected, quoteToken: quote.token, storeId: store, name: 'Олена', phone: '0501112233',
       idempotencyKey: 'f34af83a-6f31-4af4-a740-8c7f760ed93b'
     };
-    await session.post(`${url}/applications`).send({
-      ...input, devices: [{ ...selection.devices[0], condition: 'defects' }, selection.devices[1]]
-    }).expect(409);
-    const created = (await session.post(`${url}/applications`).send(input).expect(201)).body.data;
-    const retry = (await session.post(`${url}/applications`).send(input).expect(200)).body.data;
+    await session.post(`${url}/applications`).send(input).expect(409);
+    const revisedQuote = (await session.post(`${url}/quote`).send(selected).expect(200)).body.data;
+    assert.equal(revisedQuote.payout, 950000);
+    const submission = { ...input, quoteToken: revisedQuote.token };
+    const created = (await session.post(`${url}/applications`).send(submission).expect(201)).body.data;
+    const retry = (await session.post(`${url}/applications`).send(submission).expect(200)).body.data;
     assert.equal(retry.number, created.number);
     assert.equal(retry.duplicate, true);
     const application = (await admin.get(`/api/applications/${created.id}`).expect(200)).body.data;
@@ -435,7 +437,9 @@ test('quotes and saves a used iPhone sale without purchases in both public and p
     const values = new Map(application.values.map((field) => [field.key, field]));
     assert.equal(values.get('trade_in_mode').value, 'sale');
     assert.equal(values.get('trade_in_mode').optionLabel, 'Викуп б/в iPhone');
-    assert.match(values.get('trade_in_payout').value, /27\s500/u);
+    assert.match(values.get('trade_in_payout').value, /9\s500/u);
+    assert.match(values.get('trade_in_phone_1').value, /^iPhone 13 ·/u);
+    assert.equal(values.has('trade_in_phone_2'), false);
     assert.equal(values.has('trade_in_product_1'), false);
     assert.equal(values.has('trade_in_surcharge'), false);
     assert.equal(values.has('trade_in_remaining'), false);
