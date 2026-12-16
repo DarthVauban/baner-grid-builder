@@ -1,6 +1,6 @@
 import { jsonBody, request } from './api-client';
 import type {
-  TradeInCalculatorApplication, TradeInCalculatorData, TradeInCartSelection, TradeInIntakePhoto, TradeInIntakeSettings,
+  TradeInCalculatorApplication, TradeInCalculatorData, TradeInCartSelection, TradeInIntakePhoto, TradeInIntakePhotoAsset, TradeInIntakeSettings,
   TradeInProductGroup, TradeInQuote
 } from '../types/trade-in-calculator';
 
@@ -37,7 +37,11 @@ export const tradeInCalculatorWidgets = {
   intake: (id: string, signal?: AbortSignal) =>
     request<{ settings: TradeInIntakeSettings; images: Record<string, string> }>(`${adminBase}/${encodeURIComponent(id)}/intake`, { signal }),
   intakePhotos: (id: string, query: string, signal?: AbortSignal) =>
-    request<TradeInIntakePhoto[]>(`${adminBase}/${encodeURIComponent(id)}/intake/photos?q=${encodeURIComponent(query)}`, { signal })
+    request<TradeInIntakePhoto[]>(`${adminBase}/${encodeURIComponent(id)}/intake/photos?q=${encodeURIComponent(query)}`, { signal }),
+  uploadIntakePhoto: (id: string, file: File) => request<TradeInIntakePhotoAsset>(`${adminBase}/${encodeURIComponent(id)}/intake/photos`, {
+    method: 'POST', body: file, timeoutMs: 60_000,
+    headers: { 'Content-Type': file.type, 'X-File-Name': encodeURIComponent(file.name) }
+  })
 };
 
 export function tradeInCalculatorSnippet(publicId: string, origin: string) {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { AppError } from '../../lib/app-error.js';
 import { calculatorCategories, calculatorConnection, calculatorProducts } from './calculator-catalog.js';
 
 const key = z.string().trim().min(1).max(80);
@@ -14,6 +15,7 @@ export const intakeInput = z.object({
     id: key,
     name: z.string().trim().max(80).regex(/^iPhone\s+\S/iu, 'Укажіть назву моделі iPhone.'),
     photoOfferId: z.uuid().nullable(),
+    photoAssetId: z.uuid().transform((value) => value.toLowerCase()).nullish(),
     colorIds: z.array(key).max(50),
     rates: z.array(z.object({
       id: key,
@@ -32,6 +34,9 @@ export const intakeInput = z.object({
     context.addIssue({ code: 'custom', path: ['models'], message: 'Моделі та ідентифікатори оцінок мають бути унікальними.' });
   }
   models.forEach((model, index) => {
+    if (model.photoOfferId && model.photoAssetId) {
+      context.addIssue({ code: 'custom', path: ['models', index, 'photoAssetId'], message: 'Оберіть одне джерело фото для моделі.' });
+    }
     if (!distinct(model.rates.map(({ storageGb }) => storageGb))) {
       context.addIssue({ code: 'custom', path: ['models', index, 'rates'], message: 'Обсяги пам’яті моделі мають бути унікальними.' });
     }
@@ -74,13 +79,35 @@ export async function loadIntakeSettings(db, saved) {
   return { models: [...models.values()], colors: [] };
 }
 
-export function intakeModels(settings, offers) {
+function intakePhotoIds(settings) {
+  return [...new Set((settings?.models ?? []).map(({ photoAssetId }) => photoAssetId).filter(Boolean))];
+}
+
+async function intakePhotoAssets(db, ids) {
+  if (!ids.length) return [];
+  const placeholders = ids.map((_, index) => `$${index + 1}`).join(', ');
+  const { rows } = await db.query(`SELECT id, url, created_by FROM media_library_assets WHERE id IN (${placeholders})`, ids);
+  return rows;
+}
+
+export async function assertIntakePhotos(db, settings, previous, userId) {
+  const savedIds = new Set(intakePhotoIds(previous));
+  const ids = intakePhotoIds(settings).filter((id) => !savedIds.has(id));
+  const assets = await intakePhotoAssets(db, ids);
+  if (assets.length !== ids.length || assets.some(({ created_by }) => created_by !== userId)) {
+    throw new AppError(422, 'TRADE_IN_PHOTO_UNAVAILABLE', 'Власне фото недоступне. Завантажте його ще раз.');
+  }
+}
+
+export async function intakeModels(db, settings, offers) {
   const colors = new Map(settings.colors.map((color) => [color.id, color]));
   const photos = new Map(offers.filter((offer) => offer.imageUrl).map((offer) => [offer.id, offer.imageUrl]));
+  const uploads = new Map((await intakePhotoAssets(db, intakePhotoIds(settings))).map(({ id, url }) => [id, url]));
   return settings.models.map((model) => ({
     id: model.id,
     name: model.name,
-    imageUrl: photos.get(model.photoOfferId) || offersForModel(model.name, offers).find((offer) => offer.imageUrl)?.imageUrl || '',
+    imageUrl: uploads.get(model.photoAssetId) || photos.get(model.photoOfferId)
+      || offersForModel(model.name, offers).find((offer) => offer.imageUrl)?.imageUrl || '',
     colors: model.colorIds.map((id) => colors.get(id)).filter(Boolean)
   }));
 }
@@ -98,7 +125,7 @@ export async function intakeForEditor(db, saved) {
   const { products } = await intakeProducts(db);
   const offers = products.flatMap((product) => product.offers);
   const settings = await loadIntakeSettings(db, saved);
-  const models = intakeModels(settings, offers);
+  const models = await intakeModels(db, settings, offers);
   return { settings, images: Object.fromEntries(models.map(({ id, imageUrl }) => [id, imageUrl])) };
 }
 

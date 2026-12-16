@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
 import request from 'supertest';
+import sharp from 'sharp';
 
+const mediaDir = await mkdtemp(path.join(tmpdir(), 'mt-trade-in-model-photos-'));
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = 'pg-mem://trade-in-calculator-tests';
 process.env.COOKIE_SECURE = 'false';
+process.env.CATALOG_MEDIA_DIR = mediaDir;
 process.env.ADMIN_NAME = 'Trade-in widget tester';
 process.env.ADMIN_EMAIL = 'trade-in-widget@test.local';
 process.env.ADMIN_PASSWORD = 'TradeInFixture234!';
@@ -83,7 +89,10 @@ before(async () => {
     VALUES ($1, 'Mobile Trend', 'mobile trend', 'Київ', 'київ', 'вул. Прикладна, 5', 50.4, 30.5, 'ACTIVE')`, [store]);
 });
 
-after(() => pool.end());
+after(async () => {
+  await pool.end();
+  await rm(mediaDir, { recursive: true, force: true });
+});
 
 test('calculator saves intake models, color assignments, prices and a photo from the imported catalog', async () => {
   const client = request(app);
@@ -130,6 +139,40 @@ test('calculator saves intake models, color assignments, prices and a photo from
   }).expect(201)).body.data;
   const { rows } = await pool.query("SELECT value FROM application_values WHERE application_id = $1 AND field_key_snapshot = 'trade_in_phone_1'", [application.id]);
   assert.match(rows[0].value, /Темно-синій/u);
+});
+
+test('calculator allows switching between an uploaded model photo and the Horoshop catalog', async () => {
+  const client = request(app);
+  const admin = request.agent(app);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const widget = (await admin.post(adminBase).send({ name: 'Фото моделей iPhone' }).expect(201)).body.data;
+  const editor = `${adminBase}/${widget.id}`;
+  const uploadPath = `${editor}/intake/photos`;
+  const png = await sharp({ create: { width: 80, height: 120, channels: 3, background: '#fbdd13' } }).png().toBuffer();
+  await client.post(uploadPath).set('Content-Type', 'image/png').send(png).expect(401);
+  await admin.post(uploadPath).set('Content-Type', 'image/svg+xml').send('<svg/>').expect(415);
+  const uploaded = (await admin.post(uploadPath).set('Content-Type', 'image/png').send(png).expect(201)).body.data;
+  assert.match(uploaded.imageUrl, /^\/media\/catalog\/library\/.+\.webp$/u);
+  const served = await client.get(uploaded.imageUrl).expect(200).expect('Content-Type', /image\/webp/u);
+  assert.equal((await sharp(served.body).metadata()).format, 'webp');
+  const model = { id: 'photo-iphone', name: 'iPhone 16', photoOfferId: null, photoAssetId: uploaded.id, colorIds: [],
+    rates: [{ id: 'photo-rate', storageGb: 128, pricesUah: { physical: 15000, esim: 14000, defects: 9000 } }] };
+  const update = (revision, nextModel, published) => admin.put(editor).send({ revision, published, intake: { models: [nextModel], colors: [] } });
+  await update(widget.revision, { ...model, photoOfferId: phone }).expect(422);
+  await update(widget.revision, { ...model, photoAssetId: hidden }).expect(422);
+  const published = (await update(widget.revision, model, true).expect(200)).body.data;
+  const publicUrl = `/api/public/trade-in-calculators/${widget.publicId}`;
+  const options = (await client.get(publicUrl).expect(200)).body.data;
+  assert.equal(options.models[0].imageUrl, uploaded.imageUrl);
+  assert.equal(options.devices[0].imageUrl, uploaded.imageUrl);
+  assert.equal((await admin.get(`${editor}/preview`).expect(200)).body.data.models[0].imageUrl, uploaded.imageUrl);
+  const saved = (await admin.get(`${editor}/intake`).expect(200)).body.data;
+  assert.equal(saved.settings.models[0].photoAssetId, uploaded.id);
+  assert.equal(saved.images[model.id], uploaded.imageUrl);
+
+  const catalog = (await admin.get(uploadPath).query({ q: 'APPLE-16-256' }).expect(200)).body.data[0];
+  await update(published.revision, { ...model, photoAssetId: null, photoOfferId: catalog.id }).expect(200);
+  assert.equal((await client.get(publicUrl).expect(200)).body.data.models[0].imageUrl, catalog.imageUrl);
 });
 
 test('selected accessory categories drive preview, storefront availability, quotes and applications', async () => {

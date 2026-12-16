@@ -4,10 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import TradeInCalculatorsPage from './TradeInCalculatorsPage';
 import type { TradeInCalculatorWidget } from '../lib/api-trade-in-calculator';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), copy: vi.fn(), intake: vi.fn(), intakePhotos: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), copy: vi.fn(), intake: vi.fn(), intakePhotos: vi.fn(), uploadIntakePhoto: vi.fn() }));
 vi.mock('../lib/api-trade-in-calculator', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api-trade-in-calculator')>(),
-  tradeInCalculatorWidgets: { list: mocks.list, create: mocks.create, update: mocks.update, intake: mocks.intake, intakePhotos: mocks.intakePhotos }
+  tradeInCalculatorWidgets: { list: mocks.list, create: mocks.create, update: mocks.update, intake: mocks.intake,
+    intakePhotos: mocks.intakePhotos, uploadIntakePhoto: mocks.uploadIntakePhoto }
 }));
 vi.mock('../lib/banner-generator', () => ({ copyToClipboard: mocks.copy }));
 vi.mock('../toast/ToastContext', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
@@ -101,6 +102,39 @@ describe('Trade-in calculator tool', () => {
       }
     }));
   }, 15_000);
+
+  it('replaces a catalog photo with an uploaded file on save', async () => {
+    const widget = {
+      id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
+      name: 'Trade-in iPhone', revision: 1, active: false, published: false, accessoryCategoryIds: null
+    };
+    const model = { id: 'iphone-16', name: 'iPhone 16', photoOfferId: 'catalog-photo', colorIds: [],
+      rates: [{ id: 'iphone-16-128', storageGb: 128, pricesUah: { physical: 16000, esim: 15000, defects: 13000 } }] };
+    const uploaded = { id: 'new-photo', imageUrl: '/media/catalog/library/model.webp' };
+    mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua', accessoryCategories: [] });
+    mocks.intake.mockResolvedValue({ settings: { models: [model], colors: [] }, images: { [model.id]: '/catalog/iphone.webp' } });
+    mocks.uploadIntakePhoto.mockReset().mockRejectedValueOnce(new Error('Не вдалося прочитати фото.')).mockResolvedValueOnce(uploaded);
+    mocks.update.mockReset().mockResolvedValue({ ...widget, revision: 2 });
+    render(<QueryClientProvider client={new QueryClient()}><TradeInCalculatorsPage /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: widget.name }));
+    fireEvent.click(await screen.findByRole('button', { name: model.name }));
+    fireEvent.click(screen.getByRole('button', { name: 'Власне фото' }));
+    const input = screen.getByLabelText('Завантажити фото моделі');
+    const file = new File(['image'], 'iphone.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не вдалося прочитати фото.');
+    expect(screen.getByText('Фото закріплено з каталогу')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Зберегти налаштування приймання' })).toBeDisabled();
+
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByText('Власне фото завантажено')).toBeVisible();
+    expect(mocks.uploadIntakePhoto).toHaveBeenLastCalledWith(widget.id, file);
+    expect(screen.getByRole('group', { name: 'Фото моделі' }).querySelector('img')).toHaveAttribute('src', uploaded.imageUrl);
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування приймання' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(widget.id, {
+      revision: 1, intake: { models: [{ ...model, photoOfferId: null, photoAssetId: uploaded.id }], colors: [] }
+    }));
+  });
 
   it('selects accessory categories from the catalog and saves them for the current calculator', async () => {
     const widget = {

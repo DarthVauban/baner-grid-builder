@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect, devices } from '@playwright/test';
+import sharp from 'sharp';
 import { tradeInCalculatorEmbed } from '../../src/modules/trade-in-calculator/widget.embed.js';
 
 const storefront = 'https://trade-in-store.test';
@@ -36,7 +37,7 @@ const device = {
   rateId: 'iphone-14-pro-128', model: 'iPhone 14 Pro', storageGb: 128, condition: 'ideal', sim: 'physical',
   amount: 1800000, colorId: 'space-black', color: 'Space Black'
 };
-const pinnedPhoto = `${storefront}/photos/pinned-iphone.webp`;
+const pinnedPhoto = '/media/catalog/library/pinned-iphone.webp';
 const deviceRate = { id: device.rateId, model: device.model, storageGb: 128, prices: { physical: 1800000, esim: 1650000, defects: 1550000 }, imageUrl: '' };
 const otherRates = Array.from({ length: 14 }, (_, index) => ({
   ...deviceRate, id: `iphone-model-${index}-128`, model: `iPhone ${index + 4}`
@@ -91,8 +92,8 @@ for (const mobile of [false, true]) {
       await page.route(workspace + '/web-assets/**', (route) => route.fulfill({
         path: path.join(assets, new URL(route.request().url()).pathname)
       }));
-      await page.route(pinnedPhoto, (route) => route.fulfill({
-        contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+      await page.route(workspace + pinnedPhoto, async (route) => route.fulfill({
+        contentType: 'image/webp', body: await sharp({ create: { width: 20, height: 24, channels: 3, background: '#fbdd13' } }).webp().toBuffer()
       }));
       await page.route(api, (route) => route.fulfill({ json: { data: {
         devices: [...otherRates, deviceRate],
@@ -200,6 +201,7 @@ for (const mobile of [false, true]) {
       await frame.getByRole('option', { name: 'Space Black' }).click();
       const preview = frame.locator('.tic-device-preview');
       await expect(preview.getByRole('img', { name: device.model })).toHaveAttribute('src', pinnedPhoto);
+      await expect.poll(() => preview.getByRole('img', { name: device.model }).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(20);
       await expect(preview.getByRole('heading')).toHaveText('iPhone 14 Pro · 128 ГБ · Space Black');
       await expect(amount).toHaveText(/до 18\s000 ₴/);
       await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();

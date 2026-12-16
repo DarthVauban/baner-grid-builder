@@ -42,6 +42,8 @@
 .intake-photo > p { margin: 0; }
 .intake-photo__current { color: var(--muted); font-size: .875rem; }
 .intake-photo__current img { width: 42px; height: 48px; object-fit: contain; background: #fff; border-radius: 6px; }
+.intake-photo__sources { display: flex; flex-wrap: wrap; gap: 6px; }
+.intake-photo__sources .button[aria-pressed=true] { border-color: var(--brand); color: var(--brand-dark); background: var(--brand-soft); }
 .intake-photo__results {
   display: grid; grid-auto-rows: max-content; gap: 8px; max-height: 320px; overflow-y: auto;
   margin: 0; padding: 2px 5px 2px 2px; list-style: none;
