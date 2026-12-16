@@ -154,7 +154,7 @@ describe('Trade-in calculator tool', () => {
     render(<QueryClientProvider client={new QueryClient()}><TradeInCalculatorsPage /></QueryClientProvider>);
     fireEvent.click(await screen.findByRole('button', { name: widget.name }));
 
-    const modes = within(await screen.findByRole('group', { name: 'Список моделей у калькуляторі' }));
+    const modes = within(await screen.findByRole('group', { name: 'Фото у випадаючому списку моделей' }));
     const save = screen.getByRole('button', { name: 'Зберегти налаштування приймання' });
     expect(modes.getByRole('radio', { name: 'З фото' })).toBeChecked();
     expect(save).toBeDisabled();

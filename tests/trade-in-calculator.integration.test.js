@@ -352,3 +352,38 @@ test('calculator uses the workbook rates, imported modifications and accessories
   await client.get(`${base}/embed.js`).expect(404);
   await client.get(`${base}/frame`).expect(404);
 });
+
+test('uses a photo from the exact intake model even for catalog titles with codes and colors', async () => {
+  const client = request(app);
+  const admin = request.agent(app);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const { rows: [{ id, generation }] } = await pool.query('SELECT id, generation FROM search_horoshop_connections WHERE singleton = TRUE');
+  const sync = '29c4112d-6fcc-4657-9186-c901368676b9';
+  const basePhoto = 'https://example-store.test/iphone12.webp';
+  const proPhoto = 'https://example-store.test/iphone12-pro.webp';
+  await pool.query(`
+    INSERT INTO search_horoshop_products (
+      connection_id, generation, last_seen_sync_id, id, external_id, sku, titles, category_external_id,
+      availability, primary_image_url, visible
+    ) VALUES
+      ($1, $2, $3, '11111111-1111-4111-8111-111111111111', '12-PRO', 'APPLE-12-PRO',
+       '{"uk":"Смартфон Apple iPhone 12 Pro Pacific Blue 256Gb"}', 'phones', 'Немає в наявності', $4, TRUE),
+      ($1, $2, $3, '22222222-2222-4222-8222-222222222222', '12', 'APPLE-12-BLACK',
+       '{"uk":"Вживаний смартфон Apple iPhone 12 (MGJ73) Black 256Gb"}', 'phones', 'Немає в наявності', $5, TRUE)`,
+  [id, generation, sync, proPhoto, basePhoto]);
+  const widget = (await admin.post(adminBase).send({ name: 'Фото iPhone 12' }).expect(201)).body.data;
+  const editor = `${adminBase}/${widget.id}`;
+  const { settings, images } = (await admin.get(`${editor}/intake`).expect(200)).body.data;
+  const model = settings.models.find(({ name }) => name === 'iPhone 12');
+  assert.equal(images[model.id], basePhoto);
+  await admin.put(editor).send({ revision: widget.revision, published: true,
+    intake: { ...settings, showModelListPhotos: false } }).expect(200);
+
+  const { data } = (await client.get(`/api/public/trade-in-calculators/${widget.publicId}`).expect(200)).body;
+  assert.equal(data.showModelListPhotos, false);
+  const photoFor = (name) => data.models.find((entry) => entry.name === name).imageUrl;
+  assert.equal(photoFor('iPhone 12'), basePhoto);
+  assert.equal(photoFor('iPhone 12 Pro'), proPhoto);
+  assert.equal(photoFor('iPhone 12 Pro Max'), '');
+  assert.equal(data.devices.find(({ id: rateId }) => rateId === 'iphone-12-256').imageUrl, basePhoto);
+});

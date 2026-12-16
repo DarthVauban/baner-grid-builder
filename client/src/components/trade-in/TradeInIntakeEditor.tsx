@@ -116,7 +116,7 @@ function IntakePhotoPicker({ widgetId, model, imageUrl, select, upload, busy, er
 }) {
   const [source, setSource] = useState<PhotoSource>(model.photoAssetId ? 'upload' : 'catalog');
   const currentPhoto = model.photoAssetId ? 'Власне фото завантажено' : model.photoOfferId ? 'Фото закріплено з каталогу'
-    : imageUrl ? 'Фото підібрано автоматично' : 'Фото не вибрано';
+    : imageUrl ? 'Фото підібрано автоматично' : 'Додайте фото для плашки «Ваш телефон».';
   return <fieldset className="intake-editor__section intake-photo" disabled={busy}>
     <legend>Фото моделі</legend>
     <div className="intake-photo__current">
@@ -244,7 +244,7 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
 
   return <form className="intake-editor" onSubmit={submit}>
     <fieldset className="intake-editor__section">
-      <legend>Список моделей у калькуляторі</legend>
+      <legend>Фото у випадаючому списку моделей</legend>
       <div className="intake-editor__list-modes">
         <label><input type="radio" name="model-list-photos" checked={showModelListPhotos}
           onChange={() => setShowModelListPhotos(true)} /> З фото</label>
@@ -283,7 +283,8 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
               <span className="intake-model__photo">{imageUrl
                 ? <img src={imageUrl} alt="" loading="lazy" /> : <Icon name="phone" size={19} />}</span>
               <span className="intake-model__summary"><strong id={`intake-title-${model.id}`}>{model.name || 'Нова модель'}</strong>
-                <small id={`intake-summary-${model.id}`}>{issue ? 'Потрібно заповнити' : `${storageSummary} · Кольорів ${model.colors.length}`}</small></span>
+                <small id={`intake-summary-${model.id}`}>{issue ? 'Потрібно заповнити' : `${storageSummary} · Кольорів ${model.colors.length}`}
+                  {!imageUrl && ' · Немає фото'}</small></span>
               <span className="intake-model__chevron"><Icon name="chevronRight" size={18} /></span>
             </button>
           </h3>

@@ -51,9 +51,16 @@ export const intakeInput = z.object({
 const normalized = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
 const seedKey = (kind, name) => kind + '-' + createHash('sha256').update(name.toLowerCase()).digest('hex').slice(0, 24);
 
-function offersForModel(name, offers) {
-  const pattern = new RegExp(`(?:^| )${normalized(name)}(?:$| (?:\\d+ ?(?:гб|gb|тб|tb))(?: |$))`, 'u');
-  return offers.filter((offer) => pattern.test(normalized(offer.title)));
+function catalogPhotoForModel(name, products) {
+  const pattern = new RegExp(`(?:^| )${normalized(name)}(?= |$)(?! (?:pro|max|plus|mini|air|ultra|se|e)(?: |$))`, 'u');
+  for (const { title, offers } of products) {
+    const parentMatches = pattern.test(normalized(title));
+    for (const { title: offerTitle, imageUrl } of offers) {
+      const variant = normalized(offerTitle);
+      if (imageUrl && (pattern.test(variant) || (parentMatches && !/(?:^| )iphone(?: |$)/u.test(variant)))) return imageUrl;
+    }
+  }
+  return '';
 }
 
 export async function intakeProducts(db, generation = null) {
@@ -100,15 +107,15 @@ export async function assertIntakePhotos(db, settings, previous, userId) {
   }
 }
 
-export async function intakeModels(db, settings, offers) {
+export async function intakeModels(db, settings, products) {
   const colors = new Map(settings.colors.map((color) => [color.id, color]));
-  const photos = new Map(offers.filter((offer) => offer.imageUrl).map((offer) => [offer.id, offer.imageUrl]));
+  const photos = new Map(products.flatMap(({ offers }) => offers.filter(({ imageUrl }) => imageUrl).map(({ id, imageUrl }) => [id, imageUrl])));
   const uploads = new Map((await intakePhotoAssets(db, intakePhotoIds(settings))).map(({ id, url }) => [id, url]));
   return settings.models.map((model) => ({
     id: model.id,
     name: model.name,
     imageUrl: uploads.get(model.photoAssetId) || photos.get(model.photoOfferId)
-      || offersForModel(model.name, offers).find((offer) => offer.imageUrl)?.imageUrl || '',
+      || catalogPhotoForModel(model.name, products),
     colors: model.colorIds.map((id) => colors.get(id)).filter(Boolean)
   }));
 }
@@ -124,9 +131,8 @@ export function intakeRates(settings) {
 
 export async function intakeForEditor(db, saved) {
   const { products } = await intakeProducts(db);
-  const offers = products.flatMap((product) => product.offers);
   const settings = await loadIntakeSettings(db, saved);
-  const models = await intakeModels(db, settings, offers);
+  const models = await intakeModels(db, settings, products);
   return { settings, images: Object.fromEntries(models.map(({ id, imageUrl }) => [id, imageUrl])) };
 }
 
