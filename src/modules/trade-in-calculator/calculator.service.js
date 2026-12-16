@@ -91,6 +91,7 @@ async function quoteItems(items, db, generation, accessoryCategoryIds) {
 }
 
 export async function calculatorQuote(selection, { generation = null, intake = null, accessoryCategoryIds = null, db = pool } = {}) {
+  const mode = selection.mode ?? 'exchange';
   const [settings, items] = await Promise.all([
     loadIntakeSettings(db, intake),
     quoteItems(selection.items, db, generation, accessoryCategoryIds)
@@ -98,17 +99,27 @@ export async function calculatorQuote(selection, { generation = null, intake = n
   const devices = quoteDevices(intakeRates(settings), selection.devices, Boolean(intake));
   const totals = calculatorTotals(devices, items);
   const token = createHash('sha256').update(JSON.stringify({
+    ...(mode === 'sale' ? { mode } : {}),
     devices,
     items: items.map(({ offer, quantity, forProductId }) => [offer.id, offer.sku, offer.title, offer.price, quantity, forProductId])
   })).digest('hex');
-  return { devices, items, ...totals, token };
+  return {
+    mode, devices, items, ...totals, token,
+    remaining: mode === 'sale' ? 0 : totals.remaining,
+    payout: mode === 'sale' ? totals.deviceTotal : 0
+  };
 }
 
 const money = new Intl.NumberFormat('uk-UA', { style: 'currency', currency: 'UAH', maximumFractionDigits: 2, minimumFractionDigits: 0 });
 const formatMoney = (amount) => money.format(amount / 100);
 
 function applicationFields(quote, store, input) {
+  const sale = quote.mode === 'sale';
   const rows = [
+    ...(sale ? [{
+      key: 'trade_in_mode', label: 'Тип заявки', value: 'sale',
+      options: [{ value: 'sale', label: 'Викуп б/в iPhone' }]
+    }] : []),
     { key: 'first_name', label: 'Ім’я', value: input.name, systemFieldType: 'first_name' },
     { key: 'phone', label: 'Телефон', value: input.phone, systemFieldType: 'phone' },
     { key: 'trade_in_store', label: 'Магазин', value: [store.city, store.address, store.name].filter(Boolean).join(' · ') },
@@ -126,17 +137,21 @@ function applicationFields(quote, store, input) {
       value: `${offer.title} · арт. ${offer.sku} · ${quantity} × ${formatMoney(offer.price)}`
     })),
     { key: 'trade_in_value', label: 'Попередня оцінка', value: formatMoney(quote.deviceTotal) },
-    { key: 'trade_in_items_sum', label: 'Вартість товарів', value: formatMoney(quote.itemTotal) },
-    { key: 'trade_in_surcharge', label: 'Попередня доплата', value: formatMoney(quote.due) },
-    { key: 'trade_in_remaining', label: 'Залишок оцінки', value: formatMoney(quote.remaining) },
+    ...(sale
+      ? [{ key: 'trade_in_payout', label: 'Попередня сума викупу', value: formatMoney(quote.payout) }]
+      : [
+        { key: 'trade_in_items_sum', label: 'Вартість товарів', value: formatMoney(quote.itemTotal) },
+        { key: 'trade_in_surcharge', label: 'Попередня доплата', value: formatMoney(quote.due) },
+        { key: 'trade_in_remaining', label: 'Залишок оцінки', value: formatMoney(quote.remaining) }
+      ]),
     { key: 'trade_in_comment', label: 'Коментар', value: input.comment }
   ];
   return {
     values: Object.fromEntries(rows.map((row) => [row.key, row.value])),
     fields: rows.map((row, index) => ({
       key: row.key, label: row.label, active: true, required: row.key !== 'trade_in_comment',
-      type: row.key === 'phone' ? 'phone' : row.key === 'trade_in_comment' ? 'textarea' : 'text',
-      systemFieldType: row.systemFieldType || null, options: [], sortOrder: index,
+      type: row.options ? 'select' : row.key === 'phone' ? 'phone' : row.key === 'trade_in_comment' ? 'textarea' : 'text',
+      systemFieldType: row.systemFieldType || null, options: row.options || [], sortOrder: index,
       showInSummary: row.showInSummary !== false
     }))
   };
@@ -145,7 +160,7 @@ function applicationFields(quote, store, input) {
 export async function submitCalculatorApplication({ widget, input, req, preview, db = pool }) {
   if (input.honeypot) return { status: 204, data: null };
   const publicId = widget.public_id;
-  const key = `${preview ? 'calculator-preview' : 'calculator'}:${input.idempotencyKey}`;
+  const key = `${preview ? 'calculator-preview' : 'calculator'}:${input.mode === 'sale' ? 'sale:' : ''}${input.idempotencyKey}`;
   async function previousSubmission() {
     const { rows } = await db.query(`
       SELECT id, application_number FROM applications WHERE form_public_id = $1 AND idempotency_key = $2
@@ -167,12 +182,15 @@ export async function submitCalculatorApplication({ widget, input, req, preview,
   const store = stores.rows[0];
   if (!store) throw new AppError(422, 'TRADE_IN_STORE_UNAVAILABLE', 'Вибране відділення більше недоступне. Оберіть інше.');
   const { values, fields } = applicationFields(quote, store, input);
-  const primaryOffer = quote.items.find((item) => !item.forProductId).offer;
+  const primaryOffer = quote.items.find((item) => !item.forProductId)?.offer;
+  const productOverride = primaryOffer
+    ? { ...primaryOffer, url: primaryOffer.pageUrl, price: String(primaryOffer.price / 100), currency: 'UAH' }
+    : { title: 'Викуп б/в iPhone' };
   try {
     return await createPublicApplication({
       publicId, input: { values, idempotencyKey: key }, req, skipBankRequirement: true,
       formOverride: { id: null, publicId, name: `Trade-in — ${widget.name}`, fields },
-      productOverride: { ...primaryOffer, url: primaryOffer.pageUrl, price: String(primaryOffer.price / 100), currency: 'UAH' },
+      productOverride,
       contextOverride: { pageTitle: preview ? '[Демо] Калькулятор Trade-in' : 'Калькулятор Trade-in' },
       source: preview ? 'trade_in_demo' : 'trade_in',
       historyComment: preview ? 'Демо-заявку створено з калькулятора Trade-in' : 'Заявку створено з калькулятора Trade-in'

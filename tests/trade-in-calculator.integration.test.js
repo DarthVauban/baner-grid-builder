@@ -387,3 +387,57 @@ test('uses a photo from the exact intake model even for catalog titles with code
   assert.equal(photoFor('iPhone 12 Pro Max'), '');
   assert.equal(data.devices.find(({ id: rateId }) => rateId === 'iphone-12-256').imageUrl, basePhoto);
 });
+
+test('quotes and saves a used iPhone sale without purchases in both public and preview flows', async () => {
+  const client = request(app);
+  const admin = request.agent(app);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const widget = (await admin.post(adminBase).send({ name: 'Викуп iPhone' }).expect(201)).body.data;
+  await admin.put(`${adminBase}/${widget.id}`).send({ revision: widget.revision, published: true }).expect(200);
+  const selection = {
+    mode: 'sale',
+    devices: [
+      { rateId: 'iphone-14-pro-128', condition: 'ideal', sim: 'physical' },
+      { rateId: 'iphone-13-128', condition: 'defects', sim: 'esim' }
+    ],
+    items: []
+  };
+  const publicUrl = `/api/public/trade-in-calculators/${widget.publicId}`;
+  await client.post(`${publicUrl}/quote`).send({ devices: selection.devices, items: [] }).expect(422);
+  await client.post(`${publicUrl}/quote`).send({
+    ...selection, items: [{ offerId: phone, productId: parent, quantity: 1 }]
+  }).expect(422);
+
+  for (const [session, url, source] of [
+    [client, publicUrl, 'trade_in'],
+    [admin, `${adminBase}/${widget.id}/preview`, 'trade_in_demo']
+  ]) {
+    const quote = (await session.post(`${url}/quote`).send(selection).expect(200)).body.data;
+    assert.deepEqual(quote.items, []);
+    assert.equal(quote.mode, 'sale');
+    assert.equal(quote.payout, 2750000);
+    assert.equal(quote.due, 0);
+    assert.equal(quote.remaining, 0);
+    const input = {
+      ...selection, quoteToken: quote.token, storeId: store, name: 'Олена', phone: '0501112233',
+      idempotencyKey: 'f34af83a-6f31-4af4-a740-8c7f760ed93b'
+    };
+    await session.post(`${url}/applications`).send({
+      ...input, devices: [{ ...selection.devices[0], condition: 'defects' }, selection.devices[1]]
+    }).expect(409);
+    const created = (await session.post(`${url}/applications`).send(input).expect(201)).body.data;
+    const retry = (await session.post(`${url}/applications`).send(input).expect(200)).body.data;
+    assert.equal(retry.number, created.number);
+    assert.equal(retry.duplicate, true);
+    const application = (await admin.get(`/api/applications/${created.id}`).expect(200)).body.data;
+    assert.equal(application.source, source);
+    assert.equal(application.product.title, 'Викуп б/в iPhone');
+    const values = new Map(application.values.map((field) => [field.key, field]));
+    assert.equal(values.get('trade_in_mode').value, 'sale');
+    assert.equal(values.get('trade_in_mode').optionLabel, 'Викуп б/в iPhone');
+    assert.match(values.get('trade_in_payout').value, /27\s500/u);
+    assert.equal(values.has('trade_in_product_1'), false);
+    assert.equal(values.has('trade_in_surcharge'), false);
+    assert.equal(values.has('trade_in_remaining'), false);
+  }
+});

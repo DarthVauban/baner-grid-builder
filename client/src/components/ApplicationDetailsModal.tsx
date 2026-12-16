@@ -168,7 +168,10 @@ export function ApplicationDetailsModal({ application, busy, onClose, onShare, o
           <h2 id="application-details-title">{dialogTitle}</h2>
           {tradeIn && <time dateTime={application.createdAt} className="trade-in-application__created">{formatApplicationDate(application.createdAt)}</time>}
         </div>
-        {tradeIn && <div className="trade-in-application__status">{!canClaim && statusBadge}{managerBadge}</div>}
+        {tradeIn && <div className="trade-in-application__status">
+          {tradeIn.sale && <span className="application-status application-status--new">Викуп б/в iPhone</span>}
+          {!canClaim && statusBadge}{managerBadge}
+        </div>}
         <button className="icon-button" type="button" onClick={onClose} aria-label="Закрити"><Icon name="close" size={20} /></button>
       </header>
       <div className="application-details-modal__content">
@@ -190,7 +193,7 @@ export function ApplicationDetailsModal({ application, busy, onClose, onShare, o
             <article><small>Referrer</small>{application.referrer ? <a href={application.referrer} target="_blank" rel="noreferrer">{application.referrer}</a> : <strong>Не вказано</strong>}</article>
             <article><small>UTM</small>{utmEntries.length ? <div className="application-utm-list">{utmEntries.map(([key, value]) => <span key={key}>{key}: {value}</span>)}</div> : <strong>Не передано</strong>}</article>
           </div>
-          {tradeIn && application.product && <details className="trade-in-application__disclosure">
+          {tradeIn && !tradeIn.sale && application.product && <details className="trade-in-application__disclosure">
             <summary>Дані основного товару</summary>{productPreview}
           </details>}
         </section>

@@ -19,6 +19,7 @@ const cover: TradeInOffer = {
   sku: 'CASE-16', price: 120000, storageGb: null, imageUrl: 'https://example.test/case.webp'
 };
 const quote: TradeInQuote = {
+  mode: 'exchange', payout: 0,
   devices: [
     { model: 'iPhone 14 Pro', rateId: '14-128', storageGb: 128, condition: 'ideal', sim: 'physical', amount: 1800000 },
     { model: 'iPhone 13', rateId: '13-128', storageGb: 128, condition: 'defects', sim: 'esim', amount: 950000 }
@@ -41,10 +42,10 @@ function chooseOption(label: string, value: string) {
 async function addDevice(model: string, condition: string, sim: string) {
   chooseOption('Модель', model);
   chooseOption('Пам’ять', '128 ГБ');
-  fireEvent.click(screen.getByRole('button', { name: 'Перейти до оцінки стану' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
   fireEvent.click(screen.getByRole('radio', { name: condition }));
   fireEvent.click(screen.getByRole('radio', { name: sim }));
-  fireEvent.click(screen.getByRole('button', { name: 'Підтвердити оцінку' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
   expect(await screen.findByRole('heading', { name: 'Ваші iPhone оцінено' })).toBeVisible();
 }
 
@@ -78,19 +79,19 @@ describe('Trade-in calculator', () => {
     expect(screen.getByRole('button', { name: 'Модель' })).toHaveTextContent('Оберіть модель iPhone');
     await addDevice('iPhone 13', 'З дефектами', 'Лише eSIM');
     expect(summary().getByText(/27\s500/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Вибрати смартфон' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
     const card = screen.getByRole('article', { name: smartphone.title });
     expect(card.querySelector('img')).toHaveAttribute('src', smartphone.imageUrl);
     expect(within(card).queryByRole('button', { name: 'Модифікація' })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Додати до обміну' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Додати аксесуар' }));
     expect(summary().getByText(/6\s300/)).toBeVisible();
-    fireEvent.click(summary().getByRole('button', { name: 'Переглянути обмін' }));
+    fireEvent.click(summary().getByRole('button', { name: 'Далі' }));
     fireEvent.click(summary().getByRole('button', { name: 'Здати ще один телефон' }));
     expect(summary().getByText(cover.title)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
     expect(screen.getByRole('heading', { name: 'Перевірте ваш обмін' })).toBeVisible();
-    fireEvent.click(summary().getByRole('button', { name: 'До оформлення' }));
+    fireEvent.click(summary().getByRole('button', { name: 'Далі' }));
     expect(await screen.findByRole('heading', { name: 'Оформіть заявку' })).toBeVisible();
     fireEvent.click(progress().getByRole('button', { name: 'Ваші iPhone' }));
     expect(screen.getByRole('button', { name: 'Модель' })).toHaveTextContent('iPhone 13');
@@ -107,7 +108,7 @@ describe('Trade-in calculator', () => {
     expect(progress().getByRole('button', { name: 'Заявка' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
     expect(screen.getByRole('heading', { name: 'Перевірте ваш обмін' })).toBeVisible();
-    fireEvent.click(summary().getByRole('button', { name: 'До оформлення' }));
+    fireEvent.click(summary().getByRole('button', { name: 'Далі' }));
     expect(await screen.findByRole('heading', { name: 'Оформіть заявку' })).toBeVisible();
     chooseOption('Місто', 'Київ');
     fireEvent.click(screen.getByRole('radio', { name: /вул. Прикладна/ }));
@@ -116,11 +117,32 @@ describe('Trade-in calculator', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Надіслати заявку' }));
     expect(await screen.findByText('001045')).toBeVisible();
     await waitFor(() => expect(api.submit).toHaveBeenCalledWith(expect.objectContaining({
-      quoteToken: 'confirmed', storeId: 'store',
+      mode: 'exchange', quoteToken: 'confirmed', storeId: 'store',
       items: [
         { offerId: 'phone-variant', productId: 'phone-group', forProductId: null, quantity: 1 },
         { offerId: 'cover-variant', productId: 'cover-group', forProductId: 'phone-group', quantity: 1 }
       ]
     })));
+  });
+
+  it('can review a sale without purchases and keep the exchange cart when switching back', async () => {
+    renderCalculator();
+    await screen.findByRole('heading', { name: 'Оцініть свій iPhone' });
+    await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Додати до обміну' }));
+    await screen.findByRole('heading', { name: 'Додайте аксесуари' });
+    const steps = within(screen.getByRole('list', { name: 'Кроки обміну' }));
+    fireEvent.click(steps.getByRole('button', { name: 'Оцінка стану' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Продати як б\/в/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    expect(screen.getByRole('heading', { name: 'Перевірте заявку на викуп' })).toBeVisible();
+    expect(screen.queryByText(smartphone.title)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('complementary', { name: 'Ваш викуп' })).getByText('Попередня сума викупу')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Обміняти на смартфон/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    expect(screen.getByRole('heading', { name: 'Перевірте ваш обмін' })).toBeVisible();
+    expect(within(screen.getByRole('complementary', { name: 'Ваш обмін' })).getByText(smartphone.title)).toBeVisible();
   });
 });

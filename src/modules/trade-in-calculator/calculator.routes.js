@@ -23,16 +23,21 @@ const itemSchema = z.object({
   forProductId: z.uuid().nullable().optional()
 });
 const selectionFields = {
+  mode: z.enum(['exchange', 'sale']).default('exchange'),
   devices: z.array(z.object({
     rateId: z.string().trim().min(1).max(80),
     condition: z.enum(['ideal', 'defects']),
     sim: z.enum(['physical', 'esim']),
     colorId: z.string().trim().min(1).max(80).optional()
   })).min(1).max(10),
-  items: z.array(itemSchema).min(1).max(30)
+  items: z.array(itemSchema).max(30)
 };
 
-function validCart({ items }, context) {
+function validCart({ mode, items }, context) {
+  if (mode === 'sale') {
+    if (items.length) context.addIssue({ code: 'custom', path: ['items'], message: 'Заявка на викуп містить лише телефони, які ви продаєте.' });
+    return;
+  }
   const phones = new Set(items.filter((item) => !item.forProductId).map((item) => item.productId));
   if (!phones.size || items.some((item) => item.forProductId && !phones.has(item.forProductId))) {
     context.addIssue({ code: 'custom', path: ['items'], message: 'Оберіть смартфон для обміну, щоб додати до нього аксесуари.' });

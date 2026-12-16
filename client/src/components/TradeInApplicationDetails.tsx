@@ -20,7 +20,7 @@ export function TradeInApplicationDetails({ details, phone }: { details: Details
           </li>)}
         </ul>
       </section>
-      <section>
+      {details.products.length > 0 && <section>
         <header className="trade-in-application__section-head">
           <h3>Товари до видачі</h3><span>Позицій · {details.products.length}</span>
         </header>
@@ -49,7 +49,7 @@ export function TradeInApplicationDetails({ details, phone }: { details: Details
               </tr>)}
           </tbody>
         </table>
-      </section>
+      </section>}
       <section className="trade-in-application__customer-comment">
         <h3>Коментар клієнта</h3>
         <p>{details.read('comment') || 'Без коментаря'}</p>
@@ -57,13 +57,16 @@ export function TradeInApplicationDetails({ details, phone }: { details: Details
     </div>
     <aside className="trade-in-application__sidebar" aria-label="Розрахунок і контакти">
       <section className="trade-in-application__calculation">
-        <h3>Розрахунок</h3>
+        <h3>{details.sale ? 'Розрахунок викупу' : 'Розрахунок'}</h3>
         <dl>
-          <div><dt>Вартість товарів</dt><dd>{details.read('itemsTotal') || '—'}</dd></div>
-          <div><dt>Оцінка iPhone</dt><dd>{details.read('estimate') || '—'}</dd></div>
-          <div><dt>Залишок оцінки</dt><dd>{details.read('remaining') || '—'}</dd></div>
+          {!details.sale && <>
+            <div><dt>Вартість товарів</dt><dd>{details.read('itemsTotal') || '—'}</dd></div>
+            <div><dt>Оцінка iPhone</dt><dd>{details.read('estimate') || '—'}</dd></div>
+            <div><dt>Залишок оцінки</dt><dd>{details.read('remaining') || '—'}</dd></div>
+          </>}
           <div className="trade-in-application__surcharge">
-            <dt>Попередня доплата</dt><dd>{details.read('surcharge') || '—'}</dd>
+            <dt>{details.sale ? 'Попередня сума викупу' : 'Попередня доплата'}</dt>
+            <dd>{details.read(details.sale ? 'payout' : 'surcharge') || '—'}</dd>
           </div>
         </dl>
         <p>Суму уточнять після огляду в магазині.</p>

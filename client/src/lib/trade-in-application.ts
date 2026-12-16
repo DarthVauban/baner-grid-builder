@@ -6,8 +6,10 @@ const storedDetails = {
   estimate: 'trade_in_value',
   itemsTotal: 'trade_in_items_sum',
   surcharge: 'trade_in_surcharge',
-  remaining: 'trade_in_remaining'
+  remaining: 'trade_in_remaining',
+  payout: 'trade_in_payout'
 } as const;
+const modeKey = 'trade_in_mode';
 
 const money = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
 
@@ -45,17 +47,19 @@ function readProduct(field: ApplicationValue) {
 }
 
 export function tradeInApplicationDetails(application: ApplicationRecord) {
-  // The older Trade-in workflow uses the same source. Calculator snapshots have numbered phone and product fields.
+  // The older workflow shares the source. Calculator snapshots have numbered phones and either products or a sale marker.
   if (application.source !== 'trade_in' && application.source !== 'trade_in_demo') return null;
   const ordered = application.values.slice().sort((a, b) => a.sortOrder - b.sortOrder);
   const phones = ordered.filter(({ key }) => /^trade_in_phone_\d+$/u.test(key));
   const products = ordered.filter(({ key }) => /^trade_in_product_\d+$/u.test(key));
-  if (!phones.length || !products.length) return null;
+  const sale = ordered.some(({ key, value }) => key === modeKey && value === 'sale');
+  if (!phones.length || (!products.length && !sale)) return null;
   const values = new Map(ordered.map((field) => [field.key, fieldText(field)]));
   return {
+    sale,
     phones: phones.map((field) => ({ field, data: readPhone(field) })),
     products: products.map((field) => ({ field, data: readProduct(field) })),
     read: (name: keyof typeof storedDetails) => values.get(storedDetails[name])?.trim(),
-    displayedKeys: new Set([...phones.map(({ key }) => key), ...products.map(({ key }) => key), ...Object.values(storedDetails)])
+    displayedKeys: new Set([modeKey, ...phones.map(({ key }) => key), ...products.map(({ key }) => key), ...Object.values(storedDetails)])
   };
 }
