@@ -19,17 +19,61 @@ function titleText(titles = {}) {
   return titles.uk || titles.ua || titles.ru || titles.en || Object.values(titles).find(Boolean) || '';
 }
 
-function breadcrumbs(product, categories) {
-  const titles = [];
+function categoryAncestors(categories, id) {
   const seen = new Set();
-  let id = product.category_external_id;
   while (id && !seen.has(id) && categories.has(id)) {
     seen.add(id);
-    const category = categories.get(id);
-    titles.push(titleText(category.titles));
-    id = category.parent_external_id;
+    id = categories.get(id).parent_external_id;
   }
-  return titles;
+  return [...seen];
+}
+
+function breadcrumbs(product, categories) {
+  return categoryAncestors(categories, product.category_external_id).map((id) => titleText(categories.get(id).titles));
+}
+
+function categoryPathKey(value) {
+  return value.normalize('NFKC').toLocaleLowerCase('uk').split(/[\\/]/u)
+    .map((part) => part.trim().replace(/\s+/gu, ' ')).filter(Boolean).join(' / ');
+}
+
+function categoryResolver(categories) {
+  const exact = new Map();
+  const suffix = new Map();
+  const locales = new Set([...categories.values()].flatMap(({ titles }) => Object.keys(titles)));
+  function index(paths, path, id) {
+    if (!path) return;
+    const known = paths.get(path);
+    paths.set(path, known === undefined || known === id ? id : null);
+  }
+  for (const id of categories.keys()) {
+    const chain = categoryAncestors(categories, id).reverse().map((key) => categories.get(key).titles);
+    for (const locale of locales) {
+      const titles = chain.map((labels) => labels[locale] || titleText(labels)).filter(Boolean);
+      index(exact, categoryPathKey(titles.join('/')), id);
+      for (let start = 1; start < titles.length; start += 1) {
+        index(suffix, categoryPathKey(titles.slice(start).join('/')), id);
+      }
+    }
+  }
+  return (value) => {
+    const reference = value && typeof value === 'object' ? value.id : value;
+    if (typeof reference !== 'string' && typeof reference !== 'number') return null;
+    const text = String(reference).trim();
+    if (categories.has(text)) return text;
+    const path = categoryPathKey(text);
+    return exact.has(path) ? exact.get(path) : suffix.get(path) ?? null;
+  };
+}
+
+function rowsWithAccessoryCategories(rows, categories) {
+  const resolve = categoryResolver(categories);
+  return rows.flatMap((row) => {
+    const primary = resolve(row.category_external_id) ?? resolve(row.imported_parent);
+    const secondary = Array.isArray(row.imported_alt_parents) ? row.imported_alt_parents : [];
+    const categoryIds = [...new Set([primary, ...secondary.map(resolve)].filter(Boolean))];
+    return categoryIds.length ? [{ ...row, category_external_id: primary, categoryIds }] : [];
+  });
 }
 
 export function isTradeInPhone(product, categories) {
@@ -119,7 +163,8 @@ const productsSql = `
          product.category_external_id, product.brand, product.popularity, product.horoshop_created_at,
          product.characteristics AS product_characteristics, product.source_data -> 'color' AS product_color,
          product.source_data -> 'color_hex' AS product_color_hex,
-         product.condition_label, product.source_data -> 'accessories' AS imported_accessories
+         product.condition_label, product.source_data -> 'accessories' AS imported_accessories,
+         product.source_data -> 'parent' AS imported_parent, product.source_data -> 'alt_parent' AS imported_alt_parents
   FROM search_horoshop_products AS product
   WHERE product.connection_id = $1 AND product.generation = $2 AND product.active = TRUE AND product.visible = TRUE`;
 
@@ -148,11 +193,23 @@ export async function calculatorCategories(db, connection) {
   return new Map(rows.map((row) => [row.external_id, row]));
 }
 
-export function calculatorAccessoryCategoryOptions(categories) {
-  return [...categories.values()].map(({ id, external_id }) => ({
-    id,
-    title: breadcrumbs({ category_external_id: external_id }, categories).reverse().filter(Boolean).join(' / ') || external_id
-  })).sort((a, b) => a.title.localeCompare(b.title, 'uk'));
+export async function calculatorAccessoryCategoryOptions(db, connection, categories, savedIds) {
+  const { rows } = await db.query(productsSql, connectionParameters(connection));
+  const categorized = rowsWithAccessoryCategories(rows, categories);
+  const accessories = await availableAccessories(db, connection, categories, categorized);
+  const categoryIdsByProduct = new Map(categorized.map((row) => [row.product_id, row.categoryIds]));
+  const counts = new Map();
+  for (const { id } of accessories) {
+    const included = new Set(categoryIdsByProduct.get(id).flatMap((categoryId) => categoryAncestors(categories, categoryId)));
+    for (const categoryId of included) counts.set(categoryId, (counts.get(categoryId) || 0) + 1);
+  }
+  const saved = new Set(savedIds);
+  return [...categories.values()].flatMap(({ id, external_id }) => {
+    const productCount = counts.get(external_id) || 0;
+    if (!productCount && !saved.has(id)) return [];
+    const title = breadcrumbs({ category_external_id: external_id }, categories).reverse().filter(Boolean).join(' / ') || external_id;
+    return [{ id, title, productCount }];
+  }).sort((a, b) => a.title.localeCompare(b.title, 'uk'));
 }
 
 export async function productOffers(db, connection, categories, products) {
@@ -214,6 +271,11 @@ function categoryTree(categories, roots) {
   return [...included];
 }
 
+async function availableAccessories(db, connection, categories, rows) {
+  const products = await productOffers(db, connection, categories, rows.filter((row) => !isTradeInPhone(row, categories)));
+  return products.filter((product) => product.offers.some((offer) => offer.inStock && offer.price !== null));
+}
+
 export async function calculatorAccessories(db, connection, categories, productId, { categoryIds = null, productIds } = {}) {
   if (categoryIds?.length === 0) return [];
   const params = [...connectionParameters(connection), productId];
@@ -229,22 +291,27 @@ export async function calculatorAccessories(db, connection, categories, productI
   ]);
   const parent = parents.rows[0];
   if (!parent || !isTradeInPhone(parent, categories)) return [];
-  const links = references?.rows ?? [];
+  if (categoryIds !== null) {
+    const selected = new Set(categoryIds);
+    const roots = [...categories.values()].filter(({ id }) => selected.has(id)).map(({ external_id }) => external_id);
+    if (!roots.length) return [];
+    const included = new Set(categoryTree(categories, roots));
+    const requestedProducts = productIds ? ` AND ${matchesAny('product.id', productIds, params)}` : '';
+    const { rows } = await db.query(productsSql + ` AND product.id <> $3${requestedProducts} ORDER BY product.id`, params);
+    const matching = rowsWithAccessoryCategories(rows, categories).filter((row) => row.categoryIds.some((id) => included.has(id)));
+    return availableAccessories(db, connection, categories, matching);
+  }
+
+  const links = references.rows;
   const ids = links.map((link) => link.accessory_product_id).filter(Boolean);
   const roots = links.map((link) => link.accessory_category).filter(Boolean);
-  const imported = !references || links.some((link) => link.published_at) ? []
+  const imported = links.some((link) => link.published_at) ? []
     : sourceAccessories({ accessories: parent.imported_accessories }).items;
   const articles = imported.filter((item) => item.type === 'article').map((item) => item.value);
   roots.push(...imported.filter((item) => item.type === 'category').map((item) => item.value));
-  if (categoryIds !== null) {
-    const selected = new Set(categoryIds);
-    for (const category of categories.values()) {
-      if (selected.has(category.id)) roots.push(category.external_id);
-    }
-  }
   if (!ids.length && !roots.length && !articles.length) return [];
   const targetCategories = matchesAny('product.category_external_id', categoryTree(categories, roots), params);
-  const scope = categoryIds !== null ? targetCategories : `(
+  const scope = `(
     ${matchesAny('product.id', ids, params)} OR ${targetCategories} OR ${matchesAny('product.sku', articles, params)}
     OR product.id IN (SELECT product_id FROM search_horoshop_modifications
                       WHERE connection_id = $1 AND generation = $2 AND active = TRUE AND ${matchesAny('sku', articles, params)})
@@ -252,6 +319,5 @@ export async function calculatorAccessories(db, connection, categories, productI
   const requestedProducts = productIds ? ` AND ${matchesAny('product.id', productIds, params)}` : '';
   const { rows } = await db.query(productsSql + `
     AND product.id <> $3 AND ${scope}${requestedProducts} ORDER BY product.id`, params);
-  const products = await productOffers(db, connection, categories, rows.filter((row) => !isTradeInPhone(row, categories)));
-  return products.filter((product) => product.offers.some((offer) => offer.inStock && offer.price !== null));
+  return availableAccessories(db, connection, categories, rows);
 }

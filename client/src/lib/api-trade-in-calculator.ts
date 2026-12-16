@@ -19,6 +19,7 @@ export interface TradeInCalculatorWidget {
 export interface TradeInAccessoryCategory {
   id: string;
   title: string;
+  productCount: number;
 }
 export interface TradeInCalculatorLibrary {
   items: TradeInCalculatorWidget[];

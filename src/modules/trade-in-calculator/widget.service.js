@@ -24,7 +24,9 @@ export async function listCalculatorWidgets(userId) {
     pool.query('SELECT * FROM trade_in_calculators WHERE user_id = $1 ORDER BY updated_at DESC, id', [userId]),
     calculatorConnection(pool)
   ]);
-  const accessoryCategories = connection ? calculatorAccessoryCategoryOptions(await calculatorCategories(pool, connection)) : [];
+  const savedCategoryIds = rows.flatMap((row) => row.accessory_category_ids ?? []);
+  const accessoryCategories = connection
+    ? await calculatorAccessoryCategoryOptions(pool, connection, await calculatorCategories(pool, connection), savedCategoryIds) : [];
   return { items: rows.map((row) => serialize(row, connection)), storeDomain: connection?.store_domain || null, accessoryCategories };
 }
 

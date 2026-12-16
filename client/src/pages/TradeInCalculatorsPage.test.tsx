@@ -107,7 +107,11 @@ describe('Trade-in calculator tool', () => {
       id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
       name: 'Trade-in для магазину', revision: 1, active: false, published: false, accessoryCategoryIds: null
     };
-    const categories = [{ id: 'cases', title: 'Аксесуари / Чохли' }, { id: 'chargers', title: 'Зарядні пристрої' }];
+    const categories = [
+      { id: 'cases', title: 'Аксесуари / Чохли', productCount: 5 },
+      { id: 'chargers', title: 'Зарядні пристрої', productCount: 1 },
+      { id: 'old', title: 'Старий каталог', productCount: 0 }
+    ];
     mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua', accessoryCategories: categories });
     mocks.intake.mockResolvedValue({ settings: { models: [], colors: [] }, images: {} });
     mocks.update.mockReset().mockResolvedValue({ ...widget, revision: 2, accessoryCategoryIds: ['cases', 'chargers'] });
@@ -115,17 +119,19 @@ describe('Trade-in calculator tool', () => {
     fireEvent.click(await screen.findByRole('button', { name: widget.name }));
     expect(screen.getByRole('radio', { name: 'Супутні товари смартфона з Хорошопа' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'Товари з вибраних категорій' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Аксесуари / Чохли' }));
+    expect(screen.getByText('Каталог mobiletrend.com.ua. Кількість доступних товарів враховує підкатегорії.')).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /Старий каталог/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Аксесуари / Чохли Доступно 5' }));
     const search = screen.getByRole('searchbox', { name: 'Пошук категорії' });
     fireEvent.change(search, { target: { value: 'зарядні' } });
-    expect(screen.queryByRole('checkbox', { name: 'Аксесуари / Чохли' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Зарядні пристрої' }));
+    expect(screen.queryByRole('checkbox', { name: /Аксесуари \/ Чохли/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Зарядні пристрої Доступно 1' }));
     expect(screen.getByText('Вибрано категорій · 2')).toBeVisible();
     const save = screen.getByRole('button', { name: 'Зберегти налаштування аксесуарів' });
     fireEvent.click(save);
     await waitFor(() => expect(save).toBeDisabled());
     expect(mocks.update).toHaveBeenCalledWith(widget.id, { revision: 1, accessoryCategoryIds: ['cases', 'chargers'] });
     fireEvent.change(search, { target: { value: '' } });
-    expect(screen.getByRole('checkbox', { name: 'Аксесуари / Чохли' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Аксесуари \/ Чохли/ })).toBeChecked();
   });
 });
