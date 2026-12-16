@@ -10,12 +10,19 @@ export function connectCalculatorFrame(root: HTMLElement, publicId: string) {
   }
 
   window.addEventListener('message', (event) => {
-    if (event.source !== window.parent || event.origin === 'null'
-      || event.data?.type !== 'mt-trade-in:init' || event.data.publicId !== publicId) return;
+    const message = event.data;
+    if (event.source !== window.parent || event.origin === 'null' || message?.publicId !== publicId) return;
     if (parentOrigin && parentOrigin !== event.origin) return;
-    parentOrigin = event.origin;
-    lastHeight = 0;
-    reportHeight();
+    if (message.type === 'mt-trade-in:init') {
+      parentOrigin = event.origin;
+      lastHeight = 0;
+      reportHeight();
+    }
+    if (parentOrigin && message.type === 'mt-trade-in:viewport'
+      && Number.isFinite(message.top) && Number.isFinite(message.height) && message.top >= 0 && message.height > 0) {
+      root.style.setProperty('--tic-viewport-top', `${message.top}px`);
+      root.style.setProperty('--tic-viewport-height', `${message.height}px`);
+    }
   });
   new ResizeObserver(reportHeight).observe(root);
 
