@@ -54,16 +54,15 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone,
   const amount = cart.length ? tradeInMoney(Math.abs(itemTotal - estimate))
     : devices.length || draftPhone ? `${maximum ? 'до ' : ''}${tradeInMoney(estimate)}` : '—';
 
-  return <aside className="tic-summary" aria-label="Ваш обмін">
+  return <aside className="tic-summary" aria-label="Ваш обмін" data-expanded={expanded}>
     <div className="tic-summary__head">
-      <h2><Icon name="tradeIn" size={22} /> Ваш обмін</h2>
+      <h2><span className="tic-summary__icon"><Icon name="tradeIn" size={20} /></span>Ваш обмін</h2>
       <button className="tic-summary__toggle" type="button" aria-expanded={expanded} aria-controls={detailsId}
         onClick={() => setExpanded(!expanded)}>
         <span>Деталі</span><Icon name="chevronRight" size={18} />
       </button>
-      <p className="tic-summary__amount" aria-live="polite"><span>{label}</span><strong>{amount}</strong></p>
     </div>
-    <div className="tic-summary__body" id={detailsId} data-expanded={expanded}>
+    <div className="tic-summary__body" id={detailsId}>
       <div className="tic-summary__group tic-summary__trade-in">
         <h3>Здаєте</h3>
         {devices.length > 0 && <ul>{devices.map((device, index) => <li key={index}>
@@ -78,7 +77,7 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone,
       </div>
       <div className="tic-summary__group">
         <h3>Обираєте</h3>
-        {cart.length ? <ul>{cart.map(({ offer, quantity, forProductId }) => <li key={`${forProductId}:${offer.id}`}>
+        {cart.length ? <ul className="tic-summary__items">{cart.map(({ offer, quantity, forProductId }) => <li key={`${forProductId}:${offer.id}`}>
           <span>{offer.title}{quantity > 1 && ` × ${quantity}`}</span>
           <span className="tic-summary__price">{tradeInMoney(offer.price * quantity)}</span>
         </li>)}</ul> : <p>Товари ще не обрано.</p>}
@@ -87,11 +86,12 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone,
         <div><dt>Оцінка iPhone</dt><dd>{tradeInMoney(estimate)}</dd></div>
         <div><dt>Вартість товарів</dt><dd>{tradeInMoney(itemTotal)}</dd></div>
       </dl>}
-      <p className="tic-summary__note">Остаточну оцінку підтвердимо після огляду в магазині.</p>
     </div>
+    <p className="tic-summary__amount" aria-live="polite"><span>{label}</span><strong>{amount}</strong></p>
+    <p className="tic-summary__note">Остаточну оцінку підтвердимо після огляду в магазині.</p>
     {addPhone && <div className="tic-summary__footer">
       <button className="tic-summary__add-phone" type="button" onClick={addPhone} disabled={addingDisabled}>
-        <Icon name="add" size={16} /> Здати ще один телефон
+        <span className="tic-summary__icon"><Icon name="add" size={16} /></span>Здати ще один телефон
       </button>
     </div>}
   </aside>;

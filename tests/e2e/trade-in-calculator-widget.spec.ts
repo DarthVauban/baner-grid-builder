@@ -317,6 +317,9 @@ for (const mobile of [false, true]) {
       await expect(accessoryCard.getByRole('button', { name: 'Додати аксесуар' })).toBeEnabled();
       await expect(cards).toHaveCount(accessories.length);
       await expect(amount).toHaveText(/4\s999 ₴/);
+      await expect(amount).toHaveCSS('color', 'rgb(251, 221, 19)');
+      const amountBlock = sidebar.locator('.tic-summary__amount');
+      await expect(amountBlock).toHaveCSS('background-color', 'rgb(0, 0, 0)');
       const accessoryRow = await cards.evaluateAll((items) => {
         const first = items[0].getBoundingClientRect();
         const row = items.map((item) => item.getBoundingClientRect()).filter((item) => item.top === first.top);
@@ -331,16 +334,22 @@ for (const mobile of [false, true]) {
       expect(gap).toBeGreaterThanOrEqual(0);
       expect(gap).toBeLessThanOrEqual(36);
       const selectedPhone = sidebar.getByText(offer.title, { exact: true });
+      const toggle = sidebar.getByRole('button', { name: 'Деталі' });
       if (mobile) {
         await expect(selectedPhone).toBeHidden();
-        const toggle = sidebar.getByRole('button', { name: 'Деталі' });
+        await expect(amount).toBeVisible();
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-        await expect(selectedPhone).toBeVisible();
+      }
+      await expect(selectedPhone).toBeVisible();
+      const [detailsBounds, amountBounds] = await Promise.all([
+        sidebar.getByText('Вартість товарів').boundingBox(), amountBlock.boundingBox()
+      ]);
+      expect(detailsBounds!.y + detailsBounds!.height).toBeLessThan(amountBounds!.y);
+      if (mobile) {
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      } else {
-        await expect(selectedPhone).toBeVisible();
+        await expect(amount).toBeVisible();
       }
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(frame.getByRole('heading', { name: 'Додайте ще смартфон' })).toBeVisible();
