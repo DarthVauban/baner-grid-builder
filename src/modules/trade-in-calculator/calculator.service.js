@@ -23,6 +23,7 @@ export async function calculatorData({ generation = null, intake = null, db = po
   return {
     devices: intakeRates(settings).map(({ colors: _colors, ...rate }) => ({ ...rate, imageUrl: images.get(rate.modelId) || '' })),
     models,
+    showModelListPhotos: settings.showModelListPhotos,
     products,
     stores: stores.rows.map(serializePublicStoreMapPoint).map(({ id, name, city, address, hoursText }) => ({
       id, name, city, address, hoursText

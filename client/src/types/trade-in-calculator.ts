@@ -19,6 +19,7 @@ export interface TradeInIntakeModel {
 export interface TradeInIntakeSettings {
   models: TradeInIntakeModel[];
   colors: TradeInIntakeColor[];
+  showModelListPhotos?: boolean;
 }
 
 export interface TradeInIntakePhotoAsset {
@@ -98,6 +99,7 @@ export interface TradeInStore {
 export interface TradeInCalculatorData {
   devices: TradeInRate[];
   models?: Array<{ id: string; name: string; imageUrl: string; colors: TradeInIntakeColor[] }>;
+  showModelListPhotos?: boolean;
   products: TradeInProductGroup[];
   stores: TradeInStore[];
   storeUrl: string;

@@ -49,7 +49,7 @@ export async function updateCalculatorWidget(userId, id, input) {
   }
   const generation = input.published === undefined ? widget.connection_generation
     : input.published ? connection.generation : null;
-  const intake = input.intake ?? widget.intake_settings;
+  const intake = input.intake ? { ...widget.intake_settings, ...input.intake } : widget.intake_settings;
   if (input.intake) await assertIntakePhotos(pool, input.intake, widget.intake_settings, userId);
   const accessoryCategoryIds = input.accessoryCategoryIds === undefined ? widget.accessory_category_ids : input.accessoryCategoryIds;
   if (input.accessoryCategoryIds?.length) {

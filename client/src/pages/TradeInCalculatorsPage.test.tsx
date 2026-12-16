@@ -92,6 +92,7 @@ describe('Trade-in calculator tool', () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(widget.id, {
       revision: 1,
       intake: {
+        showModelListPhotos: true,
         colors: [{ id: expect.any(String), name: 'Ocean Blue', hex: blue.hex }, { id: expect.any(String), name: 'Natural', hex: '#b9c3d7' }, blue],
         models: [
           { id: expect.any(String), name: 'iPhone 17', photoOfferId: null, colorIds: [],
@@ -132,8 +133,38 @@ describe('Trade-in calculator tool', () => {
     expect(screen.getByRole('group', { name: 'Фото моделі' }).querySelector('img')).toHaveAttribute('src', uploaded.imageUrl);
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти налаштування приймання' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(widget.id, {
-      revision: 1, intake: { models: [{ ...model, photoOfferId: null, photoAssetId: uploaded.id }], colors: [] }
+      revision: 1, intake: { models: [{ ...model, photoOfferId: null, photoAssetId: uploaded.id }], colors: [], showModelListPhotos: true }
     }));
+  });
+
+  it('saves the model list display mode independently of model changes', async () => {
+    const widget = {
+      id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
+      name: 'Trade-in iPhone', revision: 1, active: true, published: true, accessoryCategoryIds: null
+    };
+    const model = { id: 'iphone-16', name: 'iPhone 16', photoOfferId: 'catalog-photo', colorIds: [],
+      rates: [{ id: 'iphone-16-128', storageGb: 128, pricesUah: { physical: 16000, esim: 15000, defects: 13000 } }] };
+    const settings = { models: [model], colors: [] };
+    const images = { [model.id]: '/catalog/iphone.webp' };
+    mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua', accessoryCategories: [] });
+    mocks.intake.mockResolvedValueOnce({ settings, images });
+    const savedSettings = { ...settings, showModelListPhotos: false };
+    mocks.intake.mockResolvedValue({ settings: savedSettings, images });
+    mocks.update.mockReset().mockResolvedValue({ ...widget, revision: 2 });
+    render(<QueryClientProvider client={new QueryClient()}><TradeInCalculatorsPage /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: widget.name }));
+
+    const modes = within(await screen.findByRole('group', { name: 'Список моделей у калькуляторі' }));
+    const save = screen.getByRole('button', { name: 'Зберегти налаштування приймання' });
+    expect(modes.getByRole('radio', { name: 'З фото' })).toBeChecked();
+    expect(save).toBeDisabled();
+    fireEvent.click(modes.getByRole('radio', { name: 'Без фото' }));
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(widget.id, { revision: 1, intake: savedSettings }));
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(modes.getByRole('radio', { name: 'Без фото' })).toBeChecked();
   });
 
   it('selects accessory categories from the catalog and saves them for the current calculator', async () => {

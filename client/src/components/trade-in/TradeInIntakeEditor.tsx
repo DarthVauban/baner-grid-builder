@@ -204,6 +204,7 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
   save: (value: TradeInIntakeSettings) => void;
 }) {
   const [models, setModels] = useState(() => editableModels(initial));
+  const [showModelListPhotos, setShowModelListPhotos] = useState(initial.showModelListPhotos ?? true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [pickedPhotos, setPickedPhotos] = useState<Record<string, string>>({});
@@ -214,7 +215,8 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
   const savedModels = new Map(initial.models.map((model) => [model.id, model]));
   const issues = new Map(models.map((model) => [model.id, modelIssue(model, models)]));
   const invalid = [...issues.values()].filter(Boolean).length;
-  const dirty = hashKey([models]) !== hashKey([editableModels(initial)]);
+  const dirty = showModelListPhotos !== (initial.showModelListPhotos ?? true)
+    || hashKey([models]) !== hashKey([editableModels(initial)]);
   const visible = models.filter((model) => model.id === expandedId || nameKey(model.name).includes(nameKey(filter)));
 
   function choosePhoto(modelId: string, photo: PhotoChoice | null) {
@@ -235,12 +237,21 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!dirty || invalid || !models.length || uploadPhoto.isPending) return;
-    const value = saveSettings(models, initial);
+    const value = { ...saveSettings(models, initial), showModelListPhotos };
     setModels(editableModels(value));
     save(value);
   }
 
   return <form className="intake-editor" onSubmit={submit}>
+    <fieldset className="intake-editor__section">
+      <legend>Список моделей у калькуляторі</legend>
+      <div className="intake-editor__list-modes">
+        <label><input type="radio" name="model-list-photos" checked={showModelListPhotos}
+          onChange={() => setShowModelListPhotos(true)} /> З фото</label>
+        <label><input type="radio" name="model-list-photos" checked={!showModelListPhotos}
+          onChange={() => setShowModelListPhotos(false)} /> Без фото</label>
+      </div>
+    </fieldset>
     <div className="intake-editor__toolbar">
       {models.length > 0 && <label className="campaign-name">Моделі iPhone
         <input type="search" value={filter} placeholder="Знайти модель"

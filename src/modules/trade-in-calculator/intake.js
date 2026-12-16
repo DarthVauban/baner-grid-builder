@@ -6,6 +6,7 @@ import { calculatorCategories, calculatorConnection, calculatorProducts } from '
 const key = z.string().trim().min(1).max(80);
 const amount = z.number().int().positive().max(1_000_000);
 export const intakeInput = z.object({
+  showModelListPhotos: z.boolean().optional(),
   colors: z.array(z.object({
     id: key,
     name: z.string().trim().min(1).max(80),
@@ -62,7 +63,7 @@ export async function intakeProducts(db, generation = null) {
 }
 
 export async function loadIntakeSettings(db, saved) {
-  if (saved) return saved;
+  if (saved) return { ...saved, showModelListPhotos: saved.showModelListPhotos ?? true };
   const { rows } = await db.query(`
     SELECT id, model, storage_gb, defects_uah, ideal_physical_sim_uah, ideal_esim_uah
     FROM trade_in_iphone_prices ORDER BY model, storage_gb`);
@@ -76,7 +77,7 @@ export async function loadIntakeSettings(db, saved) {
       pricesUah: { defects: row.defects_uah, physical: row.ideal_physical_sim_uah, esim: row.ideal_esim_uah }
     });
   }
-  return { models: [...models.values()], colors: [] };
+  return { models: [...models.values()], colors: [], showModelListPhotos: true };
 }
 
 function intakePhotoIds(settings) {
