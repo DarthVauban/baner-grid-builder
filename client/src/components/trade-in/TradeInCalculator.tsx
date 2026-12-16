@@ -206,6 +206,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
   const currentModel = models.find((item) => item.id === model);
   const rates = data.devices.filter((rate) => (rate.modelId ?? rate.model) === model);
   const selectedRate = rates.find((rate) => rate.id === draft.rateId);
+  const selectedPhonePhoto = currentModel?.imageUrl || selectedRate?.imageUrl;
   const selectedColor = currentModel?.colors.find(({ id }) => id === draft.colorId);
   const deviceReady = Boolean(selectedRate && (!currentModel?.colors.length || selectedColor));
   const estimates = devices.flatMap((device) => {
@@ -378,10 +379,11 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
         <h2>Пристрій, який здаєте</h2>
         <div className="tic-fields">
           <div className="tic-field tic-field--model"><span>Модель</span>
-            <StyledSelect ariaLabel="Модель" value={model} placeholder="Оберіть модель iPhone" searchable searchPlaceholder="Пошук моделі" showSelectedIcon
+            <StyledSelect ariaLabel="Модель" value={model} placeholder="Оберіть модель iPhone" searchable searchPlaceholder="Пошук моделі"
+              showSelectedIcon showOptionIcons={data.showModelListPhotos !== false}
               options={models.map(({ id, name, imageUrl }) => ({
                 value: id, label: name,
-                icon: data.showModelListPhotos !== false && imageUrl && <span className="tic-model-thumb"><TradeInProductImage imageUrl={imageUrl} alt="" /></span>
+                icon: imageUrl && <span className="tic-model-thumb"><TradeInProductImage imageUrl={imageUrl} alt="" /></span>
               }))}
               onChange={(id) => { setModel(id); setDraft(blankDevice); }} />
           </div>
@@ -400,7 +402,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
           </div>
         </div>
         {deviceReady && selectedRate && <div className="tic-device-preview" role="group" aria-label="Ваш телефон">
-          <TradeInProductImage key={currentModel?.imageUrl} imageUrl={currentModel?.imageUrl} alt={selectedRate.model} />
+          <TradeInProductImage key={selectedPhonePhoto} imageUrl={selectedPhonePhoto} alt={selectedRate.model} />
           <div><small>Ваш телефон</small>
             <h3>{[selectedRate.model, tradeInStorage(selectedRate.storageGb), selectedColor?.name].filter(Boolean).join(' · ')}</h3>
             <strong>до {tradeInMoney(Math.max(...Object.values(selectedRate.prices)))}</strong></div>

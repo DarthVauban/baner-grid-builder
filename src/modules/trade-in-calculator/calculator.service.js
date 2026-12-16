@@ -16,9 +16,8 @@ export async function calculatorData({ generation = null, intake = null, db = po
     db.query(storeSql + ' ORDER BY normalized_city, normalized_name, id'),
     intakeProducts(db, generation)
   ]);
-  const offers = products.flatMap((product) => product.offers);
   const settings = await loadIntakeSettings(db, intake);
-  const models = await intakeModels(db, settings, offers);
+  const models = await intakeModels(db, settings, products);
   const images = new Map(models.map(({ id, imageUrl }) => [id, imageUrl]));
   return {
     devices: intakeRates(settings).map(({ colors: _colors, ...rate }) => ({ ...rate, imageUrl: images.get(rate.modelId) || '' })),

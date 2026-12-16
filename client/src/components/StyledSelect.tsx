@@ -28,6 +28,7 @@ interface StyledSelectProps<T extends SelectValue = string> {
   placeholder?: string;
   inline?: boolean;
   showSelectedIcon?: boolean;
+  showOptionIcons?: boolean;
 }
 
 function sameValue(left: SelectValue, right: SelectValue) {
@@ -48,7 +49,8 @@ export function StyledSelect<T extends SelectValue = string>({
   searchPlaceholder = 'Пошук',
   placeholder,
   inline = false,
-  showSelectedIcon = false
+  showSelectedIcon = false,
+  showOptionIcons = true
 }: StyledSelectProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -224,7 +226,7 @@ export function StyledSelect<T extends SelectValue = string>({
         onMouseEnter={() => setHighlighted(index)}
         onClick={() => selectOption(option)}
       >
-        <span>{option.icon}{option.label}</span>
+        <span>{showOptionIcons && option.icon}{option.label}</span>
         {active && <Icon name="check" size={15} />}
       </button>;
     })}

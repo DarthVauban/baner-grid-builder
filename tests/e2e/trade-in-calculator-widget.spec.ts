@@ -194,9 +194,23 @@ for (const mobile of [false, true]) {
       })).toBeLessThanOrEqual(1);
       await modelSearch.fill('14 Pro');
       const modelOption = frame.getByRole('option', { name: 'iPhone 14 Pro' });
+      const preview = frame.getByRole('group', { name: 'Ваш телефон' });
+      const previewImage = preview.getByRole('img', { name: device.model });
+      async function expectPhonePreview() {
+        await frame.getByRole('button', { name: 'Пам’ять' }).click();
+        await frame.getByRole('option', { name: '128 ГБ' }).click();
+        await expect(preview).toHaveCount(0);
+        await expect(frame.getByRole('button', { name: 'Перейти до оцінки стану' })).toBeDisabled();
+        await frame.getByRole('button', { name: 'Колір' }).click();
+        await frame.getByRole('option', { name: 'Space Black' }).click();
+        await expect(previewImage).toHaveAttribute('src', pinnedPhoto);
+        await expect.poll(() => previewImage.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(20);
+        await expect(preview.getByRole('heading')).toHaveText('iPhone 14 Pro · 128 ГБ · Space Black');
+      }
       await expect(modelOption.locator('img')).toHaveAttribute('src', pinnedPhoto);
       await modelOption.click();
       await expect(modelField.locator('img')).toHaveAttribute('src', pinnedPhoto);
+      await expectPhonePreview();
 
       showModelListPhotos = false;
       await page.reload();
@@ -205,17 +219,8 @@ for (const mobile of [false, true]) {
       await expect(modelOption).toBeVisible();
       await expect(modelOption.locator('img')).toHaveCount(0);
       await modelOption.click();
-      await expect(modelField.locator('img')).toHaveCount(0);
-      await frame.getByRole('button', { name: 'Пам’ять' }).click();
-      await frame.getByRole('option', { name: '128 ГБ' }).click();
-      await expect(frame.getByText('Ваш телефон', { exact: true })).toHaveCount(0);
-      await expect(frame.getByRole('button', { name: 'Перейти до оцінки стану' })).toBeDisabled();
-      await frame.getByRole('button', { name: 'Колір' }).click();
-      await frame.getByRole('option', { name: 'Space Black' }).click();
-      const preview = frame.locator('.tic-device-preview');
-      await expect(preview.getByRole('img', { name: device.model })).toHaveAttribute('src', pinnedPhoto);
-      await expect.poll(() => preview.getByRole('img', { name: device.model }).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(20);
-      await expect(preview.getByRole('heading')).toHaveText('iPhone 14 Pro · 128 ГБ · Space Black');
+      await expect(modelField.locator('img')).toHaveAttribute('src', pinnedPhoto);
+      await expectPhonePreview();
       await expect(amount).toHaveText(/до 18\s000 ₴/);
       await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
       await expectExchangeLayout('У якому стані iPhone?');
