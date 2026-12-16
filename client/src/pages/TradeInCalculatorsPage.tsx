@@ -100,7 +100,7 @@ export default function TradeInCalculatorsPage() {
           </label>
           <button type="submit" className="button button--primary" disabled={!canSave}><Icon name="save" size={16} />Зберегти</button>
         </form>
-        {selected && <TradeInAccessorySettings key={`accessories-${selected.id}`} catalogReady={Boolean(library.data?.storeDomain)}
+        {selected && <TradeInAccessorySettings key={`accessories-${selected.id}`} storeDomain={library.data?.storeDomain ?? null}
           categories={library.data?.accessoryCategories ?? []} savedIds={selected.accessoryCategoryIds ?? null}
           save={(ids) => void saveAccessoryCategories(ids)} />}
         {selected && <TradeInIntakeEditor key={selected.id} widgetId={selected.id} save={(value) => void saveIntake(value)} />}

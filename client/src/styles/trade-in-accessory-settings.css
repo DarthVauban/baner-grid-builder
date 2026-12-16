@@ -9,5 +9,6 @@
   background: var(--surface-soft); border-radius: 10px; list-style: none;
 }
 .trade-in-accessory-categories .trade-in-accessory-option { overflow-wrap: anywhere; }
+.trade-in-accessory-categories small { flex: none; margin-inline-start: auto; color: var(--muted); }
 .trade-in-accessory-categories li + li { border-top: 1px solid var(--line); }
 .trade-in-accessory-settings > .button { margin-top: 16px; }

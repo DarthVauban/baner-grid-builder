@@ -26,6 +26,7 @@ const unavailableAccessory = 'fedb9a4e-de56-4f98-9357-6145846fe135';
 const accessoryRoot = '486d5fdd-b536-46fe-b80a-3b4b932be015';
 const caseCategory = '1b9b12e8-4d8c-400b-9ed4-2be5acaabbb9';
 const chargerCategory = 'ab0f17c9-0063-4f81-8d57-4a552f380ae7';
+const emptyCategory = 'ce9c49ad-ad5c-409f-98d1-beefb7199e18';
 const store = '462e377b-9433-4823-8916-06aa2780432b';
 
 before(async () => {
@@ -40,9 +41,12 @@ before(async () => {
     VALUES ($1, $2, $3, 'phones', '{"uk":"Смартфони"}')`, prefix);
   await pool.query(`
     INSERT INTO search_horoshop_categories (connection_id, generation, last_seen_sync_id, id, external_id, parent_external_id, titles)
-    VALUES ($1, $2, $3, $4, 'accessories', NULL, '{"uk":"Аксесуари"}'),
-           ($1, $2, $3, $5, 'cases', 'accessories', '{"uk":"Чохли"}'),
-           ($1, $2, $3, $6, 'chargers', NULL, '{"uk":"Зарядні пристрої"}')`, [...prefix, accessoryRoot, caseCategory, chargerCategory]);
+    VALUES ($1, $2, $3, $4, 'accessories', 'catalog', '{"uk":"Аксесуари","ru":"Аксессуары"}'),
+           ($1, $2, $3, $5, 'cases', 'accessories', '{"uk":"Чохли","ru":"Чехлы"}'),
+           ($1, $2, $3, $6, 'chargers', 'catalog', '{"uk":"Зарядні пристрої"}'),
+           ($1, $2, $3, $7, 'empty', 'accessories', '{"uk":"Кабелі зі старого асортименту"}'),
+           ($1, $2, $3, gen_random_uuid(), 'catalog', NULL, '{"uk":"Каталог"}')`,
+  [...prefix, accessoryRoot, caseCategory, chargerCategory, emptyCategory]);
   await pool.query(`
     INSERT INTO search_horoshop_products (
       connection_id, generation, last_seen_sync_id, id, external_id, sku, titles, category_external_id,
@@ -53,15 +57,16 @@ before(async () => {
       ($1, $2, $3, $5, '2', 'SAMSUNG-A16', '{"uk":"Samsung Galaxy A16 128GB"}', 'phones', '6999', 'UAH', 'В наявності', 'Samsung',
        'https://example-store.test/a16.webp', '{}', TRUE),
       ($1, $2, $3, $6, '3', 'CASE-16', '{"uk":"Чохол для iPhone 16"}', 'cases', '699.50', 'UAH', 'В наявності', '',
-       'https://example-store.test/case.webp', '{}', TRUE),
+       'https://example-store.test/case.webp', '{"alt_parent":[{"id":"accessories"}]}', TRUE),
       ($1, $2, $3, $7, '4', 'HIDDEN-16', '{"uk":"iPhone 16 прихований"}', 'phones', '2000', 'UAH', 'В наявності', '',
        NULL, '{}', FALSE),
-      ($1, $2, $3, $8, '5', 'OTHER-CASE', '{"uk":"Чохол без призначення"}', 'cases', '100', 'UAH', 'В наявності', '',
-       NULL, '{}', TRUE),
-      ($1, $2, $3, $9, '6', 'CHARGER-20', '{"uk":"Зарядний пристрій 20 Вт"}', 'chargers', '850', 'UAH', 'В наявності', '',
-       NULL, '{}', TRUE),
-      ($1, $2, $3, $10, '7', 'CASE-SOLD', '{"uk":"Чохол розпродано"}', 'cases', '200', 'UAH', 'Немає в наявності', '',
-       NULL, '{}', TRUE)`, [...prefix, parent, other, accessory, hidden, unpublishedAccessory, charger, unavailableAccessory]);
+      ($1, $2, $3, $8, '5', 'OTHER-CASE', '{"uk":"Чохол із текстовим шляхом"}', NULL, '100', 'UAH', 'В наявності', '',
+       NULL, $11::jsonb, TRUE),
+      ($1, $2, $3, $9, '6', 'CHARGER-20', '{"uk":"Зарядний пристрій 20 Вт"}', NULL, '850', 'UAH', 'В наявності', '',
+       NULL, '{"alt_parent":[{"id":"chargers"},"Зарядні пристрої"]}', TRUE),
+      ($1, $2, $3, $10, '7', 'CASE-SOLD', '{"uk":"Кабель розпродано"}', 'empty', '200', 'UAH', 'Немає в наявності', '',
+       NULL, '{}', TRUE)`, [...prefix, parent, other, accessory, hidden, unpublishedAccessory, charger, unavailableAccessory,
+    JSON.stringify({ parent: 'Аксессуары\\Чехлы' })]);
   await pool.query(`
     INSERT INTO search_horoshop_modifications (
       connection_id, generation, last_seen_sync_id, id, product_id, external_id, sku, titles, price, currency, availability, image_url,
@@ -141,12 +146,20 @@ test('selected accessory categories drive preview, storefront availability, quot
   });
   assert.equal(widget.accessoryCategoryIds, null);
   const { accessoryCategories } = (await admin.get(adminBase).expect(200)).body.data;
-  assert.ok(accessoryCategories.some(({ id, title }) => id === caseCategory && title === 'Аксесуари / Чохли'));
+  assert.deepEqual(accessoryCategories.find(({ id }) => id === caseCategory), {
+    id: caseCategory, title: 'Каталог / Аксесуари / Чохли', productCount: 2
+  });
+  assert.equal(accessoryCategories.find(({ id }) => id === accessoryRoot)?.productCount, 2);
+  assert.equal(accessoryCategories.find(({ id }) => id === chargerCategory)?.productCount, 1);
+  assert.equal(accessoryCategories.some(({ id }) => id === emptyCategory), false);
+  assert.equal(accessoryCategories.some(({ title }) => title === 'Смартфони'), false);
   await admin.put(editor).send({ revision: widget.revision, accessoryCategoryIds: [accessoryRoot, accessoryRoot] }).expect(422);
   await admin.put(editor).send({ revision: widget.revision, accessoryCategoryIds: [store] }).expect(422);
 
-  const configured = (await admin.put(editor).send({ revision: widget.revision, accessoryCategoryIds: [accessoryRoot], published: true }).expect(200)).body.data;
-  assert.deepEqual(configured.accessoryCategoryIds, [accessoryRoot]);
+  const configured = (await admin.put(editor).send({ revision: widget.revision, accessoryCategoryIds: [accessoryRoot, emptyCategory], published: true }).expect(200)).body.data;
+  assert.deepEqual(configured.accessoryCategoryIds, [accessoryRoot, emptyCategory]);
+  const savedOptions = (await admin.get(adminBase).expect(200)).body.data.accessoryCategories;
+  assert.equal(savedOptions.find(({ id }) => id === emptyCategory)?.productCount, 0);
   for (const response of [await admin.get(lookup(`${editor}/preview`)).expect(200), await client.get(lookup(base)).expect(200),
     await client.get(lookup(base, other)).expect(200)]) {
     assert.deepEqual(new Set(response.body.data.map(({ id }) => id)), new Set([accessory, unpublishedAccessory]));
