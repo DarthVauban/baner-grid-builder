@@ -155,7 +155,7 @@ for (const mobile of [false, true]) {
           expect(summaryBox!.y + summaryBox!.height).toBeLessThan(workBox!.y);
           expect(summaryBox!.width).toBeCloseTo(workBox!.width, 0);
         } else {
-          expect(summaryBox!.x + summaryBox!.width).toBeLessThan(workBox!.x);
+          expect(workBox!.x + workBox!.width).toBeLessThan(summaryBox!.x);
         }
       }
 

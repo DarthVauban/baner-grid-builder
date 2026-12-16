@@ -78,8 +78,11 @@ body:has(#trade-in-calculator-root) {
 .tic-progress li[aria-current] { font-weight: 800; color: var(--surface); background: var(--ink); }
 .tic-progress li[aria-current] > span { background: var(--yellow); color: var(--ink); }
 .tic-progress li[data-complete=true] > span { background: var(--ink); color: var(--surface); }
-.tic-layout { display: grid; grid-template-columns: clamp(245px, 24%, 312px) minmax(0, 1fr); align-items: start; gap: 1.35rem; }
-.tic-work { display: grid; gap: .9rem; min-width: 0; container-type: inline-size; }
+.tic-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(245px, 24%, 312px);
+  grid-template-areas: "work summary"; align-items: start; gap: 1.35rem;
+}
+.tic-work { grid-area: work; display: grid; gap: .9rem; min-width: 0; container-type: inline-size; }
 .tic-work__header {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .7rem;
   padding: .85rem 0 .6rem; border-bottom: 1px solid var(--divider);
@@ -172,7 +175,7 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
 .tic-option input { accent-color: var(--ink); width: 1rem; height: 1rem; margin: 0; flex: none; }
 .tic-option small, .tic-lines small { display: block; }
 
-.tic-summary { position: sticky; top: 1rem; min-width: 0; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-panel); }
+.tic-summary { grid-area: summary; position: sticky; top: 1rem; min-width: 0; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-panel); }
 .tic-summary__head {
   display: grid; gap: .9rem; padding: 1rem 1.05rem; border-radius: 16px 16px 0 0;
   color: var(--surface); background: var(--ink);
@@ -285,7 +288,7 @@ body:has(#trade-in-calculator-root) .custom-select__menu button > span:has(> :is
 }
 
 @media (max-width: 840px) {
-  .tic-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .tic-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "work"; gap: 1rem; }
   .tic-summary { position: static; }
   .tic-summary__head { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .45rem; }
   .tic-summary:has([data-expanded=false]) .tic-summary__head { border-radius: 16px; }
