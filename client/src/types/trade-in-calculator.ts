@@ -1,5 +1,6 @@
 export type TradeInConditionChoice = 'ideal' | 'defects';
 export type TradeInSim = 'physical' | 'esim';
+export type TradeInMode = 'exchange' | 'sale';
 
 export interface TradeInIntakeColor {
   id: string;
@@ -112,18 +113,21 @@ export interface TradeInCartLine {
   forProductId: string | null;
 }
 
-export interface TradeInCartSelection {
+export interface TradeInSelection {
+  mode?: TradeInMode;
   devices: TradeInDeviceSelection[];
   items: Array<{ productId: string; offerId: string; quantity: number; forProductId: string | null }>;
 }
 
 export interface TradeInQuote {
+  mode: TradeInMode;
   devices: TradeInEstimatedDevice[];
   items: TradeInCartLine[];
   deviceTotal: number;
   itemTotal: number;
   due: number;
   remaining: number;
+  payout: number;
   token: string;
 }
 
@@ -134,7 +138,7 @@ export interface TradeInContact {
   storeId: string;
 }
 
-export interface TradeInCalculatorApplication extends TradeInCartSelection, TradeInContact {
+export interface TradeInCalculatorApplication extends TradeInSelection, TradeInContact {
   quoteToken: string;
   idempotencyKey: string;
   honeypot: string;

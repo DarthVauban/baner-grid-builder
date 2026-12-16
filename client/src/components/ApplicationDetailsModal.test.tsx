@@ -216,6 +216,32 @@ describe('ApplicationDetailsModal answer placement', () => {
     expect(share).toHaveBeenCalledWith(calculatorApplication);
   });
 
+  it('labels a buyback application and shows its payout without a purchase table', () => {
+    const saleApplication: ApplicationRecord = {
+      ...application,
+      source: 'trade_in',
+      values: [
+        ['trade_in_mode', 'Тип заявки', 'sale'],
+        ['trade_in_phone_1', 'Здає iPhone №1', 'iPhone Air · 512 ГБ · ідеальний стан · eSIM · 34 500 ₴'],
+        ['trade_in_payout', 'Попередня сума викупу', '34 500 ₴']
+      ].map(([key, label, value], sortOrder) => ({
+        id: key, fieldId: null, key, label, value, sortOrder, systemFieldType: null, type: 'text',
+        showInSummary: true, optionLabel: key === 'trade_in_mode' ? 'Викуп б/в iPhone' : ''
+      }))
+    };
+    render(<ToastProvider>
+      <ApplicationDetailsModal application={saleApplication} onClose={vi.fn()} onShare={vi.fn()}
+        onStatus={vi.fn()} onClaim={vi.fn()} onComment={vi.fn()} />
+    </ToastProvider>);
+    expect(screen.getByText('Викуп б/в iPhone')).toBeVisible();
+    expect(screen.getByText('iPhone Air')).toBeVisible();
+    expect(screen.queryByRole('table', { name: 'Товари до видачі' })).not.toBeInTheDocument();
+    const sidebar = within(screen.getByRole('complementary', { name: 'Розрахунок і контакти' }));
+    expect(sidebar.getByText('Попередня сума викупу')).toBeVisible();
+    expect(sidebar.getByText('34 500 ₴')).toBeVisible();
+    expect(sidebar.queryByText('Попередня доплата')).not.toBeInTheDocument();
+  });
+
   it('does not duplicate system fields in the primary information grid', () => {
     const systemFieldApplication: ApplicationRecord = {
       ...application,

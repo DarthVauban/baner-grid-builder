@@ -42,9 +42,10 @@ const device = {
 };
 const pinnedPhoto = '/media/catalog/library/pinned-iphone.webp';
 const deviceRate = { id: device.rateId, model: device.model, storageGb: 128, prices: { physical: 1800000, esim: 1650000, defects: 1550000 }, imageUrl: '' };
-const otherRates = Array.from({ length: 14 }, (_, index) => ({
-  ...deviceRate, id: `iphone-model-${index}-128`, model: `iPhone ${index + 4}`
-}));
+const otherRates = [
+  ...Array.from({ length: 14 }, (_, index) => `iPhone ${index + 4}`),
+  'iPhone Duo', 'iPhone 17e', 'iPhone Air', 'iPhone SE (2022)'
+].map((model, index) => ({ ...deviceRate, id: `iphone-model-${index}-128`, model }));
 const store = { id: 'store', name: 'Mobile Trend', city: 'Київ', address: 'вул. Прикладна, 5', hoursText: '10:00–19:00' };
 
 for (const mobile of [false, true]) {
@@ -111,20 +112,26 @@ for (const mobile of [false, true]) {
       } } }));
       await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: accessories } }));
       await page.route(api + '/quote', (route) => {
-        expect(route.request().postDataJSON().devices).toEqual([
+        const selection = route.request().postDataJSON();
+        const sale = selection.mode === 'sale';
+        expect(selection.devices).toEqual([
           { rateId: device.rateId, condition: device.condition, sim: device.sim, colorId: device.colorId }
         ]);
-        expect(route.request().postDataJSON().items).toEqual([
+        expect(selection.items).toEqual(sale ? [] : [
           { productId: offer.productId, offerId: offer.id, quantity: 1, forProductId: null }
         ]);
         return route.fulfill({ json: { data: {
-          devices: [device], items: [{ offer, quantity: 1, forProductId: null }],
-          deviceTotal: 1800000, itemTotal: 2299900, due: 499900, remaining: 0, token: 'reviewed'
+          mode: selection.mode, devices: [device], items: sale ? [] : [{ offer, quantity: 1, forProductId: null }],
+          deviceTotal: 1800000, itemTotal: sale ? 0 : 2299900, due: sale ? 0 : 499900, remaining: 0,
+          payout: sale ? 1800000 : 0, token: sale ? 'sale-reviewed' : 'reviewed'
         } } });
       });
       await page.route(api + '/applications', async (route) => {
-        expect(route.request().postDataJSON()).toMatchObject({ storeId: 'store', quoteToken: 'reviewed', name: 'Олена' });
-        await route.fulfill({ status: 201, json: { data: { id: 'application', number: '10428' } } });
+        const input = route.request().postDataJSON();
+        const sale = input.mode === 'sale';
+        expect(input).toMatchObject({ storeId: 'store', quoteToken: sale ? 'sale-reviewed' : 'reviewed', name: 'Олена' });
+        if (sale) expect(input.items).toEqual([]);
+        await route.fulfill({ status: 201, json: { data: { id: 'application', number: sale ? '10429' : '10428' } } });
       });
 
       await page.goto(storefront + '/trade-in');
@@ -191,6 +198,7 @@ for (const mobile of [false, true]) {
       await modelField.click();
       const modelMenu = frame.getByRole('listbox', { name: 'Модель' });
       const modelSearch = modelMenu.getByRole('textbox', { name: 'Пошук моделі' });
+      expect((await modelMenu.getByRole('option').allTextContents()).slice(0, 4)).toEqual(['iPhone Duo', 'iPhone 17e', 'iPhone Air', 'iPhone 17']);
       await modelMenu.evaluate((menu) => { menu.scrollTop = 85; });
       expect(await modelMenu.evaluate((menu) => menu.scrollTop)).toBeGreaterThan(0);
       await expect(modelMenu.locator('.custom-select__search')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
@@ -206,7 +214,7 @@ for (const mobile of [false, true]) {
         await frame.getByRole('button', { name: 'Пам’ять' }).click();
         await frame.getByRole('option', { name: '128 ГБ' }).click();
         await expect(preview).toHaveCount(0);
-        await expect(frame.getByRole('button', { name: 'Перейти до оцінки стану' })).toBeDisabled();
+        await expect(work.getByRole('button', { name: 'Далі', exact: true })).toBeDisabled();
         await frame.getByRole('button', { name: 'Колір' }).click();
         await frame.getByRole('option', { name: 'Space Black' }).click();
         await expect(previewImage).toHaveAttribute('src', pinnedPhoto);
@@ -228,16 +236,16 @@ for (const mobile of [false, true]) {
       await expect(modelField.locator('img')).toHaveAttribute('src', pinnedPhoto);
       await expectPhonePreview();
       await expect(amount).toHaveText(/до 18\s000 ₴/);
-      await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await expectExchangeLayout('У якому стані iPhone?');
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(preview).toBeVisible();
-      await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await frame.getByRole('radio', { name: 'Ідеальний стан' }).check();
       await frame.getByRole('radio', { name: 'Лише eSIM' }).check();
       await expect(amount).toHaveText(/16\s500 ₴/);
       await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
-      await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await expectExchangeLayout('Ваші iPhone оцінено');
       const addTradeInPhone = sidebar.getByRole('button', { name: 'Здати ще один телефон' });
       await expect(addTradeInPhone).toBeVisible();
@@ -252,14 +260,14 @@ for (const mobile of [false, true]) {
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(frame.getByRole('radio', { name: 'Ідеальний стан' })).toBeChecked();
-      await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await expect(frame.getByRole('button', { name: 'Змінити', exact: true })).toHaveCount(1);
-      await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await expectExchangeLayout('Оберіть смартфон');
       await expect(frame.getByRole('button', { name: 'Вживані', exact: true })).toHaveCount(0);
       const cards = frame.getByRole('article');
       await expect(cards).toHaveCount(pageSize);
-      await expect(work.getByRole('button', { name: 'До підсумку' })).toBeDisabled();
+      await expect(work.getByRole('button', { name: 'Далі', exact: true })).toBeDisabled();
       if (!mobile) {
         await page.setViewportSize({ width: 1050, height: deviceSettings.viewport.height });
         await expect(cards).toHaveCount(15);
@@ -395,9 +403,9 @@ for (const mobile of [false, true]) {
       const summaryBox = await sidebar.boundingBox();
       expect(summaryBox!.height).toBeLessThanOrEqual(mobile ? deviceSettings.viewport.height * 0.6 + 1 : 704);
       const addAnother = sidebar.getByRole('button', { name: 'Здати ще один телефон' });
-      const reviewInSidebar = sidebar.getByRole('button', { name: 'Переглянути обмін' });
+      const reviewInSidebar = sidebar.getByRole('button', { name: 'Далі', exact: true });
       expect((await addAnother.boundingBox())!.width).toBeCloseTo((await reviewInSidebar.boundingBox())!.width, 0);
-      await expect(work.getByRole('button', { name: 'Переглянути обмін' })).toBeVisible();
+      await expect(work.getByRole('button', { name: 'Далі', exact: true })).toBeVisible();
       await reviewInSidebar.click();
       await expectExchangeLayout('Перевірте ваш обмін');
       if (mobile) await toggle.click();
@@ -407,16 +415,38 @@ for (const mobile of [false, true]) {
       await expect(work.getByText(offer.title, { exact: true })).toHaveCSS('font-weight', '400');
       await expect(work.getByText(/22\s999 ₴/)).toHaveCSS('font-weight', '400');
       await expect(work.getByRole('button', { name: 'Додати смартфон' })).toHaveCSS('font-weight', '400');
-      await work.getByRole('button', { name: 'До оформлення' }).click();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await expectExchangeLayout('Оформіть заявку');
-      await frame.getByRole('button', { name: 'Місто' }).click();
-      await frame.getByRole('option', { name: 'Київ' }).click();
-      await frame.getByRole('radio', { name: /вул. Прикладна/ }).check();
-      await frame.getByLabel('Ім’я').fill('Олена');
-      await frame.getByLabel('Номер телефону').fill('0501112233');
-      await frame.getByRole('button', { name: 'Надіслати заявку' }).click();
-      await expect(frame.getByText('10428')).toBeVisible();
+      async function submitApplication(number: string) {
+        await frame.getByRole('button', { name: 'Місто' }).click();
+        await frame.getByRole('option', { name: 'Київ' }).click();
+        await frame.getByRole('radio', { name: /вул. Прикладна/ }).check();
+        await frame.getByLabel('Ім’я').fill('Олена');
+        await frame.getByLabel('Номер телефону').fill('0501112233');
+        await frame.getByRole('button', { name: 'Надіслати заявку' }).click();
+        await expect(frame.getByText(number)).toBeVisible();
+      }
+      await submitApplication('10428');
       await expectExchangeLayout('Заявку прийнято');
+
+      await page.reload();
+      await modelField.click();
+      await modelSearch.fill('14 Pro');
+      await modelOption.click();
+      await expectPhonePreview();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
+      await frame.getByRole('radio', { name: 'Ідеальний стан' }).check();
+      await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
+      await frame.getByRole('radio', { name: /Продати як б\/в/ }).check();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
+      await expect(work.getByRole('heading', { name: 'Перевірте заявку на викуп' })).toBeVisible();
+      const buyback = frame.getByRole('complementary', { name: 'Ваш викуп' });
+      await expect(buyback.getByText('Попередня сума викупу')).toBeVisible();
+      await expect(buyback.locator('.tic-summary__amount strong')).toHaveText(/18\s000 ₴/);
+      await buyback.getByRole('button', { name: 'Далі', exact: true }).click();
+      await submitApplication('10429');
+      await expect(work.getByText('Попередня сума викупу')).toBeVisible();
     });
   });
 }
