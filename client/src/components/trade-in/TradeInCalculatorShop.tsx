@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import type { TradeInCatalogOffer, TradeInOffer, TradeInProductGroup } from '../../types/trade-in-calculator';
 import { Icon } from '../Icon';
 import { StyledSelect } from '../StyledSelect';
@@ -37,14 +37,13 @@ export const defaultShopFilters: ShopFilters = {
   search: '', brand: '', storage: '', order: 'popular', min: '', max: ''
 };
 
-export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready, header }: {
+export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, ready }: {
   products: TradeInProductGroup[];
   filters: ShopFilters;
   setFilters: (filters: ShopFilters) => void;
   credit: number;
   onAdd: (offer: TradeInOffer) => void;
   ready: boolean;
-  header: ReactNode;
 }) {
   const [limit, setLimit] = useState(12);
   const brands = [...new Set(products.map((product) => product.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'uk'));
@@ -75,7 +74,8 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
     setFilters(defaultShopFilters);
     setLimit(12);
   };
-  const filterPanel = <section className="tic-panel tic-filters" aria-label="Фільтри каталогу">
+  return <>
+    <section className="tic-panel tic-filters" aria-label="Фільтри каталогу">
       <div className="tic-filters__top">
         <label className="tic-field"><span>Пошук моделі</span>
           <input value={filters.search} onChange={(event) => change({ search: event.target.value })} placeholder="Модель або артикул" />
@@ -107,22 +107,17 @@ export function TradeInCatalog({ products, filters, setFilters, credit, onAdd, r
           </label>
         </div>
       </details>
-  </section>;
-  return <>
-    {header}
-    <div className="tic-content">
-      {filterPanel}
-      {results.length ? <div className="tic-product-grid">
-        {results.slice(0, limit).map((group) =>
-          <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} />
-        )}
-      </div> : <div className="tic-panel tic-empty">
-        <h2>{ready ? 'Нічого не знайдено' : 'Каталог тимчасово недоступний'}</h2>
-        <p>{ready ? 'Спробуйте іншу модель або змініть фільтри.' : 'Спробуйте повернутися до вибору трохи пізніше.'}</p>
-        {ready && <button className="tic-button" type="button" onClick={reset}>Скинути фільтри</button>}
-      </div>}
-      {limit < results.length && <button className="tic-button tic-shop-more" type="button" onClick={() => setLimit(limit + 12)}>Показати ще</button>}
-    </div>
+    </section>
+    {results.length ? <div className="tic-product-grid">
+      {results.slice(0, limit).map((group) =>
+        <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} />
+      )}
+    </div> : <div className="tic-panel tic-empty">
+      <h2>{ready ? 'Нічого не знайдено' : 'Каталог тимчасово недоступний'}</h2>
+      <p>{ready ? 'Спробуйте іншу модель або змініть фільтри.' : 'Спробуйте повернутися до вибору трохи пізніше.'}</p>
+      {ready && <button className="tic-button" type="button" onClick={reset}>Скинути фільтри</button>}
+    </div>}
+    {limit < results.length && <button className="tic-button tic-shop-more" type="button" onClick={() => setLimit(limit + 12)}>Показати ще</button>}
   </>;
 }
 

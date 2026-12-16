@@ -144,7 +144,22 @@ for (const mobile of [false, true]) {
       }
       const frame = container.frameLocator('iframe');
       const root = frame.locator('#trade-in-calculator-root');
-      await expect(frame.getByRole('heading', { name: 'Оцініть свій iPhone' })).toBeVisible();
+      const sidebar = frame.getByRole('complementary', { name: 'Ваш обмін' });
+      const work = root.locator('.tic-work');
+      const amount = sidebar.locator('.tic-summary__amount strong');
+      async function expectExchangeLayout(title: string) {
+        await expect(work.getByRole('heading', { name: title, exact: true })).toBeVisible();
+        await expect(sidebar).toBeVisible();
+        const [summaryBox, workBox] = await Promise.all([sidebar.boundingBox(), work.boundingBox()]);
+        if (mobile) {
+          expect(summaryBox!.y + summaryBox!.height).toBeLessThan(workBox!.y);
+          expect(summaryBox!.width).toBeCloseTo(workBox!.width, 0);
+        } else {
+          expect(summaryBox!.x + summaryBox!.width).toBeLessThan(workBox!.x);
+        }
+      }
+
+      await expectExchangeLayout('Оцініть свій iPhone');
       await expect(root.locator('.tic')).toHaveCSS('background-color', 'rgb(246, 245, 242)');
       const devicePanel = root.locator('.tic-panel');
       await expect(devicePanel).toHaveCSS('background-color', 'rgb(255, 255, 255)');
@@ -186,13 +201,18 @@ for (const mobile of [false, true]) {
       const preview = frame.locator('.tic-device-preview');
       await expect(preview.getByRole('img', { name: device.model })).toHaveAttribute('src', pinnedPhoto);
       await expect(preview.getByRole('heading')).toHaveText('iPhone 14 Pro · 128 ГБ · Space Black');
+      await expect(amount).toHaveText(/до 18\s000 ₴/);
       await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
+      await expectExchangeLayout('У якому стані iPhone?');
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(preview).toBeVisible();
       await frame.getByRole('button', { name: 'Перейти до оцінки стану' }).click();
       await frame.getByRole('radio', { name: 'Ідеальний стан' }).check();
+      await frame.getByRole('radio', { name: 'Лише eSIM' }).check();
+      await expect(amount).toHaveText(/16\s500 ₴/);
       await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
       await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
+      await expectExchangeLayout('Ваші iPhone оцінено');
       await frame.getByRole('button', { name: 'Додати iPhone', exact: true }).click();
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
@@ -200,6 +220,7 @@ for (const mobile of [false, true]) {
       await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
       await expect(frame.getByRole('button', { name: 'Змінити', exact: true })).toHaveCount(1);
       await frame.getByRole('button', { name: 'Вибрати смартфон' }).click();
+      await expectExchangeLayout('Оберіть смартфон');
       await expect(frame.getByRole('button', { name: 'Вживані', exact: true })).toHaveCount(0);
       const cards = frame.getByRole('article');
       await expect(cards).toHaveCount(4);
@@ -212,14 +233,9 @@ for (const mobile of [false, true]) {
       const firstRow = bounds.filter((item) => item.top === bounds[0].top);
       expect(firstRow).toHaveLength(mobile ? 2 : 4);
       expect(firstRow.every((item) => Math.abs(item.width - bounds[0].width) <= 1)).toBe(true);
-      const main = await root.locator('.tic-main').evaluate((item) => item.getBoundingClientRect().toJSON());
-      expect(Math.abs(firstRow[0].left - main.left)).toBeLessThanOrEqual(1);
-      expect(Math.abs(firstRow[firstRow.length - 1].right - main.right)).toBeLessThanOrEqual(1);
-      if (!mobile) {
-        const summary = await frame.getByRole('complementary', { name: 'Ваш обмін' }).boundingBox();
-        const firstCard = await card.boundingBox();
-        expect(firstCard!.y).toBeGreaterThanOrEqual(summary!.y + summary!.height);
-      }
+      const workRect = await work.evaluate((item) => item.getBoundingClientRect().toJSON());
+      expect(Math.abs(firstRow[0].left - workRect.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(firstRow[firstRow.length - 1].right - workRect.right)).toBeLessThanOrEqual(1);
       await expect(card.getByText('Новий', { exact: true })).toHaveCount(0);
       await expect(card).toHaveCSS('border-top-width', '0px');
       const productImage = card.locator('.tic-product-card__image');
@@ -266,42 +282,43 @@ for (const mobile of [false, true]) {
       await expect(card.getByText(/Доплата 4\s999/)).toBeVisible();
       await expect(frame.getByRole('heading', { name: 'Оберіть смартфон' })).toBeVisible();
       await addButton.click();
-      await expect(frame.getByRole('heading', { name: 'Додайте аксесуари' })).toBeVisible();
+      await expectExchangeLayout('Додайте аксесуари');
       const accessoryCard = frame.getByRole('article', { name: accessory.title });
       await expect(accessoryCard.getByText(`Арт. ${accessory.sku}`)).toBeVisible();
       await expect(accessoryCard.getByRole('button', { name: 'Додати аксесуар' })).toBeEnabled();
       await expect(cards).toHaveCount(accessories.length);
-      const accessorySummary = frame.getByRole('complementary', { name: 'Ваш обмін' });
-      const disclosure = accessorySummary.locator('details');
-      await expect(disclosure).toHaveJSProperty('open', false);
-      await expect(accessorySummary.getByText(/4\s999 ₴/)).toBeVisible();
-      await expect(accessorySummary.getByText(offer.title, { exact: true })).toBeHidden();
+      await expect(amount).toHaveText(/4\s999 ₴/);
       const accessoryRow = await cards.evaluateAll((items) => {
         const first = items[0].getBoundingClientRect();
         const row = items.map((item) => item.getBoundingClientRect()).filter((item) => item.top === first.top);
         return { size: row.length, left: first.left, right: row[row.length - 1].right };
       });
       expect(accessoryRow.size).toBe(mobile ? 2 : 4);
-      expect(Math.abs(accessoryRow.left - main.left)).toBeLessThanOrEqual(1);
-      expect(Math.abs(accessoryRow.right - main.right)).toBeLessThanOrEqual(1);
+      expect(Math.abs(accessoryRow.left - workRect.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(accessoryRow.right - workRect.right)).toBeLessThanOrEqual(1);
       const introText = frame.getByText('Товари з каталогу магазину. Цей крок можна пропустити.');
-      const [introBounds, cardBounds, summaryBounds] = await Promise.all([
-        introText.boundingBox(), accessoryCard.boundingBox(), accessorySummary.boundingBox()
-      ]);
+      const [introBounds, cardBounds] = await Promise.all([introText.boundingBox(), accessoryCard.boundingBox()]);
       const gap = cardBounds!.y - (introBounds!.y + introBounds!.height);
       expect(gap).toBeGreaterThanOrEqual(0);
-      expect(gap).toBeLessThanOrEqual(mobile ? 130 : 36);
-      expect(summaryBounds!.height).toBeLessThan(100);
-      const toggle = disclosure.locator('summary');
-      await toggle.click();
-      await expect(disclosure).toHaveJSProperty('open', true);
-      await expect(accessorySummary.getByText(offer.title, { exact: true })).toBeVisible();
-      await toggle.click();
-      await expect(disclosure).toHaveJSProperty('open', false);
+      expect(gap).toBeLessThanOrEqual(36);
+      const selectedPhone = sidebar.getByText(offer.title, { exact: true });
+      if (mobile) {
+        await expect(selectedPhone).toBeHidden();
+        const toggle = sidebar.getByRole('button', { name: 'Деталі' });
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(selectedPhone).toBeVisible();
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      } else {
+        await expect(selectedPhone).toBeVisible();
+      }
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(frame.getByRole('heading', { name: 'Додайте ще смартфон' })).toBeVisible();
       await frame.getByRole('button', { name: 'До підсумку' }).click();
+      await expectExchangeLayout('Перевірте ваш обмін');
       await frame.getByRole('button', { name: 'До оформлення' }).click();
+      await expectExchangeLayout('Оформіть заявку');
       await frame.getByRole('button', { name: 'Місто' }).click();
       await frame.getByRole('option', { name: 'Київ' }).click();
       await frame.getByRole('radio', { name: /вул. Прикладна/ }).check();
@@ -309,6 +326,7 @@ for (const mobile of [false, true]) {
       await frame.getByLabel('Номер телефону').fill('0501112233');
       await frame.getByRole('button', { name: 'Надіслати заявку' }).click();
       await expect(frame.getByText('10428')).toBeVisible();
+      await expectExchangeLayout('Заявку прийнято');
     });
   });
 }
