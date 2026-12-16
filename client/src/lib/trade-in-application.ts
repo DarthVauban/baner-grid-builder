@@ -1,0 +1,61 @@
+import type { ApplicationRecord, ApplicationValue } from '../types/application';
+
+const storedDetails = {
+  store: 'trade_in_store',
+  comment: 'trade_in_comment',
+  estimate: 'trade_in_value',
+  itemsTotal: 'trade_in_items_sum',
+  surcharge: 'trade_in_surcharge',
+  remaining: 'trade_in_remaining'
+} as const;
+
+const money = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
+
+const fieldText = (field: ApplicationValue) => field.optionLabel || field.value;
+
+function kopecks(text: string): number | null {
+  const value = text.replace(/\s+/gu, '').replace(',', '.').match(/^(\d+(?:\.\d{1,2})?)(?:₴|грн\.?|UAH)$/iu)?.[1];
+  if (!value) return null;
+  const amount = Math.round(Number(value) * 100);
+  return Number.isSafeInteger(amount) ? amount : null;
+}
+
+function readPhone(field: ApplicationValue) {
+  const parts = fieldText(field).split('·').map((part) => part.trim());
+  const estimate = parts.pop() ?? '';
+  const sim = parts.pop() ?? '';
+  const condition = parts.pop() ?? '';
+  const storageIndex = parts.findIndex((part) => /^\d+(?:[.,]\d+)?\s*(?:ГБ|ТБ)$/iu.test(part));
+  if (storageIndex < 1 || kopecks(estimate) === null || !sim || !condition) return null;
+  return {
+    model: parts.slice(0, storageIndex).join(' · '),
+    details: [...parts.slice(storageIndex), condition, sim].filter(Boolean).join(' · '),
+    estimate
+  };
+}
+
+function readProduct(field: ApplicationValue) {
+  const match = fieldText(field).match(/^(.+)\s*·\s*арт\.\s*(.*?)\s*·\s*(\d+)\s*×\s*(.+)$/iu);
+  if (!match) return null;
+  const [, title, sku, count, price] = match;
+  const quantity = Number(count);
+  const unitPrice = kopecks(price);
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || unitPrice === null || !Number.isSafeInteger(quantity * unitPrice)) return null;
+  return { title: title.trim(), sku: sku.trim(), quantity, price: price.trim(), total: `${money.format(quantity * unitPrice / 100)} ₴` };
+}
+
+export function tradeInApplicationDetails(application: ApplicationRecord) {
+  // The older Trade-in workflow uses the same source. Calculator snapshots have numbered phone and product fields.
+  if (application.source !== 'trade_in' && application.source !== 'trade_in_demo') return null;
+  const ordered = application.values.slice().sort((a, b) => a.sortOrder - b.sortOrder);
+  const phones = ordered.filter(({ key }) => /^trade_in_phone_\d+$/u.test(key));
+  const products = ordered.filter(({ key }) => /^trade_in_product_\d+$/u.test(key));
+  if (!phones.length || !products.length) return null;
+  const values = new Map(ordered.map((field) => [field.key, fieldText(field)]));
+  return {
+    phones: phones.map((field) => ({ field, data: readPhone(field) })),
+    products: products.map((field) => ({ field, data: readProduct(field) })),
+    read: (name: keyof typeof storedDetails) => values.get(storedDetails[name])?.trim(),
+    displayedKeys: new Set([...phones.map(({ key }) => key), ...products.map(({ key }) => key), ...Object.values(storedDetails)])
+  };
+}

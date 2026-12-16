@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../toast/ToastContext';
 import type { ApplicationRecord } from '../types/application';
@@ -94,6 +94,7 @@ describe('ApplicationDetailsModal answer placement', () => {
   it('groups workflow answers by the saved step snapshot', () => {
     const workflowApplication: ApplicationRecord = {
       ...application,
+      source: 'trade_in',
       formName: 'Trade-in — основна форма',
       values: [
         {
@@ -155,6 +156,64 @@ describe('ApplicationDetailsModal answer placement', () => {
     expect(within(primaryGrid as HTMLElement).getByText('Категорія')).toBeInTheDocument();
     expect(within(primaryGrid as HTMLElement).queryByText('Є зарядка?')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /Додаткові відповіді/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Товари до видачі' })).not.toBeInTheDocument();
+  });
+
+  it.each(['trade_in', 'trade_in_demo'])('opens calculator snapshots in a structured view for %s', (source) => {
+    const calculatorApplication: ApplicationRecord = {
+      ...application,
+      source,
+      formId: null,
+      formName: 'Trade-in — калькулятор',
+      values: [
+        ['trade_in_phone_1', 'Здає iPhone №1', 'iPhone Air · 512 ГБ · Light Gold · ідеальний стан · eSIM · 34\u00a0500 ₴'],
+        ['trade_in_phone_2', 'Здає iPhone №2', 'iPhone 12 Pro · 512 ГБ · з дефектами · фізична SIM · 6 000 ₴'],
+        ['trade_in_product_1', 'Товар №1', 'Кабель · White · арт. SKU-1 · 2 × 249,50 ₴'],
+        ['trade_in_product_2', 'Товар №2', 'Назва зі старого запису без ціни'],
+        ['trade_in_store', 'Магазин', 'Горохів · вул. Луцька, 27-А'],
+        ['trade_in_store_id', 'Ідентифікатор магазину', 'store-1'],
+        ['trade_in_value', 'Попередня оцінка', '40 500 ₴'],
+        ['trade_in_items_sum', 'Вартість товарів', '75 882 ₴'],
+        ['trade_in_surcharge', 'Попередня доплата', '35 382 ₴'],
+        ['trade_in_remaining', 'Залишок оцінки', '0 ₴'],
+        ['trade_in_comment', 'Коментар', 'Передзвоніть після 16:00.']
+      ].map(([key, label, value], sortOrder) => ({
+        id: key, fieldId: null, key, label, value, sortOrder, systemFieldType: null, type: 'text',
+        showInSummary: key !== 'trade_in_store_id', optionLabel: ''
+      }))
+    };
+    const claim = vi.fn();
+    const share = vi.fn();
+    render(<ToastProvider>
+      <ApplicationDetailsModal application={calculatorApplication} onClose={vi.fn()} onShare={share}
+        onStatus={vi.fn()} onClaim={claim} onComment={vi.fn()} />
+    </ToastProvider>);
+
+    expect(screen.getByText('iPhone Air')).toBeVisible();
+    expect(screen.getByText('512 ГБ · Light Gold · ідеальний стан · eSIM')).toBeVisible();
+    expect(screen.getByText('512 ГБ · з дефектами · фізична SIM')).toBeVisible();
+    const products = within(screen.getByRole('table', { name: 'Товари до видачі' }));
+    const row = within(products.getByRole('row', { name: /Кабель/ }));
+    expect(row.getByRole('rowheader')).toHaveTextContent('Кабель · White');
+    expect(row.getByText('Арт. SKU-1')).toBeVisible();
+    expect(row.getByRole('cell', { name: '2' })).toBeVisible();
+    expect(row.getByRole('cell', { name: /249,50\s+₴/ })).toBeVisible();
+    expect(row.getByRole('cell', { name: /499\s+₴/ })).toBeVisible();
+    expect(products.getByText('Назва зі старого запису без ціни')).toBeVisible();
+
+    const sidebar = within(screen.getByRole('complementary', { name: 'Розрахунок і контакти' }));
+    expect(sidebar.getByText('75 882 ₴')).toBeVisible();
+    expect(sidebar.getByText('35 382 ₴')).toBeVisible();
+    expect(sidebar.getByText('0 ₴')).toBeVisible();
+    expect(sidebar.getByText('Горохів · вул. Луцька, 27-А')).toBeVisible();
+    expect(sidebar.getByRole('link', { name: application.customer.phone })).toHaveAttribute('href', `tel:${application.customer.phone}`);
+    expect(screen.getByText('Передзвоніть після 16:00.')).toBeVisible();
+    expect(screen.getAllByText('35 382 ₴')).toHaveLength(1);
+    expect(screen.queryByRole('heading', { name: /Додаткові відповіді/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Взяти в роботу' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Поділитися' }));
+    expect(claim).toHaveBeenCalledWith(calculatorApplication);
+    expect(share).toHaveBeenCalledWith(calculatorApplication);
   });
 
   it('does not duplicate system fields in the primary information grid', () => {
