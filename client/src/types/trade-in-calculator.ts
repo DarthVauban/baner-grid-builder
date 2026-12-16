@@ -11,6 +11,7 @@ export interface TradeInIntakeModel {
   id: string;
   name: string;
   photoOfferId: string | null;
+  photoAssetId?: string | null;
   colorIds: string[];
   rates: Array<{ id: string; storageGb: number; pricesUah: Record<TradeInSim | 'defects', number> }>;
 }
@@ -20,11 +21,14 @@ export interface TradeInIntakeSettings {
   colors: TradeInIntakeColor[];
 }
 
-export interface TradeInIntakePhoto {
+export interface TradeInIntakePhotoAsset {
   id: string;
+  imageUrl: string;
+}
+
+export interface TradeInIntakePhoto extends TradeInIntakePhotoAsset {
   title: string;
   sku: string;
-  imageUrl: string;
 }
 
 export interface TradeInRate {

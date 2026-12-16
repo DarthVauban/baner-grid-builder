@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { hashKey, useQuery } from '@tanstack/react-query';
+import { hashKey, useMutation, useQuery } from '@tanstack/react-query';
 import { tradeInCalculatorWidgets } from '../../lib/api-trade-in-calculator';
-import type { TradeInIntakeColor, TradeInIntakeModel, TradeInIntakeSettings } from '../../types/trade-in-calculator';
+import type { TradeInIntakeColor, TradeInIntakeModel, TradeInIntakePhotoAsset, TradeInIntakeSettings } from '../../types/trade-in-calculator';
 import { Icon } from '../Icon';
 
 type EditableModel = Omit<TradeInIntakeModel, 'colorIds'> & { colors: TradeInIntakeColor[] };
+type PhotoSource = 'catalog' | 'upload';
+type PhotoChoice = TradeInIntakePhotoAsset & { source: PhotoSource };
 const priceLabels = { defects: 'З дефектами', physical: 'Ідеальний, фізична SIM', esim: 'Ідеальний, eSIM' } as const;
 const priceKeys = ['defects', 'physical', 'esim'] as const;
 const blankRate = () => ({ id: crypto.randomUUID(), storageGb: 0, pricesUah: { defects: 0, physical: 0, esim: 0 } });
@@ -59,11 +61,15 @@ function modelIssue(model: EditableModel, models: EditableModel[]) {
   return '';
 }
 
-function IntakePhotoPicker({ widgetId, photoOfferId, imageUrl, change }: {
+function photoKey(model?: Pick<TradeInIntakeModel, 'photoAssetId' | 'photoOfferId'>) {
+  if (model?.photoAssetId) return `upload:${model.photoAssetId}`;
+  return model?.photoOfferId ? `catalog:${model.photoOfferId}` : '';
+}
+
+function CatalogPhotoPicker({ widgetId, photoOfferId, select }: {
   widgetId: string;
   photoOfferId: string | null;
-  imageUrl?: string;
-  change: (offerId: string | null, imageUrl: string) => void;
+  select: (photo: PhotoChoice) => void;
 }) {
   const [value, setValue] = useState('');
   const [search, setSearch] = useState('');
@@ -78,14 +84,7 @@ function IntakePhotoPicker({ widgetId, photoOfferId, imageUrl, change }: {
     queryFn: ({ signal }) => tradeInCalculatorWidgets.intakePhotos(widgetId, search, signal),
     enabled: current, retry: false, staleTime: 60_000
   });
-  return <fieldset className="intake-editor__section intake-photo">
-    <legend>Фото з каталогу Хорошопа</legend>
-    <div className="intake-photo__current">
-      {imageUrl && <img src={imageUrl} alt="" />}
-      <span>{photoOfferId ? 'Фото закріплено' : imageUrl ? 'Фото підібрано автоматично' : 'Фото не вибрано'}</span>
-      {photoOfferId && <button type="button" className="button button--secondary button--small"
-        onClick={() => change(null, '')}>Скинути фото</button>}
-    </div>
+  return <>
     <label className="campaign-name">Пошук фото в каталозі
       <input type="search" value={value} maxLength={100} placeholder="Назва або артикул"
         onChange={(event) => setValue(event.target.value)}
@@ -97,12 +96,52 @@ function IntakePhotoPicker({ widgetId, photoOfferId, imageUrl, change }: {
     {current && results.data && results.data.length > 0 && <ul className="intake-photo__results" aria-label="Фото з каталогу">
       {results.data.map((photo) => <li key={photo.id}>
         <button className="intake-photo__result" type="button" aria-pressed={photoOfferId === photo.id}
-          onClick={() => { change(photo.id, photo.imageUrl); setValue(''); }}>
+          onClick={() => { select({ id: photo.id, imageUrl: photo.imageUrl, source: 'catalog' }); setValue(''); }}>
           <img src={photo.imageUrl} alt="" loading="lazy" />
           <span><strong>{photo.title}</strong><small>{photo.sku}</small></span>
         </button>
       </li>)}
     </ul>}
+  </>;
+}
+
+function IntakePhotoPicker({ widgetId, model, imageUrl, select, upload, busy, error }: {
+  widgetId: string;
+  model: EditableModel;
+  imageUrl?: string;
+  select: (photo: PhotoChoice | null) => void;
+  upload: (file: File) => void;
+  busy: boolean;
+  error: string;
+}) {
+  const [source, setSource] = useState<PhotoSource>(model.photoAssetId ? 'upload' : 'catalog');
+  const currentPhoto = model.photoAssetId ? 'Власне фото завантажено' : model.photoOfferId ? 'Фото закріплено з каталогу'
+    : imageUrl ? 'Фото підібрано автоматично' : 'Фото не вибрано';
+  return <fieldset className="intake-editor__section intake-photo" disabled={busy}>
+    <legend>Фото моделі</legend>
+    <div className="intake-photo__current">
+      {imageUrl && <img src={imageUrl} alt="" />}
+      <span>{currentPhoto}</span>
+      {(model.photoAssetId || model.photoOfferId) && <button type="button" className="button button--secondary button--small"
+        onClick={() => select(null)}>Скинути фото</button>}
+    </div>
+    <div className="intake-photo__sources" role="group" aria-label="Джерело фото">
+      <button type="button" className="button button--secondary button--small" aria-pressed={source === 'catalog'}
+        onClick={() => setSource('catalog')}>Каталог Хорошопа</button>
+      <button type="button" className="button button--secondary button--small" aria-pressed={source === 'upload'}
+        onClick={() => setSource('upload')}>Власне фото</button>
+    </div>
+    {source === 'catalog' ? <CatalogPhotoPicker widgetId={widgetId} photoOfferId={model.photoOfferId} select={select} /> : <>
+      <label className="campaign-name">Завантажити фото моделі
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) upload(file);
+        }} />
+      </label>
+      <p>JPG, PNG або WebP до 15 МБ.</p>
+      {error && <p role="alert">{error}</p>}
+    </>}
   </fieldset>;
 }
 
@@ -168,11 +207,23 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [pickedPhotos, setPickedPhotos] = useState<Record<string, string>>({});
+  const uploadPhoto = useMutation({
+    mutationFn: ({ file }: { modelId: string; file: File }) => tradeInCalculatorWidgets.uploadIntakePhoto(widgetId, file),
+    onSuccess: (photo, { modelId }) => choosePhoto(modelId, { ...photo, source: 'upload' })
+  });
   const savedModels = new Map(initial.models.map((model) => [model.id, model]));
   const issues = new Map(models.map((model) => [model.id, modelIssue(model, models)]));
   const invalid = [...issues.values()].filter(Boolean).length;
   const dirty = hashKey([models]) !== hashKey([editableModels(initial)]);
   const visible = models.filter((model) => model.id === expandedId || nameKey(model.name).includes(nameKey(filter)));
+
+  function choosePhoto(modelId: string, photo: PhotoChoice | null) {
+    setModels((items) => items.map((item) => item.id === modelId ? {
+      ...item, photoOfferId: photo?.source === 'catalog' ? photo.id : null,
+      photoAssetId: photo?.source === 'upload' ? photo.id : undefined
+    } : item));
+    if (photo) setPickedPhotos((previous) => ({ ...previous, [`${photo.source}:${photo.id}`]: photo.imageUrl }));
+  }
 
   function addModel() {
     const id = crypto.randomUUID();
@@ -183,7 +234,7 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!dirty || invalid || !models.length) return;
+    if (!dirty || invalid || !models.length || uploadPhoto.isPending) return;
     const value = saveSettings(models, initial);
     setModels(editableModels(value));
     save(value);
@@ -204,8 +255,9 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
     <div className="intake-models">
       {visible.map((model) => {
         const expanded = expandedId === model.id;
-        const imageUrl = (model.photoOfferId && pickedPhotos[model.photoOfferId])
-          || (savedModels.get(model.id)?.photoOfferId === model.photoOfferId ? initialImages[model.id] : '');
+        const sourceKey = photoKey(model);
+        const imageUrl = pickedPhotos[sourceKey] || (photoKey(savedModels.get(model.id)) === sourceKey ? initialImages[model.id] : '');
+        const uploadsThisModel = uploadPhoto.variables?.modelId === model.id;
         const issue = issues.get(model.id);
         const storage = model.rates.map(({ storageGb }) => storageGb).filter(Boolean).sort((a, b) => a - b);
         const storageSummary = storage.length ? `${storage.join(' / ')} ГБ` : 'Пам’ять не вказано';
@@ -231,12 +283,11 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
                   onChange={(event) => update({ name: event.target.value })} />
               </label>
               <ModelOptions model={model} update={update} />
-              <IntakePhotoPicker widgetId={widgetId} photoOfferId={model.photoOfferId} imageUrl={imageUrl} change={(photoOfferId, image) => {
-                update({ photoOfferId });
-                if (photoOfferId) setPickedPhotos((value) => ({ ...value, [photoOfferId]: image }));
-              }} />
+              <IntakePhotoPicker widgetId={widgetId} model={model} imageUrl={imageUrl} busy={uploadPhoto.isPending}
+                error={uploadsThisModel && uploadPhoto.error ? uploadPhoto.error.message : ''}
+                select={(photo) => choosePhoto(model.id, photo)} upload={(file) => uploadPhoto.mutate({ modelId: model.id, file })} />
               {issue && <p className="intake-model__issue">{issue}</p>}
-              <button type="button" className="button button--secondary button--small" disabled={models.length === 1}
+              <button type="button" className="button button--secondary button--small" disabled={models.length === 1 || uploadPhoto.isPending}
                 onClick={() => setModels((value) => value.filter(({ id }) => id !== model.id))}>Прибрати модель</button>
             </>}
           </div>
@@ -244,8 +295,9 @@ function IntakeForm({ widgetId, initial, initialImages, save }: {
       })}
     </div>
     <div className="intake-editor__footer">
-      {dirty && invalid > 0 && <p role="status">Перевірте моделі з позначкою «Потрібно заповнити».</p>}
-      <button type="submit" className="button button--primary" disabled={!dirty || invalid > 0 || !models.length}>
+      {uploadPhoto.isPending ? <p role="status">Завантажуємо фото…</p>
+        : dirty && invalid > 0 && <p role="status">Перевірте моделі з позначкою «Потрібно заповнити».</p>}
+      <button type="submit" className="button button--primary" disabled={!dirty || invalid > 0 || !models.length || uploadPhoto.isPending}>
         Зберегти налаштування приймання
       </button>
     </div>

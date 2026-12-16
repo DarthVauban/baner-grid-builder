@@ -18,7 +18,7 @@ export async function calculatorData({ generation = null, intake = null, db = po
   ]);
   const offers = products.flatMap((product) => product.offers);
   const settings = await loadIntakeSettings(db, intake);
-  const models = intakeModels(settings, offers);
+  const models = await intakeModels(db, settings, offers);
   const images = new Map(models.map(({ id, imageUrl }) => [id, imageUrl]));
   return {
     devices: intakeRates(settings).map(({ colors: _colors, ...rate }) => ({ ...rate, imageUrl: images.get(rate.modelId) || '' })),

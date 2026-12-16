@@ -1,10 +1,12 @@
-import { Router } from 'express';
+import { Router, raw } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
+import { AppError } from '../../lib/app-error.js';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
+import { createMediaAsset } from '../media/media.service.js';
 import { accessoryOptions, calculatorData, calculatorQuote, submitCalculatorApplication } from './calculator.service.js';
 import { intakeForEditor, intakeInput, searchIntakePhotos } from './intake.js';
 import { pool } from '../../db/pool.js';
@@ -73,6 +75,7 @@ const submitLimiter = rateLimit({
 });
 const id = z.uuid();
 const name = z.string().trim().min(1).max(120);
+const intakePhotoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const categoryIds = z.array(id).refine((ids) => new Set(ids).size === ids.length, 'Категорії мають бути унікальними.');
 const updateInput = z.object({
   revision: z.number().int().positive(), name: name.optional(), published: z.boolean().optional(), intake: intakeInput.optional(),
@@ -136,6 +139,17 @@ tradeInCalculatorAdminRoutes.get('/:id/intake/photos', readLimiter, asyncHandler
   await previewWidget(req);
   const search = parseInput(z.string().trim().min(2).max(100), req.query.q);
   res.json({ data: await searchIntakePhotos(pool, search) });
+}));
+tradeInCalculatorAdminRoutes.post('/:id/intake/photos', raw({ type: intakePhotoTypes, limit: '15mb' }), asyncHandler(async (req, res) => {
+  await previewWidget(req);
+  const mimeType = req.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (!intakePhotoTypes.includes(mimeType)) {
+    throw new AppError(415, 'TRADE_IN_PHOTO_TYPE', 'Завантажте фото у форматі JPG, PNG або WebP.');
+  }
+  let originalName = 'trade-in-iphone';
+  try { originalName = decodeURIComponent(req.get('x-file-name') || originalName); } catch { /* use the default name */ }
+  const asset = await createMediaAsset({ buffer: req.body, originalName, userId: req.user.id });
+  res.status(201).json({ data: { id: asset.id, imageUrl: asset.url } });
 }));
 tradeInCalculatorAdminRoutes.put('/:id', asyncHandler(async (req, res) => {
   res.json({ data: await updateCalculatorWidget(req.user.id, parseInput(id, req.params.id), parseInput(updateInput, req.body)) });
