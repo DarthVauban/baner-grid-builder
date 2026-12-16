@@ -38,12 +38,14 @@ interface SummaryDraft {
   maximum: boolean;
 }
 
-function CartSummary({ devices, cart, estimate, itemTotal, draftPhone }: {
+function CartSummary({ devices, cart, estimate, itemTotal, draftPhone, addPhone, addingDisabled }: {
   devices: TradeInEstimatedDevice[];
   cart: TradeInCartLine[];
   estimate: number;
   itemTotal: number;
   draftPhone: SummaryDraft | null;
+  addPhone?: () => void;
+  addingDisabled: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
@@ -62,13 +64,14 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone }: {
       <p className="tic-summary__amount" aria-live="polite"><span>{label}</span><strong>{amount}</strong></p>
     </div>
     <div className="tic-summary__body" id={detailsId} data-expanded={expanded}>
-      <div className="tic-summary__group">
+      <div className="tic-summary__group tic-summary__trade-in">
         <h3>Здаєте</h3>
         {devices.length > 0 && <ul>{devices.map((device, index) => <li key={index}>
-          <span>{[device.model, tradeInStorage(device.storageGb), device.color].filter(Boolean).join(' · ')}</span><strong>{tradeInMoney(device.amount)}</strong>
+          <span>{[device.model, tradeInStorage(device.storageGb), device.color].filter(Boolean).join(' · ')}</span>
+          <span className="tic-summary__price">{tradeInMoney(device.amount)}</span>
         </li>)}</ul>}
         {draftPhone && <div className="tic-summary__draft">
-          <small>Поточний вибір</small><strong>{draftPhone.title}</strong>
+          <small>Поточний вибір</small><span>{draftPhone.title}</span>
           {draftPhone.condition && <small>{draftPhone.condition}</small>}
         </div>}
         {!devices.length && !draftPhone && <p>Оберіть iPhone для оцінки.</p>}
@@ -76,7 +79,8 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone }: {
       <div className="tic-summary__group">
         <h3>Обираєте</h3>
         {cart.length ? <ul>{cart.map(({ offer, quantity, forProductId }) => <li key={`${forProductId}:${offer.id}`}>
-          <span>{offer.title}{quantity > 1 && ` × ${quantity}`}</span><strong>{tradeInMoney(offer.price * quantity)}</strong>
+          <span>{offer.title}{quantity > 1 && ` × ${quantity}`}</span>
+          <span className="tic-summary__price">{tradeInMoney(offer.price * quantity)}</span>
         </li>)}</ul> : <p>Товари ще не обрано.</p>}
       </div>
       {cart.length > 0 && <dl className="tic-summary__totals">
@@ -85,6 +89,11 @@ function CartSummary({ devices, cart, estimate, itemTotal, draftPhone }: {
       </dl>}
       <p className="tic-summary__note">Остаточну оцінку підтвердимо після огляду в магазині.</p>
     </div>
+    {addPhone && <div className="tic-summary__footer">
+      <button className="tic-summary__add-phone" type="button" onClick={addPhone} disabled={addingDisabled}>
+        <Icon name="add" size={16} /> Здати ще один телефон
+      </button>
+    </div>}
   </aside>;
 }
 
@@ -472,23 +481,26 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       break;
     case 'review':
       content = <>
-        <section className="tic-panel">
+        <section className="tic-panel tic-review">
           <div className="tic-review-head"><h2>Здаєте {devices.length} iPhone</h2>
             <button className="tic-button tic-button--small" type="button" onClick={() => go('estimate')}>Змінити пристрої</button></div>
           <ul className="tic-lines">{shownDevices.map((device, index) => <li key={index}>
-            <span>{[device.model, tradeInStorage(device.storageGb), device.color].filter(Boolean).join(' · ')}</span><b>{tradeInMoney(device.amount)}</b>
+            <span>{[device.model, tradeInStorage(device.storageGb), device.color].filter(Boolean).join(' · ')}</span>
+            <span className="tic-review__price">{tradeInMoney(device.amount)}</span>
           </li>)}</ul>
         </section>
-        <section className="tic-panel">
+        <section className="tic-panel tic-review">
           <h2>Обираєте</h2>
           <ul className="tic-lines">{shownCart.map((line) => <li key={`${line.forProductId}:${line.offer.id}`}>
-            <div><strong>{line.offer.title}</strong><small>Арт. {line.offer.sku}</small></div>
-            <b>{tradeInMoney(line.offer.price * line.quantity)}</b>
-            <div className="tic-quantity">
-              <button type="button" aria-label={`Зменшити кількість ${line.offer.title}`} onClick={() => changeQuantity(line, line.quantity - 1)}>−</button>
-              <span>{line.quantity}</span>
-              <button type="button" aria-label={`Збільшити кількість ${line.offer.title}`}
-                disabled={line.quantity >= 10} onClick={() => changeQuantity(line, line.quantity + 1)}>+</button>
+            <div><span>{line.offer.title}</span><small>Арт. {line.offer.sku}</small></div>
+            <div className="tic-review__controls">
+              <span className="tic-review__price">{tradeInMoney(line.offer.price * line.quantity)}</span>
+              <div className="tic-quantity">
+                <button type="button" aria-label={`Зменшити кількість ${line.offer.title}`} onClick={() => changeQuantity(line, line.quantity - 1)}>−</button>
+                <span>{line.quantity}</span>
+                <button type="button" aria-label={`Збільшити кількість ${line.offer.title}`}
+                  disabled={line.quantity >= 10} onClick={() => changeQuantity(line, line.quantity + 1)}>+</button>
+              </div>
             </div>
           </li>)}</ul>
           <div className="tic-chips">
@@ -525,6 +537,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       break;
   }
   const stage = stageFor[step];
+  const showAddPhone = devices.length > 0 && (step === 'estimate' || stage === 2);
   return <div className={`tic${embedded ? ' tic--embedded' : ''}`}>
     {!embedded && <header className="tic-header">
       <div className="tic-brand"><span><Icon name="tradeIn" size={23} /></span><div><strong>MOBILE TREND</strong><small>Trade-in</small></div></div>
@@ -537,7 +550,8 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
         </li>)}
       </ol>}
       <div className="tic-layout">
-        <CartSummary devices={summaryDevices} cart={shownCart} estimate={summaryEstimate} itemTotal={itemTotal} draftPhone={draftPhone} />
+        <CartSummary devices={summaryDevices} cart={shownCart} estimate={summaryEstimate} itemTotal={itemTotal} draftPhone={draftPhone}
+          addPhone={showAddPhone ? () => editDevice(null) : undefined} addingDisabled={busy || devices.length >= 10} />
         <div className="tic-work">
           <header className="tic-work__header">
             <div><h1 ref={heading} tabIndex={-1}>{titles[step][0]}</h1>

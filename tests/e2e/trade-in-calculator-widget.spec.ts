@@ -228,7 +228,16 @@ for (const mobile of [false, true]) {
       await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
       await frame.getByRole('button', { name: 'Підтвердити оцінку' }).click();
       await expectExchangeLayout('Ваші iPhone оцінено');
-      await frame.getByRole('button', { name: 'Додати iPhone', exact: true }).click();
+      const addTradeInPhone = sidebar.getByRole('button', { name: 'Здати ще один телефон' });
+      await expect(addTradeInPhone).toBeVisible();
+      if (mobile) await expect(sidebar.getByRole('button', { name: 'Деталі' })).toHaveAttribute('aria-expanded', 'false');
+      else {
+        await expect(sidebar.locator('.tic-summary__trade-in').getByText(/18\s000 ₴/)).toHaveCSS('font-weight', '400');
+        await addTradeInPhone.hover();
+        await expect(addTradeInPhone).toHaveCSS('color', 'rgb(251, 221, 19)');
+      }
+      await addTradeInPhone.click();
+      await expect(frame.getByRole('button', { name: 'Модель' })).toContainText('Оберіть модель iPhone');
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(frame.getByRole('radio', { name: 'Ідеальний стан' })).toBeChecked();
@@ -332,6 +341,9 @@ for (const mobile of [false, true]) {
       await expect(frame.getByRole('heading', { name: 'Додайте ще смартфон' })).toBeVisible();
       await frame.getByRole('button', { name: 'До підсумку' }).click();
       await expectExchangeLayout('Перевірте ваш обмін');
+      await expect(work.getByText(offer.title, { exact: true })).toHaveCSS('font-weight', '400');
+      await expect(work.getByText(/22\s999 ₴/)).toHaveCSS('font-weight', '400');
+      await expect(work.getByRole('button', { name: 'Додати смартфон' })).toHaveCSS('font-weight', '400');
       await frame.getByRole('button', { name: 'До оформлення' }).click();
       await expectExchangeLayout('Оформіть заявку');
       await frame.getByRole('button', { name: 'Місто' }).click();

@@ -68,10 +68,12 @@ describe('Trade-in calculator', () => {
   it('adds two estimates, uses the balance for an accessory and displays the workspace application number', async () => {
     renderCalculator();
     expect(await screen.findByRole('heading', { name: 'Оцініть свій iPhone' })).toBeVisible();
-    await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
-    fireEvent.click(screen.getByRole('button', { name: 'Додати iPhone' }));
-    await addDevice('iPhone 13', 'З дефектами', 'Лише eSIM');
     const summary = () => within(screen.getByRole('complementary', { name: 'Ваш обмін' }));
+    expect(summary().queryByRole('button', { name: 'Здати ще один телефон' })).not.toBeInTheDocument();
+    await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
+    fireEvent.click(summary().getByRole('button', { name: 'Здати ще один телефон' }));
+    expect(screen.getByRole('button', { name: 'Модель' })).toHaveTextContent('Оберіть модель iPhone');
+    await addDevice('iPhone 13', 'З дефектами', 'Лише eSIM');
     expect(summary().getByText(/27\s500/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Вибрати смартфон' }));
     const card = screen.getByRole('article', { name: smartphone.title });
@@ -81,6 +83,10 @@ describe('Trade-in calculator', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Додати аксесуар' }));
     expect(summary().getByText(/6\s300/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Переглянути обмін' }));
+    fireEvent.click(summary().getByRole('button', { name: 'Здати ще один телефон' }));
+    expect(summary().getByText(cover.title)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+    expect(screen.getByRole('heading', { name: 'Перевірте ваш обмін' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'До оформлення' }));
     expect(await screen.findByRole('heading', { name: 'Оформіть заявку' })).toBeVisible();
     chooseOption('Місто', 'Київ');
