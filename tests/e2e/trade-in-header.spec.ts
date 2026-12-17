@@ -13,6 +13,7 @@ function desktopHeader(legacy: boolean) {
   return `<header class="header">
     <div class="header__top"><nav class="site-menu j-site-menu">
       <span class="site-menu__item"><a class="site-menu__link" href="/about/">Про нас</a></span>
+      <span class="site-menu__item"><a class="site-menu__link" href="/delivery/">Оплата і доставка</a></span>
       ${legacy ? '<span class="site-menu__item"><a class="site-menu__link" href="/previous-trade-in/">Trade-In</a></span>' : ''}
     </nav></div>
     <div class="header__layout header__layout--middle"><div class="header__column">
@@ -33,6 +34,7 @@ function mobileHeader(legacy: boolean) {
     <div class="menu__section j-catalog-nav"><ul class="main-nav main-nav--catalog-with-icon"><li>Каталог</li></ul></div>
     <div class="menu__section"><ul class="main-nav" data-panel-content>
       <li class="main-nav__item"><a class="main-nav__link" href="/about/">Про нас</a></li>
+      <li class="main-nav__item"><a class="main-nav__link" href="/delivery/">Оплата і доставка</a></li>
       ${legacy ? '<li class="main-nav__item"><a class="main-nav__link" href="/previous-trade-in/">Trade-In</a></li>' : ''}
     </ul></div>
   </div></div></div></div>`;
@@ -43,7 +45,7 @@ for (const mobile of [false, true]) {
     const device = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
     test.use({ viewport: device.viewport, userAgent: device.userAgent, isMobile: mobile, hasTouch: mobile });
 
-    test('installs both links on store pages and reuses an existing Trade-in menu item', async ({ page }) => {
+    test('installs both links and puts the Trade-in badge first in the menu', async ({ page }) => {
       await page.route(sharedScript, (route) => route.fulfill({
         contentType: 'application/javascript', body: horoshopWidgetLoaderScript({
           storeDomain: new URL(store).hostname,
@@ -91,7 +93,19 @@ for (const mobile of [false, true]) {
         const menuLink = menu.getByRole('link', { name: 'Trade-in', exact: true });
         await expect(menuLink).toHaveCount(1);
         await expect(menuLink).toHaveAttribute('href', store + target);
-        await expect(menu.getByRole('link', { name: 'Про нас' })).toHaveAttribute('href', '/about/');
+        const menuLinks = menu.getByRole('link');
+        await expect(menuLinks).toHaveCount(3);
+        await expect(menuLinks.nth(0)).toHaveAccessibleName('Trade-in');
+        await expect(menuLinks.nth(1)).toHaveAccessibleName('Про нас');
+        await expect(menuLinks.nth(2)).toHaveAccessibleName('Оплата і доставка');
+        const badge = menuLink.locator('.mt-trade-in-header-nav__badge');
+        await expect(badge).toHaveCSS('background-color', 'rgb(251, 221, 19)');
+        await expect(badge).toHaveCSS('color', 'rgb(0, 0, 0)');
+        await expect(badge.locator('[aria-hidden="true"]')).toHaveText('⇄');
+        if (!mobile) {
+          await menuLink.hover();
+          await expect(badge).toHaveCSS('color', 'rgb(251, 221, 19)');
+        }
         await expect(page.locator('style#mt-trade-in-header-style')).toHaveCount(1);
         await (path === '/' ? searchLink : menuLink).click();
         await expect(page).toHaveURL(store + target);
