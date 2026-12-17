@@ -140,7 +140,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 20m
+          command_timeout: 30m
           script: |
             set -euo pipefail
             APP_DIR='${{ env.APP_DIR }}'
@@ -154,6 +154,14 @@ jobs:
             export XDG_RUNTIME_DIR="/run/user/$(id -u)"
             export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
             test -S "$XDG_RUNTIME_DIR/docker.sock"
+
+            # Both environments share the image store. Keep the lock through image cleanup.
+            exec 9>"$XDG_RUNTIME_DIR/mt-workspace-deploy.lock"
+            echo "Waiting for the shared workspace deployment lock."
+            if ! flock -w 600 9; then
+              echo "Could not acquire the shared workspace deployment lock." >&2
+              exit 1
+            fi
 
             REPOSITORY="$(echo 'ghcr.io/${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
             IMAGE="$REPOSITORY:sha-${{ github.sha }}"
