@@ -2,8 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { copyToClipboard } from '../lib/banner-generator';
 import {
-  tradeInCalculatorHeaderSnippet, tradeInCalculatorSnippet, tradeInCalculatorWidgets,
-  type TradeInCalculatorLibrary, type TradeInCalculatorWidget
+  tradeInCalculatorSnippet, tradeInCalculatorWidgets, type TradeInCalculatorLibrary, type TradeInCalculatorWidget
 } from '../lib/api-trade-in-calculator';
 import { useToast } from '../toast/ToastContext';
 import { Icon } from '../components/Icon';
@@ -25,9 +24,7 @@ export default function TradeInCalculatorsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const selected = library.data?.items.find((item) => item.id === selectedId);
-  const snippet = selected?.active ? tradeInCalculatorSnippet(selected.publicId, window.location.origin) : '';
-  const headerSnippet = selected?.active && selected.headerLinkUrl
-    ? tradeInCalculatorHeaderSnippet(selected.publicId, window.location.origin) : '';
+  const snippet = selected?.active ? tradeInCalculatorSnippet(selected.publicId) : '';
   const canSave = Boolean(name.trim()) && name.trim() !== selected?.name;
 
   function open(widget?: TradeInCalculatorWidget) {
@@ -87,9 +84,9 @@ export default function TradeInCalculatorsPage() {
     if (saved) showToast('Адресу для шапки збережено.');
   }
 
-  async function copy(code: string) {
+  async function copySnippet() {
     try {
-      await copyToClipboard(code);
+      await copyToClipboard(snippet);
       showToast('Код вставки скопійовано.');
     } catch {
       setError('Не вдалося скопіювати код. Його можна виділити й скопіювати вручну.');
@@ -122,20 +119,14 @@ export default function TradeInCalculatorsPage() {
             <input value={headerLinkUrl} onChange={(event) => setHeaderLinkUrl(event.target.value)}
               inputMode="url" maxLength={2048} placeholder="/trade-in/" aria-describedby="trade-in-header-url-hint" />
           </label>
-          <p id="trade-in-header-url-hint">Цю адресу використовують кнопка біля пошуку й пункт меню. Очистьте поле, щоб вимкнути вставку в шапку.</p>
+          <p id="trade-in-header-url-hint">Кнопка біля пошуку й пункт меню працюють через спільний скрипт у розділі «Віджети Хорошопа». Шапка використовує останню збережену адресу серед опублікованих калькуляторів.</p>
           <div className="campaign-bar">
             <button type="submit" className="button button--primary"
               disabled={(headerLinkUrl.trim() || null) === (selected.headerLinkUrl ?? null)}>
               <Icon name="save" size={16} />Зберегти адресу
             </button>
           </div>
-          {headerSnippet ? <div className="campaign-pricing trade-in-embed">
-            <p>У адмінці Хорошопа відкрийте «Налаштування → Загальні налаштування → Скрипти» й вставте код перед <code>&lt;/body&gt;</code>. Після зміни адреси код замінювати не потрібно.</p>
-            <pre className="embed-code" aria-label="Код для шапки"><code>{headerSnippet}</code></pre>
-            <button type="button" className="button button--secondary" onClick={() => void copy(headerSnippet)}>
-              <Icon name="copy" size={16} />Скопіювати код для шапки
-            </button>
-          </div> : selected.headerLinkUrl && <p>Опублікуйте калькулятор, щоб отримати код для шапки.</p>}
+          {selected.headerLinkUrl && !selected.active && <p>Адреса з’явиться в шапці після публікації калькулятора.</p>}
         </form>}
         {selected && <TradeInAccessorySettings key={`accessories-${selected.id}`} storeDomain={library.data?.storeDomain ?? null}
           categories={library.data?.accessoryCategories ?? []} savedIds={selected.accessoryCategoryIds ?? null}
@@ -155,9 +146,9 @@ export default function TradeInCalculatorsPage() {
               }))}>{selected.active ? 'Зняти з публікації' : 'Опублікувати'}</button>
           </div>
           {snippet && <div className="campaign-pricing trade-in-embed">
-            <p>Вставте цей код у HTML потрібної сторінки Хорошопа.</p>
+            <p>Вставте цей HTML у потрібному місці сторінки Хорошопа. Калькулятор завантажиться через спільний скрипт віджетів.</p>
             <pre className="embed-code" aria-label="Код вставки"><code>{snippet}</code></pre>
-            <button type="button" className="button button--secondary" onClick={() => void copy(snippet)}><Icon name="copy" size={16} />Скопіювати код</button>
+            <button type="button" className="button button--secondary" onClick={() => void copySnippet()}><Icon name="copy" size={16} />Скопіювати код</button>
           </div>}
         </section>}
       </div>

@@ -46,14 +46,8 @@ export const tradeInCalculatorWidgets = {
   })
 };
 
-export function tradeInCalculatorSnippet(publicId: string, origin: string) {
-  const loader = new URL(`${publicBase}/${encodeURIComponent(publicId)}/embed.js`, origin).href;
-  return `<div data-mt-trade-in-calculator="${publicId}"></div>\n<script async src="${loader}"></script>`;
-}
-
-export function tradeInCalculatorHeaderSnippet(publicId: string, origin: string) {
-  const loader = new URL(`${publicBase}/${encodeURIComponent(publicId)}/header.js`, origin).href;
-  return `<script async src="${loader}"></script>`;
+export function tradeInCalculatorSnippet(publicId: string) {
+  return `<div data-mt-trade-in-calculator="${publicId}"></div>`;
 }
 
 export function tradeInCalculatorApi(widgetId: string, preview: boolean) {

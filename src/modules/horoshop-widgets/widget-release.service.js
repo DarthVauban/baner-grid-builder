@@ -17,6 +17,7 @@ import { zeroRuntimeScript } from '../popup-banners/zero-block/assets.js';
 import { productPromoLoaderScript } from '../product-selections/product-selection.embed.js';
 import { siteThemeEmbedScript } from '../site-themes/site-theme.embed.js';
 import { supportWidgetEmbedScript } from '../support-chat/support-chat.service.js';
+import { tradeInStorefrontEmbedScript } from '../trade-in-calculator/storefront.embed.js';
 import { utmQrEmbedScript } from '../utm-qr/utm-qr.embed.js';
 import { horoshopWidgetLoaderScript, loadHoroshopWidgetManifest } from './widget.service.js';
 
@@ -64,6 +65,8 @@ async function renderWidget(widget, origin, db, saveAsset) {
     }
     case 'product-promo':
       return productPromoLoaderScript(origin);
+    case 'trade-in-calculator':
+      return tradeInStorefrontEmbedScript();
     case 'utm-qr':
       return utmQrEmbedScript();
     case 'site-themes':

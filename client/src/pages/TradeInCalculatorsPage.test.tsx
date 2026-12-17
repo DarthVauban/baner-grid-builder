@@ -35,22 +35,20 @@ describe('Trade-in calculator tool', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Опублікувати' }));
     const code = await screen.findByLabelText('Код вставки');
     expect(code).toHaveClass('embed-code');
-    expect(code.textContent).toContain(`<div data-mt-trade-in-calculator="${widget.publicId}"></div>`);
-    expect(code.textContent).toContain(`/api/public/trade-in-calculators/${widget.publicId}/embed.js`);
+    expect(code.textContent).toBe(`<div data-mt-trade-in-calculator="${widget.publicId}"></div>`);
     fireEvent.click(screen.getByRole('button', { name: 'Скопіювати код' }));
     expect(mocks.copy).toHaveBeenCalledWith(code.textContent);
     fireEvent.click(screen.getByRole('button', { name: 'Зняти з публікації' }));
     await waitFor(() => expect(screen.queryByLabelText('Код вставки')).not.toBeInTheDocument());
   });
 
-  it('saves and clears the storefront header address and copies a stable global script', async () => {
+  it('saves and clears the storefront header address without offering a dedicated script', async () => {
     const widget: TradeInCalculatorWidget = {
       id: '7494498c-0541-417c-a6bf-80ed98f89992', publicId: '2669bf42-3b07-4656-bb31-6f886839897f',
       name: 'Trade-in для магазину', revision: 1, active: true, published: true, accessoryCategoryIds: null, headerLinkUrl: null
     };
     mocks.list.mockResolvedValue({ items: [widget], storeDomain: 'mobiletrend.com.ua', accessoryCategories: [] });
     mocks.intake.mockResolvedValue({ settings: { models: [], colors: [] }, images: {} });
-    mocks.copy.mockClear().mockResolvedValue(undefined);
     mocks.update.mockReset()
       .mockResolvedValueOnce({ ...widget, headerLinkUrl: '/trade-in/', revision: 2 })
       .mockResolvedValueOnce({ ...widget, headerLinkUrl: 'https://mobiletrend.com.ua/exchange/', revision: 3 })
@@ -60,24 +58,21 @@ describe('Trade-in calculator tool', () => {
     const address = screen.getByLabelText('Адреса сторінки калькулятора');
     const save = screen.getByRole('button', { name: 'Зберегти адресу' });
     expect(save).toBeDisabled();
-    expect(screen.queryByLabelText('Код для шапки')).not.toBeInTheDocument();
     fireEvent.change(address, { target: { value: '/trade-in/' } });
     fireEvent.click(save);
-    const code = await screen.findByLabelText('Код для шапки');
-    const snippet = code.textContent;
+    await waitFor(() => expect(save).toBeDisabled());
     expect(mocks.update).toHaveBeenCalledWith(widget.id, { revision: 1, headerLinkUrl: '/trade-in/' });
-    expect(snippet).toContain(`/api/public/trade-in-calculators/${widget.publicId}/header.js`);
-    fireEvent.click(screen.getByRole('button', { name: 'Скопіювати код для шапки' }));
-    expect(mocks.copy).toHaveBeenCalledWith(snippet);
+    expect(screen.getByText(/працюють через спільний скрипт/u)).toBeVisible();
+    expect(screen.queryByLabelText('Код для шапки')).not.toBeInTheDocument();
 
     fireEvent.change(address, { target: { value: 'https://mobiletrend.com.ua/exchange/' } });
     fireEvent.click(save);
     await waitFor(() => expect(save).toBeDisabled());
-    expect(code.textContent).toBe(snippet);
+    expect(address).toHaveValue('https://mobiletrend.com.ua/exchange/');
     fireEvent.change(address, { target: { value: '' } });
     fireEvent.click(save);
     expect(mocks.update).toHaveBeenLastCalledWith(widget.id, { revision: 3, headerLinkUrl: null });
-    await waitFor(() => expect(screen.queryByLabelText('Код для шапки')).not.toBeInTheDocument());
+    await waitFor(() => expect(save).toBeDisabled());
   });
 
   it('edits model cards, creates model colors and finds photos while typing', async () => {

@@ -11,10 +11,10 @@ import { accessoryOptions, calculatorData, calculatorQuote, submitCalculatorAppl
 import { intakeForEditor, intakeInput, searchIntakePhotos } from './intake.js';
 import { pool } from '../../db/pool.js';
 import { tradeInCalculatorEmbed } from './widget.embed.js';
-import { tradeInHeaderScript } from './header.embed.js';
+import { tradeInStorefrontEmbedScript } from './storefront.embed.js';
 import {
   calculatorFrameOrigins, createCalculatorWidget, listCalculatorWidgets, ownedCalculatorWidget,
-  publishedCalculatorWidget, tradeInCalculatorToolId, updateCalculatorWidget
+  publishedCalculatorWidget, tradeInCalculatorToolId, tradeInStorefrontConfig, updateCalculatorWidget
 } from './widget.service.js';
 
 const itemSchema = z.object({
@@ -170,12 +170,14 @@ tradeInCalculatorAdminRoutes.put('/:id', asyncHandler(async (req, res) => {
 
 export function publicTradeInCalculatorRoutes(sendFrame) {
   const router = Router();
-  router.get('/:publicId/header.js', asyncHandler(async (req, res) => {
-    const widget = await publishedWidget(req);
-    res.type('application/javascript').set('Cache-Control', 'no-store');
-    if (!widget.header_link_url) return res.status(204).end();
-    return res.send(tradeInHeaderScript(widget.header_link_url, calculatorFrameOrigins(widget.store_domain)));
+  router.get('/storefront.js', (_req, res) => {
+    res.type('application/javascript').set('Cache-Control', 'public, max-age=60').send(tradeInStorefrontEmbedScript());
+  });
+  router.get('/storefront-config', asyncHandler(async (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ data: await tradeInStorefrontConfig() });
   }));
+  // Previously installed header tags should stay inert after switching to the shared loader.
+  router.get('/:publicId/header.js', (_req, res) => res.set('Cache-Control', 'no-store').status(204).end());
   router.get('/:publicId/embed.js', readLimiter, asyncHandler(async (req, res) => {
     const widget = await publishedWidget(req);
     res.type('application/javascript').set('Cache-Control', 'no-cache').send(

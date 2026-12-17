@@ -1,8 +1,12 @@
 import { devices, expect, test } from '@playwright/test';
-import { tradeInHeaderScript } from '../../src/modules/trade-in-calculator/header.embed.js';
+import { horoshopWidgetEmbedPath, horoshopWidgetLoaderScript } from '../../src/modules/horoshop-widgets/widget.service.js';
+import {
+  tradeInStorefrontConfigPath, tradeInStorefrontEmbedPath, tradeInStorefrontEmbedScript
+} from '../../src/modules/trade-in-calculator/storefront.embed.js';
 
 const store = 'https://trade-in-store.test';
-const script = 'https://trade-in-workspace.test/api/public/trade-in-calculators/sample/header.js';
+const workspace = 'https://trade-in-workspace.test';
+const sharedScript = workspace + horoshopWidgetEmbedPath;
 const target = '/trade-in/?from=header';
 
 function desktopHeader(legacy: boolean) {
@@ -40,8 +44,18 @@ for (const mobile of [false, true]) {
     test.use({ viewport: device.viewport, userAgent: device.userAgent, isMobile: mobile, hasTouch: mobile });
 
     test('installs both links on store pages and reuses an existing Trade-in menu item', async ({ page }) => {
-      await page.route(script, (route) => route.fulfill({
-        contentType: 'application/javascript', body: tradeInHeaderScript(target, [store])
+      await page.route(sharedScript, (route) => route.fulfill({
+        contentType: 'application/javascript', body: horoshopWidgetLoaderScript({
+          storeDomain: new URL(store).hostname,
+          widgets: [{ id: 'trade-in-calculator', path: tradeInStorefrontEmbedPath }]
+        }, workspace)
+      }));
+      await page.route(workspace + tradeInStorefrontEmbedPath, (route) => route.fulfill({
+        contentType: 'application/javascript; charset=utf-8', body: tradeInStorefrontEmbedScript()
+      }));
+      await page.route(workspace + tradeInStorefrontConfigPath, (route) => route.fulfill({
+        headers: { 'access-control-allow-origin': '*' },
+        json: { data: { storeOrigins: [store], headerLinkUrl: target, publicIds: [] } }
       }));
       await page.route(`${store}/**`, async (route) => {
         expect(/Android|Mobile/u.test(route.request().headers()['user-agent'])).toBe(mobile);
@@ -50,7 +64,7 @@ for (const mobile of [false, true]) {
         await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="uk"><head>
           <meta name="viewport" content="width=device-width,initial-scale=1">
           <style>.header__column, .header__right { display: flex; align-items: center; gap: 8px; }</style>
-          <script async src="${script}"></script><script async src="${script}"></script>
+          <script async src="${sharedScript}"></script><script async src="${sharedScript}"></script>
         </head><body>${renderHeader(path !== '/')}
           <main><h1>${path === '/trade-in/' ? 'Калькулятор Trade-in' : 'Магазин'}</h1></main>
         </body></html>` });

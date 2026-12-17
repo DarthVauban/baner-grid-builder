@@ -54,6 +54,7 @@ export async function updateCalculatorWidget(userId, id, input) {
   if (input.intake) await assertIntakePhotos(pool, input.intake, widget.intake_settings, userId);
   const accessoryCategoryIds = input.accessoryCategoryIds === undefined ? widget.accessory_category_ids : input.accessoryCategoryIds;
   const headerLinkUrl = input.headerLinkUrl === undefined ? widget.header_link_url : input.headerLinkUrl;
+  const headerLinkChanged = headerLinkUrl !== widget.header_link_url;
   if (input.accessoryCategoryIds?.length) {
     if (!connection) throw new AppError(409, 'TRADE_IN_CATALOG_UNAVAILABLE', 'Підключіть каталог Хорошопа, щоб вибрати категорії.');
     const categories = await calculatorCategories(pool, connection);
@@ -66,10 +67,12 @@ export async function updateCalculatorWidget(userId, id, input) {
     UPDATE trade_in_calculators
     SET name = $1, connection_generation = $2, intake_settings = $6::jsonb, accessory_category_ids = $7::jsonb,
         header_link_url = $8,
+        header_link_configured_at = CASE WHEN $9 THEN NOW() ELSE header_link_configured_at END,
         revision = revision + 1, updated_at = NOW()
     WHERE id = $3 AND user_id = $4 AND revision = $5
     RETURNING *`, [input.name ?? widget.name, generation, id, userId, input.revision,
-    intake ? JSON.stringify(intake) : null, accessoryCategoryIds ? JSON.stringify(accessoryCategoryIds) : null, headerLinkUrl]);
+    intake ? JSON.stringify(intake) : null, accessoryCategoryIds ? JSON.stringify(accessoryCategoryIds) : null,
+    headerLinkUrl, headerLinkChanged]);
   if (!rows[0]) throw new AppError(409, 'TRADE_IN_CALCULATOR_CHANGED', 'Калькулятор вже змінено. Оновіть список.');
   return serialize(rows[0], connection);
 }
@@ -82,6 +85,21 @@ export async function publishedCalculatorWidget(publicId) {
     WHERE widget.public_id = $1 AND connection.singleton = TRUE AND connection.status IN ('connected', 'syncing')`, [publicId]);
   if (!rows[0]) throw notFound();
   return rows[0];
+}
+
+export async function tradeInStorefrontConfig() {
+  const { rows } = await pool.query(`
+    SELECT widget.public_id, widget.header_link_url, connection.store_domain
+    FROM trade_in_calculators AS widget
+    JOIN search_horoshop_connections AS connection ON connection.generation = widget.connection_generation
+    WHERE connection.singleton = TRUE AND connection.status IN ('connected', 'syncing')
+    ORDER BY widget.header_link_configured_at DESC NULLS LAST, widget.id`);
+  if (!rows.length) return null;
+  return {
+    storeOrigins: calculatorFrameOrigins(rows[0].store_domain),
+    headerLinkUrl: rows.find((widget) => widget.header_link_url)?.header_link_url ?? null,
+    publicIds: rows.map((widget) => widget.public_id)
+  };
 }
 
 export function calculatorFrameOrigins(storeDomain) {
