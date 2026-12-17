@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -16,44 +16,70 @@ const shell = process.platform === 'win32'
   ? path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe')
   : 'bash';
 const image = `ghcr.io/darthvauban/baner-grid-builder:sha-${'a'.repeat(40)}`;
+const copyCall = `skopeo --override-os linux --override-arch amd64 copy --src-authfile registry-auth/config.json docker://${image} docker-archive:deployment-image.tar:${image}`;
+const loadCall = 'docker load --input deployment-image.tar.gz';
+const archiveContents = 'complete Docker archive fixture';
 
 function withTransfer(run) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'mt-deploy-image-test-'));
-  const callsFile = path.join(directory, 'calls');
-  writeFileSync(callsFile, '');
-  function execute(script, { pullFailures = 0, saveFails = false } = {}) {
+  const runner = path.join(directory, 'runner');
+  const server = path.join(directory, 'server');
+  mkdirSync(runner);
+  mkdirSync(server);
+  function execute(cwd, script, { copyFailures = 0, loadStatus = 0, platform = 'linux/amd64' } = {}) {
+    const callsFile = path.join(cwd, 'calls');
+    writeFileSync(callsFile, '');
     const result = spawnSync(shell, ['-c', `
       set -euo pipefail
-      pull_attempt=0
-      sleep() { :; }
+      copy_attempt=0
+      sleep() { printf 'sleep %s\\n' "$*" >> "$TEST_CALLS_FILE"; }
+      skopeo() {
+        printf 'skopeo %s\\n' "$*" >> "$TEST_CALLS_FILE"
+        [ ! -e deployment-image.tar ] || return 2
+        copy_attempt=$((copy_attempt + 1))
+        if [ "$copy_attempt" -le "$TEST_COPY_FAILURES" ]; then
+          printf 'partial registry copy' > deployment-image.tar
+          return 1
+        fi
+        printf '%s' "$TEST_ARCHIVE_CONTENTS" > deployment-image.tar
+      }
       docker() {
-        printf '%s\\n' "$*" >> "$TEST_CALLS_FILE"
+        printf 'docker %s\\n' "$*" >> "$TEST_CALLS_FILE"
         case "$1" in
-          pull)
-            pull_attempt=$((pull_attempt + 1))
-            [ "$pull_attempt" -gt "$TEST_PULL_FAILURES" ]
+          load)
+            [ "$TEST_LOAD_STATUS" -eq 0 ] || return "$TEST_LOAD_STATUS"
+            gzip -dc "$3" > loaded-image
             ;;
-          save)
-            [ "$TEST_SAVE_FAILS" = false ] || return 2
-            printf 'saved Docker archive fixture'
+          image)
+            case "$5" in
+              '{{.Os}}/{{.Architecture}}') printf '%s\\n' "$TEST_PLATFORM" ;;
+              '{{.Id}}') printf 'sha256:test-image\\n' ;;
+              *) return 2 ;;
+            esac
             ;;
-          load) gzip -dc "$3" > loaded-image ;;
-          image) printf 'sha256:test-image\\n' ;;
           *) return 2 ;;
         esac
       }
       ${script}
     `], {
-      cwd: directory, encoding: 'utf8', timeout: 10_000,
+      cwd, encoding: 'utf8', timeout: 10_000,
       env: {
-        ...process.env, TEST_CALLS_FILE: callsFile.replaceAll('\\', '/'),
-        TEST_PULL_FAILURES: String(pullFailures), TEST_SAVE_FAILS: String(saveFails)
+        ...process.env, DOCKER_CONFIG: 'registry-auth', TEST_CALLS_FILE: callsFile.replaceAll('\\', '/'),
+        TEST_COPY_FAILURES: String(copyFailures), TEST_LOAD_STATUS: String(loadStatus),
+        TEST_PLATFORM: platform, TEST_ARCHIVE_CONTENTS: archiveContents
       }
     });
     assert.ifError(result.error);
-    return { ...result, calls: readFileSync(callsFile, 'utf8') };
+    return { ...result, calls: readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean) };
   }
-  try { run({ directory, execute }); }
+  const prepare = (options) => execute(runner, runnerScript, options);
+  const load = () => execute(server, `IMAGE='${image}'\n${loadScript}`);
+  function transfer() {
+    for (const file of ['deployment-image.tar.gz', 'deployment-image.tar.gz.sha256']) {
+      copyFileSync(path.join(runner, file), path.join(server, file));
+    }
+  }
+  try { run({ runner, server, prepare, transfer, load }); }
   finally {
     assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
     rmSync(directory, { recursive: true, force: true });
@@ -61,44 +87,54 @@ function withTransfer(run) {
 }
 
 test('runner retries registry downloads and server loads the transferred archive without contacting GHCR', () => {
-  withTransfer(({ directory, execute }) => {
-    const prepared = execute(runnerScript, { pullFailures: 2 });
+  withTransfer(({ runner, server, prepare, transfer, load }) => {
+    const prepared = prepare({ copyFailures: 2 });
     assert.equal(prepared.status, 0, prepared.stderr);
-    assert.deepEqual(prepared.calls.trim().split('\n'), [`pull ${image}`, `pull ${image}`, `pull ${image}`, `save ${image}`]);
-    const loaded = execute(`IMAGE='${image}'\n${loadScript}`);
+    assert.deepEqual(prepared.calls, [copyCall, 'sleep 10', copyCall, 'sleep 20', copyCall,
+      loadCall, `docker image inspect ${image} --format {{.Os}}/{{.Architecture}}`]);
+    assert.equal(readFileSync(path.join(runner, 'loaded-image'), 'utf8'), archiveContents);
+    transfer();
+    const loaded = load();
     assert.equal(loaded.status, 0, loaded.stderr);
-    assert.equal(readFileSync(path.join(directory, 'loaded-image'), 'utf8'), 'saved Docker archive fixture');
-    assert.ok(loaded.calls.endsWith(`load --input deployment-image.tar.gz\nimage inspect ${image} --format {{.Id}}\n`));
-    assert.equal(existsSync(path.join(directory, 'deployment-image.tar.gz')), false);
-    assert.equal(existsSync(path.join(directory, 'deployment-image.tar.gz.sha256')), false);
+    assert.equal(readFileSync(path.join(server, 'loaded-image'), 'utf8'), archiveContents);
+    assert.deepEqual(loaded.calls, [loadCall, `docker image inspect ${image} --format {{.Id}}`]);
+    assert.equal(existsSync(path.join(server, 'deployment-image.tar.gz')), false);
+    assert.equal(existsSync(path.join(server, 'deployment-image.tar.gz.sha256')), false);
   });
 });
 
 test('failed registry downloads stop archive preparation after three attempts', () => {
-  withTransfer(({ directory, execute }) => {
-    const result = execute(runnerScript, { pullFailures: 3 });
+  withTransfer(({ runner, prepare }) => {
+    const result = prepare({ copyFailures: 3 });
     assert.notEqual(result.status, 0);
-    assert.equal(result.calls.trim().split('\n').length, 3);
-    assert.doesNotMatch(result.calls, /save /);
-    assert.equal(existsSync(path.join(directory, 'deployment-image.tar.gz')), false);
+    assert.deepEqual(result.calls, [copyCall, 'sleep 10', copyCall, 'sleep 20', copyCall]);
+    assert.match(result.stderr, /archive copy failed after 3 attempts/);
+    for (const file of ['deployment-image.tar', 'deployment-image.tar.gz', 'deployment-image.tar.gz.sha256']) {
+      assert.equal(existsSync(path.join(runner, file)), false);
+    }
   });
 });
 
-test('failed Docker export stops the pipeline before creating a transferable checksum', () => {
-  withTransfer(({ directory, execute }) => {
-    const result = execute(runnerScript, { saveFails: true });
-    assert.notEqual(result.status, 0);
-    assert.equal(existsSync(path.join(directory, 'deployment-image.tar.gz.sha256')), false);
-  });
+test('unloadable archives and wrong image platforms stop before creating a transferable checksum', () => {
+  for (const options of [{ loadStatus: 2 }, { platform: 'linux/arm64' }]) {
+    withTransfer(({ runner, prepare }) => {
+      const result = prepare(options);
+      assert.notEqual(result.status, 0);
+      assert.equal(result.calls[1], loadCall);
+      assert.equal(existsSync(path.join(runner, 'deployment-image.tar.gz.sha256')), false);
+    });
+  }
 });
 
 test('corrupted image delivery fails verification before Docker can load or replace anything', () => {
-  withTransfer(({ directory, execute }) => {
-    assert.equal(execute(runnerScript).status, 0);
-    writeFileSync(path.join(directory, 'deployment-image.tar.gz'), 'truncated image');
-    const result = execute(`IMAGE='${image}'\n${loadScript}`);
+  withTransfer(({ server, prepare, transfer, load }) => {
+    const prepared = prepare();
+    assert.equal(prepared.status, 0, prepared.stderr);
+    transfer();
+    writeFileSync(path.join(server, 'deployment-image.tar.gz'), 'truncated image');
+    const result = load();
     assert.notEqual(result.status, 0);
-    assert.doesNotMatch(result.calls, /^load /m);
-    assert.equal(existsSync(path.join(directory, 'loaded-image')), false);
+    assert.deepEqual(result.calls, []);
+    assert.equal(existsSync(path.join(server, 'loaded-image')), false);
   });
 });

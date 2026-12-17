@@ -57,9 +57,11 @@ test('remote deployment fails fast and verifies the running revision', () => {
 
 test('deployment transfers a verified image archive instead of pulling GHCR layers from the VPS', () => {
   assert.match(workflow, /command_timeout: 20m/);
-  assert.match(workflow, /Prepare deployment image archive[\s\S]*for attempt in 1 2 3; do[\s\S]*docker pull "\$IMAGE"/);
-  assert.match(workflow, /docker save "\$IMAGE" \| gzip -1 > deployment-image\.tar\.gz/);
-  assert.match(workflow, /sha256sum deployment-image\.tar\.gz > deployment-image\.tar\.gz\.sha256/);
+  const runnerScript = workflow.split('- name: Prepare deployment image archive')[1].split('- name: Sync deployment configuration')[0];
+  assert.match(runnerScript, /for attempt in 1 2 3; do[\s\S]*skopeo --override-os linux --override-arch amd64 copy/);
+  assert.match(runnerScript, /"docker:\/\/\$IMAGE" "docker-archive:deployment-image\.tar:\$IMAGE"/);
+  assert.match(runnerScript, /gzip -1 deployment-image\.tar[\s\S]*docker load --input deployment-image\.tar\.gz[\s\S]*sha256sum deployment-image\.tar\.gz > deployment-image\.tar\.gz\.sha256/);
+  assert.doesNotMatch(runnerScript, /docker (?:pull|save) /);
   assert.match(workflow, /source: [^\r\n]*deployment-image\.tar\.gz,deployment-image\.tar\.gz\.sha256/);
   const remoteScript = workflow.split('script: |')[1];
   assert.match(remoteScript, /sha256sum --check deployment-image\.tar\.gz\.sha256[\s\S]*docker load --input deployment-image\.tar\.gz[\s\S]*EXPECTED_IMAGE_ID=/);
