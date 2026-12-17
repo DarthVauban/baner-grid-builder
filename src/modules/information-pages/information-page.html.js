@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseFragment } from 'parse5';
 
 const repairHtml = readFileSync(new URL('./repair.html', import.meta.url), 'utf8');
+const styleVersion = createHash('sha256').update(readFileSync(new URL('./assets/page.css', import.meta.url))).digest('hex').slice(0, 12);
 const contentElements = new Set('article section div h2 h3 h4 h5 p ul ol li strong b em i br a img figure figcaption blockquote code pre details summary hr table caption thead tbody tr th td'.split(' '));
 const voidElements = new Set(['br', 'img', 'hr']);
 
@@ -51,7 +53,7 @@ export function informationPageHtml({ content, publicId, parentOrigin = '', acce
     ? repairHtml
     : `<article class="information-article"><h1>${title}</h1>${sanitizeInformationPageHtml(content.bodyHtml)}${action}</article>`;
   return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title><link rel="stylesheet" href="/api/public/information-pages/assets/page.css">
+<title>${title}</title><link rel="stylesheet" href="/api/public/information-pages/assets/page.css?v=${styleVersion}">
 <script src="/api/public/information-pages/frame.js" defer></script></head>
 <body><main class="shell" data-information-page data-public-id="${escapeHtml(publicId)}" data-parent-origin="${escapeHtml(parentOrigin)}" data-accepts-applications="${acceptsApplications}" data-preview="${preview}">${body}</main></body></html>`;
 }

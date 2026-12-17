@@ -83,8 +83,36 @@ for (const mobile of [false, true]) {
       } else {
         await frame.locator('.service-select select').selectOption('diagnostics');
       }
-      await frame.locator('.question summary').nth(1).click();
-      await expect(frame.locator('.question[open]')).toHaveCount(1);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const faq = frame.locator('.faq');
+      const question = faq.locator('details').nth(1);
+      await question.locator('summary').scrollIntoViewIfNeeded();
+      const animated = await faq.evaluate(async (element) => {
+        const entries = [...element.querySelectorAll('details')].slice(0, 2);
+        const heights = () => entries.map((entry) => entry.getBoundingClientRect().height);
+        const start = heights();
+        entries[1].querySelector('summary')!.click();
+        const samples: number[][] = [];
+        const deadline = performance.now() + 600;
+        await new Promise<void>((resolve) => {
+          function sample(now: number) {
+            samples.push(heights());
+            if (now < deadline) requestAnimationFrame(sample);
+            else resolve();
+          }
+          requestAnimationFrame(sample);
+        });
+        const end = heights();
+        return start.map((height, index) => samples.some((sample) =>
+          sample[index] > Math.min(height, end[index]) + 1 && sample[index] < Math.max(height, end[index]) - 1));
+      });
+      expect(animated).toEqual([true, true]);
+      await expect(faq.locator('details[open]')).toHaveCount(1);
+
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      expect(await question.evaluate((element) => getComputedStyle(element, '::details-content').transitionDuration)).toBe('0s');
+      await question.locator('summary').click();
+      await expect(faq.locator('details[open]')).toHaveCount(0);
       await expect.poll(async () => {
         const content = await frame.locator('main').boundingBox();
         const bounds = await iframe.boundingBox();
