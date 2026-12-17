@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { copyToClipboard } from '../lib/banner-generator';
-import { tradeInCalculatorSnippet, tradeInCalculatorWidgets, type TradeInCalculatorLibrary, type TradeInCalculatorWidget } from '../lib/api-trade-in-calculator';
+import {
+  tradeInCalculatorHeaderSnippet, tradeInCalculatorSnippet, tradeInCalculatorWidgets,
+  type TradeInCalculatorLibrary, type TradeInCalculatorWidget
+} from '../lib/api-trade-in-calculator';
 import { useToast } from '../toast/ToastContext';
 import { Icon } from '../components/Icon';
 import { TradeInAccessorySettings } from '../components/trade-in/TradeInAccessorySettings';
@@ -18,15 +21,19 @@ export default function TradeInCalculatorsPage() {
   const library = useQuery({ queryKey: libraryKey, queryFn: ({ signal }) => tradeInCalculatorWidgets.list(signal) });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [name, setName] = useState('');
+  const [headerLinkUrl, setHeaderLinkUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const selected = library.data?.items.find((item) => item.id === selectedId);
   const snippet = selected?.active ? tradeInCalculatorSnippet(selected.publicId, window.location.origin) : '';
+  const headerSnippet = selected?.active && selected.headerLinkUrl
+    ? tradeInCalculatorHeaderSnippet(selected.publicId, window.location.origin) : '';
   const canSave = Boolean(name.trim()) && name.trim() !== selected?.name;
 
   function open(widget?: TradeInCalculatorWidget) {
     setSelectedId(widget?.id || null);
     setName(widget?.name || '');
+    setHeaderLinkUrl(widget?.headerLinkUrl ?? '');
     setError('');
   }
 
@@ -71,9 +78,18 @@ export default function TradeInCalculatorsPage() {
     if (saved) showToast('Налаштування аксесуарів збережено.');
   }
 
-  async function copy() {
+  async function saveHeaderLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || busy) return;
+    const value = headerLinkUrl.trim() || null;
+    if (value === (selected.headerLinkUrl ?? null)) return;
+    const saved = await run(() => tradeInCalculatorWidgets.update(selected.id, { revision: selected.revision, headerLinkUrl: value }));
+    if (saved) showToast('Адресу для шапки збережено.');
+  }
+
+  async function copy(code: string) {
     try {
-      await copyToClipboard(snippet);
+      await copyToClipboard(code);
       showToast('Код вставки скопійовано.');
     } catch {
       setError('Не вдалося скопіювати код. Його можна виділити й скопіювати вручну.');
@@ -100,6 +116,27 @@ export default function TradeInCalculatorsPage() {
           </label>
           <button type="submit" className="button button--primary" disabled={!canSave}><Icon name="save" size={16} />Зберегти</button>
         </form>
+        {selected && <form className="campaign-panel" onSubmit={(event) => void saveHeaderLink(event)}>
+          <h2>Trade-in у шапці магазину</h2>
+          <label className="campaign-name">Адреса сторінки калькулятора
+            <input value={headerLinkUrl} onChange={(event) => setHeaderLinkUrl(event.target.value)}
+              inputMode="url" maxLength={2048} placeholder="/trade-in/" aria-describedby="trade-in-header-url-hint" />
+          </label>
+          <p id="trade-in-header-url-hint">Цю адресу використовують кнопка біля пошуку й пункт меню. Очистьте поле, щоб вимкнути вставку в шапку.</p>
+          <div className="campaign-bar">
+            <button type="submit" className="button button--primary"
+              disabled={(headerLinkUrl.trim() || null) === (selected.headerLinkUrl ?? null)}>
+              <Icon name="save" size={16} />Зберегти адресу
+            </button>
+          </div>
+          {headerSnippet ? <div className="campaign-pricing trade-in-embed">
+            <p>У адмінці Хорошопа відкрийте «Налаштування → Загальні налаштування → Скрипти» й вставте код перед <code>&lt;/body&gt;</code>. Після зміни адреси код замінювати не потрібно.</p>
+            <pre className="embed-code" aria-label="Код для шапки"><code>{headerSnippet}</code></pre>
+            <button type="button" className="button button--secondary" onClick={() => void copy(headerSnippet)}>
+              <Icon name="copy" size={16} />Скопіювати код для шапки
+            </button>
+          </div> : selected.headerLinkUrl && <p>Опублікуйте калькулятор, щоб отримати код для шапки.</p>}
+        </form>}
         {selected && <TradeInAccessorySettings key={`accessories-${selected.id}`} storeDomain={library.data?.storeDomain ?? null}
           categories={library.data?.accessoryCategories ?? []} savedIds={selected.accessoryCategoryIds ?? null}
           save={(ids) => void saveAccessoryCategories(ids)} />}
@@ -120,7 +157,7 @@ export default function TradeInCalculatorsPage() {
           {snippet && <div className="campaign-pricing trade-in-embed">
             <p>Вставте цей код у HTML потрібної сторінки Хорошопа.</p>
             <pre className="embed-code" aria-label="Код вставки"><code>{snippet}</code></pre>
-            <button type="button" className="button button--secondary" onClick={() => void copy()}><Icon name="copy" size={16} />Скопіювати код</button>
+            <button type="button" className="button button--secondary" onClick={() => void copy(snippet)}><Icon name="copy" size={16} />Скопіювати код</button>
           </div>}
         </section>}
       </div>

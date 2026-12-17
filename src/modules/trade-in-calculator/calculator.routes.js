@@ -11,6 +11,7 @@ import { accessoryOptions, calculatorData, calculatorQuote, submitCalculatorAppl
 import { intakeForEditor, intakeInput, searchIntakePhotos } from './intake.js';
 import { pool } from '../../db/pool.js';
 import { tradeInCalculatorEmbed } from './widget.embed.js';
+import { tradeInHeaderScript } from './header.embed.js';
 import {
   calculatorFrameOrigins, createCalculatorWidget, listCalculatorWidgets, ownedCalculatorWidget,
   publishedCalculatorWidget, tradeInCalculatorToolId, updateCalculatorWidget
@@ -82,10 +83,17 @@ const id = z.uuid();
 const name = z.string().trim().min(1).max(120);
 const intakePhotoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const categoryIds = z.array(id).refine((ids) => new Set(ids).size === ids.length, 'Категорії мають бути унікальними.');
+const headerLinkUrl = z.string().trim().min(1).max(2048).refine((value) => {
+  if (/[\s\\]/u.test(value)) return false;
+  if (value.startsWith('/')) return !value.startsWith('//');
+  if (!/^https?:\/\//iu.test(value)) return false;
+  const url = URL.parse(value);
+  return Boolean(url && !url.username && !url.password);
+}, 'Вкажіть повну адресу HTTP(S) або шлях від кореня магазину, наприклад /trade-in/.');
 const updateInput = z.object({
   revision: z.number().int().positive(), name: name.optional(), published: z.boolean().optional(), intake: intakeInput.optional(),
-  accessoryCategoryIds: categoryIds.nullable().optional()
-}).strict().refine((input) => input.name !== undefined || input.published !== undefined || input.intake !== undefined || input.accessoryCategoryIds !== undefined,
+  accessoryCategoryIds: categoryIds.nullable().optional(), headerLinkUrl: headerLinkUrl.nullable().optional()
+}).strict().refine(({ revision: _revision, ...changes }) => Object.values(changes).some((change) => change !== undefined),
   'Вкажіть, що потрібно змінити.');
 
 const previewWidget = (req) => ownedCalculatorWidget(req.user.id, parseInput(id, req.params.id));
@@ -162,6 +170,12 @@ tradeInCalculatorAdminRoutes.put('/:id', asyncHandler(async (req, res) => {
 
 export function publicTradeInCalculatorRoutes(sendFrame) {
   const router = Router();
+  router.get('/:publicId/header.js', asyncHandler(async (req, res) => {
+    const widget = await publishedWidget(req);
+    res.type('application/javascript').set('Cache-Control', 'no-store');
+    if (!widget.header_link_url) return res.status(204).end();
+    return res.send(tradeInHeaderScript(widget.header_link_url, calculatorFrameOrigins(widget.store_domain)));
+  }));
   router.get('/:publicId/embed.js', readLimiter, asyncHandler(async (req, res) => {
     const widget = await publishedWidget(req);
     res.type('application/javascript').set('Cache-Control', 'no-cache').send(

@@ -1,0 +1,88 @@
+import { devices, expect, test } from '@playwright/test';
+import { tradeInHeaderScript } from '../../src/modules/trade-in-calculator/header.embed.js';
+
+const store = 'https://trade-in-store.test';
+const script = 'https://trade-in-workspace.test/api/public/trade-in-calculators/sample/header.js';
+const target = '/trade-in/?from=header';
+
+function desktopHeader(legacy: boolean) {
+  return `<header class="header">
+    <div class="header__top"><nav class="site-menu j-site-menu">
+      <span class="site-menu__item"><a class="site-menu__link" href="/about/">Про нас</a></span>
+      ${legacy ? '<span class="site-menu__item"><a class="site-menu__link" href="/previous-trade-in/">Trade-In</a></span>' : ''}
+    </nav></div>
+    <div class="header__layout header__layout--middle"><div class="header__column">
+      <div class="header__section header__section--search"><form><input type="search" aria-label="Пошук товарів"></form></div>
+    </div></div>
+  </header>`;
+}
+
+function mobileHeader(legacy: boolean) {
+  return `<header id="header" class="header">
+    <div class="header__left"><button type="button" onclick="document.getElementById('menu').hidden = false">Меню</button></div>
+    <div class="header__right">
+      <div class="search"><button type="button">Пошук</button></div><div class="search-results"></div>
+      <button type="button">Кошик</button>
+    </div>
+  </header>
+  <div id="menu" class="menu" hidden><div id="start" class="menu__block mm-panel"><div class="mm-body"><div class="mm-viewport">
+    <div class="menu__section j-catalog-nav"><ul class="main-nav main-nav--catalog-with-icon"><li>Каталог</li></ul></div>
+    <div class="menu__section"><ul class="main-nav" data-panel-content>
+      <li class="main-nav__item"><a class="main-nav__link" href="/about/">Про нас</a></li>
+      ${legacy ? '<li class="main-nav__item"><a class="main-nav__link" href="/previous-trade-in/">Trade-In</a></li>' : ''}
+    </ul></div>
+  </div></div></div></div>`;
+}
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'Мобільна шапка Хорошопа' : 'Десктопна шапка Хорошопа', () => {
+    const device = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
+    test.use({ viewport: device.viewport, userAgent: device.userAgent, isMobile: mobile, hasTouch: mobile });
+
+    test('installs both links on store pages and reuses an existing Trade-in menu item', async ({ page }) => {
+      await page.route(script, (route) => route.fulfill({
+        contentType: 'application/javascript', body: tradeInHeaderScript(target, [store])
+      }));
+      await page.route(`${store}/**`, async (route) => {
+        expect(/Android|Mobile/u.test(route.request().headers()['user-agent'])).toBe(mobile);
+        const path = new URL(route.request().url()).pathname;
+        const renderHeader = mobile ? mobileHeader : desktopHeader;
+        await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="uk"><head>
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>.header__column, .header__right { display: flex; align-items: center; gap: 8px; }</style>
+          <script async src="${script}"></script><script async src="${script}"></script>
+        </head><body>${renderHeader(path !== '/')}
+          <main><h1>${path === '/trade-in/' ? 'Калькулятор Trade-in' : 'Магазин'}</h1></main>
+        </body></html>` });
+      });
+
+      const searchPosition = mobile
+        ? '#header .mt-trade-in-header-button:has(+ .search + .search-results)'
+        : '.header__section--search + .mt-trade-in-header-section > .mt-trade-in-header-button';
+      const menu = page.locator(mobile ? '#menu #start .menu__section:not(.j-catalog-nav) > .main-nav' : '.header__top .site-menu');
+      for (const path of ['/', '/product/']) {
+        await page.goto(store + path);
+        const searchLink = page.locator(searchPosition);
+        await expect(searchLink).toHaveCount(1);
+        await expect(searchLink).toHaveAccessibleName('Trade-in');
+        await expect(searchLink).toHaveAttribute('href', store + target);
+        if (mobile) {
+          await expect(searchLink.locator('.mt-trade-in-header-button__icon')).toHaveCSS('background-color', 'rgb(251, 221, 19)');
+          await page.getByRole('button', { name: 'Меню' }).click();
+        } else {
+          await expect(searchLink).toHaveCSS('background-color', 'rgb(251, 221, 19)');
+          await searchLink.hover();
+          await expect(searchLink).toHaveCSS('color', 'rgb(251, 221, 19)');
+        }
+        const menuLink = menu.getByRole('link', { name: 'Trade-in', exact: true });
+        await expect(menuLink).toHaveCount(1);
+        await expect(menuLink).toHaveAttribute('href', store + target);
+        await expect(menu.getByRole('link', { name: 'Про нас' })).toHaveAttribute('href', '/about/');
+        await expect(page.locator('style#mt-trade-in-header-style')).toHaveCount(1);
+        await (path === '/' ? searchLink : menuLink).click();
+        await expect(page).toHaveURL(store + target);
+        await expect(page.getByRole('heading', { name: 'Калькулятор Trade-in' })).toBeVisible();
+      }
+    });
+  });
+}
