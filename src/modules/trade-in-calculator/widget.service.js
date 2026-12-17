@@ -95,10 +95,20 @@ export async function tradeInStorefrontConfig() {
     WHERE connection.singleton = TRUE AND connection.status IN ('connected', 'syncing')
     ORDER BY widget.header_link_configured_at DESC NULLS LAST, widget.id`);
   if (!rows.length) return null;
+  const storeOrigins = calculatorFrameOrigins(rows[0].store_domain);
+  const placements = [];
+  for (const widget of rows) {
+    if (!widget.header_link_url) continue;
+    const url = URL.parse(widget.header_link_url, storeOrigins[0]);
+    if (url && storeOrigins.includes(url.origin)) {
+      placements.push({ publicId: widget.public_id, pathname: url.pathname });
+    }
+  }
   return {
-    storeOrigins: calculatorFrameOrigins(rows[0].store_domain),
+    storeOrigins,
     headerLinkUrl: rows.find((widget) => widget.header_link_url)?.header_link_url ?? null,
-    publicIds: rows.map((widget) => widget.public_id)
+    publicIds: rows.map((widget) => widget.public_id),
+    placements
   };
 }
 

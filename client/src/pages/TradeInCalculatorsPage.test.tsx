@@ -33,6 +33,8 @@ describe('Trade-in calculator tool', () => {
     expect(await screen.findByRole('link', { name: 'Прев’ю' })).toHaveAttribute('href', `/trade-in-calculator/preview/${widget.id}`);
     expect(screen.queryByLabelText('Код вставки')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Опублікувати' }));
+    expect(await screen.findByText(/Збережіть адресу сторінки вище/u)).toBeVisible();
+    fireEvent.click(screen.getByText('HTML для ручного розміщення'));
     const code = await screen.findByLabelText('Код вставки');
     expect(code).toHaveClass('embed-code');
     expect(code.textContent).toBe(`<div data-mt-trade-in-calculator="${widget.publicId}"></div>`);
@@ -63,6 +65,7 @@ describe('Trade-in calculator tool', () => {
     await waitFor(() => expect(save).toBeDisabled());
     expect(mocks.update).toHaveBeenCalledWith(widget.id, { revision: 1, headerLinkUrl: '/trade-in/' });
     expect(screen.getByText(/працюють через спільний скрипт/u)).toBeVisible();
+    expect(screen.getByText(/калькулятор з’явиться на цій сторінці автоматично/u)).toBeVisible();
     expect(screen.queryByLabelText('Код для шапки')).not.toBeInTheDocument();
 
     fireEvent.change(address, { target: { value: 'https://mobiletrend.com.ua/exchange/' } });

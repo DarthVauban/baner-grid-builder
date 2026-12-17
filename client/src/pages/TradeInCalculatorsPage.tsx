@@ -114,19 +114,19 @@ export default function TradeInCalculatorsPage() {
           <button type="submit" className="button button--primary" disabled={!canSave}><Icon name="save" size={16} />Зберегти</button>
         </form>
         {selected && <form className="campaign-panel" onSubmit={(event) => void saveHeaderLink(event)}>
-          <h2>Trade-in у шапці магазину</h2>
+          <h2>Сторінка Trade-in і посилання в шапці</h2>
           <label className="campaign-name">Адреса сторінки калькулятора
             <input value={headerLinkUrl} onChange={(event) => setHeaderLinkUrl(event.target.value)}
               inputMode="url" maxLength={2048} placeholder="/trade-in/" aria-describedby="trade-in-header-url-hint" />
           </label>
-          <p id="trade-in-header-url-hint">Кнопка біля пошуку й пункт меню працюють через спільний скрипт у розділі «Віджети Хорошопа». Шапка використовує останню збережену адресу серед опублікованих калькуляторів.</p>
+          <p id="trade-in-header-url-hint">Вкажіть адресу сторінки підключеного магазину, наприклад <code>/trade-in/</code>. Після публікації калькулятор з’явиться на цій сторінці автоматично, навіть якщо її опис порожній. Кнопка біля пошуку й пункт меню працюють через спільний скрипт у розділі «Віджети Хорошопа» та використовують останню збережену адресу серед опублікованих калькуляторів.</p>
           <div className="campaign-bar">
             <button type="submit" className="button button--primary"
               disabled={(headerLinkUrl.trim() || null) === (selected.headerLinkUrl ?? null)}>
               <Icon name="save" size={16} />Зберегти адресу
             </button>
           </div>
-          {selected.headerLinkUrl && !selected.active && <p>Адреса з’явиться в шапці після публікації калькулятора.</p>}
+          {selected.headerLinkUrl && !selected.active && <p>Опублікуйте калькулятор, щоб увімкнути його на сторінці магазину.</p>}
         </form>}
         {selected && <TradeInAccessorySettings key={`accessories-${selected.id}`} storeDomain={library.data?.storeDomain ?? null}
           categories={library.data?.accessoryCategories ?? []} savedIds={selected.accessoryCategoryIds ?? null}
@@ -145,11 +145,13 @@ export default function TradeInCalculatorsPage() {
                 revision: selected.revision, published: !selected.active
               }))}>{selected.active ? 'Зняти з публікації' : 'Опублікувати'}</button>
           </div>
-          {snippet && <div className="campaign-pricing trade-in-embed">
-            <p>Вставте цей HTML у потрібному місці сторінки Хорошопа. Калькулятор завантажиться через спільний скрипт віджетів.</p>
+          {selected.active && !selected.headerLinkUrl && <p>Збережіть адресу сторінки вище, щоб калькулятор з’явився на ній автоматично.</p>}
+          {snippet && <details className="campaign-pricing trade-in-embed">
+            <summary>HTML для ручного розміщення</summary>
+            <p>Цей код потрібен лише для вставки в конкретне місце, якщо редактор сторінки зберігає HTML-вставку.</p>
             <pre className="embed-code" aria-label="Код вставки"><code>{snippet}</code></pre>
             <button type="button" className="button button--secondary" onClick={() => void copySnippet()}><Icon name="copy" size={16} />Скопіювати код</button>
-          </div>}
+          </details>}
         </section>}
       </div>
     </fieldset>
