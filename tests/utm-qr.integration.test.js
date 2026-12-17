@@ -65,21 +65,31 @@ test('storefront QR links preserve the destination and count visits only from th
   await admin.post(endpoint).send({ ...input, title: 'Different request' }).expect(409);
 
   const visitPath = `/api/public/utm-qr/visits/${qr.id}`;
+  const browserVisitPath = `${visitPath}?visitor=${randomUUID()}`;
   await visitor.get(`/q/${qr.id}`).expect(404);
-  await visitor.post(visitPath).expect(204);
-  await visitor.post(visitPath).set('Origin', 'https://other.example').expect(204);
-  await visitor.post(visitPath).set('Origin', destinationOrigin).set('Sec-Purpose', 'prefetch;prerender').expect(204);
+  await visitor.post(browserVisitPath).expect(204);
+  await visitor.post(browserVisitPath).set('Origin', 'https://other.example').expect(204);
+  await visitor.post(browserVisitPath).set('Origin', destinationOrigin).set('Sec-Purpose', 'prefetch;prerender').expect(204);
   await visitor.post(visitPath).set('Origin', destinationOrigin).set('User-Agent', 'Twitterbot/1.0').expect(204);
-  await visitor.post(visitPath).set('Origin', 'https://www.shop.example.test').expect(204)
+  await visitor.post(browserVisitPath).set('Origin', 'https://www.shop.example.test').expect(204)
     .expect('Access-Control-Allow-Origin', '*').expect('Cache-Control', 'no-store');
-  await Promise.all(Array.from({ length: 4 }, () => visitor.post(visitPath).set('Origin', destinationOrigin).expect(204)));
+  await Promise.all(Array.from({ length: 4 }, () => visitor.post(browserVisitPath).set('Origin', destinationOrigin).expect(204)));
+  await visitor.post(`${visitPath}?visitor=${randomUUID()}`).set('Origin', destinationOrigin).expect(204);
   const detail = (await admin.get(`${endpoint}/${qr.id}`).expect(200)).body.data;
   assert.equal(detail.trackingUrl, trackingUrl);
-  assert.equal(detail.totalVisits, 5);
+  assert.equal(detail.totalVisits, 2);
   assert.equal('daily' in detail, false);
 
+  const postWithoutBrowserId = () => visitor.post(visitPath)
+    .set('Origin', destinationOrigin).set('User-Agent', 'Legacy embed browser').expect(204);
+  await Promise.all([postWithoutBrowserId(), postWithoutBrowserId()]);
+  assert.equal((await admin.get(`${endpoint}/${qr.id}`).expect(200)).body.data.totalVisits, 3);
+
+  await pool.query("UPDATE utm_qr_recent_visits SET expires_at = '2000-01-01' WHERE qr_code_id = $1", [qr.id]);
+  await visitor.post(browserVisitPath).set('Origin', destinationOrigin).expect(204);
+
   const library = (await admin.get(endpoint).query({ search: 'winter' }).expect(200)).body.data;
-  assert.deepEqual(library.items.map(({ id, totalVisits }) => ({ id, totalVisits })), [{ id: qr.id, totalVisits: 5 }]);
+  assert.deepEqual(library.items.map(({ id, totalVisits }) => ({ id, totalVisits })), [{ id: qr.id, totalVisits: 4 }]);
   assert.equal(library.items[0].trackingUrl, trackingUrl);
   assert.equal(library.hasNext, false);
   await admin.put(`/api/admin/users/${memberId}/tool-access`).send({ tools: ['utm_generator'] }).expect(200);
@@ -110,6 +120,7 @@ test('legacy printed QR links keep redirecting and counting their visits until d
   await visitor.post(`/api/public/utm-qr/visits/${id}`).set('Origin', destinationOrigin).expect(204);
   await visitor.get(`${redirectPath}?destination=https://other.example`).expect(302).expect('Location', destinationUrl)
     .expect('Cache-Control', 'no-store').expect('Referrer-Policy', 'no-referrer');
+  await visitor.get(redirectPath).expect(302).expect('Location', destinationUrl);
   await visitor.get('/q/not-a-code').expect(404);
   const detail = (await admin.get(`${endpoint}/${id}`).expect(200)).body.data;
   assert.equal(detail.trackingUrl, `${process.env.APP_ORIGIN}${redirectPath}`);

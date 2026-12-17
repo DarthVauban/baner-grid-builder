@@ -96,17 +96,43 @@ async function verifyStorefrontQr(page: Page, title: string) {
   await page.context().grantPermissions(['local-network-access'], { origin: storefront.origin });
   const shop = await page.context().newPage();
   try {
+    await shop.bringToFront();
+    await shop.addInitScript(() => {
+      if (!new URL(location.href).searchParams.has('qr-preview-fixture')) return;
+      let visibility = 'hidden';
+      Object.defineProperty(document, 'visibilityState', { get: () => visibility });
+      document.addEventListener('qr-preview-open', () => {
+        visibility = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    });
     const script = `${workspace.origin}/api/public/utm-qr/embed.js`;
     await shop.route(`${storefront.origin}/poster?*`, (route) => route.fulfill({
       contentType: 'text/html',
       body: `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><h1>Картка товару</h1><script src="${script}"></script><script src="${script}"></script>`
     }));
     const visitPath = `/api/public/utm-qr/visits/${id}`;
+    const preview = new URL(trackingLink);
+    preview.searchParams.set('qr-preview-fixture', '1');
+    const visits: string[] = [];
+    shop.on('request', (request) => {
+      if (new URL(request.url()).pathname === visitPath) visits.push(request.url());
+    });
+    await shop.goto(preview.href);
+    expect(visits).toHaveLength(0);
+
     const [response] = await Promise.all([
+      shop.waitForResponse((response) => new URL(response.url()).pathname === visitPath, { timeout: 10_000 }),
+      shop.evaluate(() => document.dispatchEvent(new Event('qr-preview-open')))
+    ]);
+    expect(response.status()).toBe(204);
+    const [duplicate] = await Promise.all([
       shop.waitForResponse((response) => new URL(response.url()).pathname === visitPath, { timeout: 10_000 }),
       shop.goto(trackingLink)
     ]);
-    expect(response.status()).toBe(204);
+    expect(duplicate.status()).toBe(204);
+    expect(new URL(response.url()).searchParams.get('visitor')).toMatch(/^[a-f\d-]{36}$/u);
+    expect(duplicate.url()).toBe(response.url());
     expect((await response.request().allHeaders()).cookie).toBeUndefined();
     await expect(shop).toHaveURL(trackingLink);
     await shop.reload();

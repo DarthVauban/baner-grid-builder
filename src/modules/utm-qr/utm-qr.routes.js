@@ -1,6 +1,8 @@
+import { createHmac } from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import { asyncHandler } from '../../lib/async-handler.js';
 import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
@@ -64,6 +66,16 @@ function isPreviewRequest(req) {
     || /bot\b|crawler|spider|facebookexternalhit|slack-imgproxy/iu.test(req.get('User-Agent') ?? '');
 }
 
+function visitKey(req, visitorId) {
+  const visitor = idSchema.safeParse(visitorId);
+  if (visitor.success) return visitor.data.toLowerCase();
+
+  // Saved script releases and redirect links can still send visits without a browser identifier.
+  return createHmac('sha256', env.JWT_SECRET)
+    .update(JSON.stringify([req.ip, req.get('User-Agent')]))
+    .digest('hex');
+}
+
 publicUtmQrApiRoutes.get('/embed.js', (req, res) => {
   res.set('Cache-Control', 'public, max-age=60').type('application/javascript').send(utmQrEmbedScript());
 });
@@ -74,7 +86,9 @@ publicUtmQrApiRoutes.post('/visits/:id', noStore, rateLimit({
   legacyHeaders: false
 }), asyncHandler(async (req, res) => {
   const id = idSchema.safeParse(req.params.id);
-  if (id.success && !isPreviewRequest(req)) await recordUtmQrStorefrontVisit(id.data, req.get('Origin'));
+  if (id.success && !isPreviewRequest(req)) {
+    await recordUtmQrStorefrontVisit(id.data, visitKey(req, req.query.visitor), req.get('Origin'));
+  }
   res.status(204).end();
 }));
 
@@ -86,7 +100,7 @@ const redirect = asyncHandler(async (req, res) => {
 
   if (req.method === 'GET' && !isPreviewRequest(req)) {
     try {
-      await recordUtmQrVisit(id.data);
+      await recordUtmQrVisit(id.data, visitKey(req));
     } catch (error) {
       console.error(JSON.stringify({ event: 'utm_qr_visit_write_failed', code: error.code }));
     }

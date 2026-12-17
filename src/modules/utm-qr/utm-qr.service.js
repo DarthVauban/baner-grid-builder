@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
 import { env } from '../../config/env.js';
-import { query } from '../../db/pool.js';
+import { pool, query } from '../../db/pool.js';
 import { AppError } from '../../lib/app-error.js';
 
 const workspaceOrigin = new URL(env.APP_ORIGIN || env.mobilePublicOrigin).origin;
 const pageSize = 20;
+const duplicateVisitWindowMs = 5_000;
 export const utmQrParameter = 'mt_qr';
 
 function storefrontOrigin(url) {
@@ -116,18 +117,43 @@ export async function getUtmQrDestination(id) {
   return result.rows[0]?.destination_url ?? null;
 }
 
-export async function recordUtmQrVisit(id, origin = null) {
-  await query(
-    `UPDATE utm_qr_codes SET total_visits = total_visits + 1
-     WHERE id = $1 AND storefront_tracking = $2 AND tracking_origin IS NOT NULL
-       AND ($3::text IS NULL OR tracking_origin = $3)`,
-    [id, origin !== null, origin]
-  );
+export async function recordUtmQrVisit(id, visitorKey, origin = null) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const code = await client.query(
+      `SELECT id FROM utm_qr_codes
+       WHERE id = $1 AND storefront_tracking = $2 AND tracking_origin IS NOT NULL
+         AND ($3::text IS NULL OR tracking_origin = $3)
+       FOR UPDATE`,
+      [id, origin !== null, origin]
+    );
+    if (code.rows.length) {
+      const now = new Date();
+      await client.query('DELETE FROM utm_qr_recent_visits WHERE qr_code_id = $1 AND expires_at <= $2', [id, now]);
+      const accepted = await client.query(
+        `INSERT INTO utm_qr_recent_visits (qr_code_id, visitor_key, expires_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING
+         RETURNING qr_code_id`,
+        [id, visitorKey, new Date(now.getTime() + duplicateVisitWindowMs)]
+      );
+      if (accepted.rows.length) {
+        await client.query('UPDATE utm_qr_codes SET total_visits = total_visits + 1 WHERE id = $1', [id]);
+      }
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export async function recordUtmQrStorefrontVisit(id, originHeader) {
+export async function recordUtmQrStorefrontVisit(id, visitorKey, originHeader) {
   if (!originHeader) return;
   const origin = URL.parse(originHeader);
   if (!origin || originHeader !== origin.origin || !['http:', 'https:'].includes(origin.protocol)) return;
-  await recordUtmQrVisit(id, storefrontOrigin(origin));
+  await recordUtmQrVisit(id, visitorKey, storefrontOrigin(origin));
 }
