@@ -250,6 +250,21 @@ canvas { display: block; width: 22px; height: 22px; flex: none; }
 .question[open] .question-chevron canvas { transform: rotate(-90deg); }
 .question p { padding: 0 22px 18px; width: min(980px, 100%); font-size: 12.5px; }
 
+@media (prefers-reduced-motion: no-preference) {
+  .question-chevron { transition: background-color 240ms ease; }
+  .question-chevron canvas { transition: transform 240ms ease; }
+
+  @supports selector(details::details-content) and (transition-behavior: allow-discrete) {
+    .question::details-content {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 240ms ease, content-visibility 240ms allow-discrete;
+    }
+
+    .question[open]::details-content { grid-template-rows: 1fr; }
+    .question-answer { min-height: 0; overflow: clip; }
+  }
+}
 
 @media (max-width: 1180px) {
   .hero-copy { padding-left: 38px; }
