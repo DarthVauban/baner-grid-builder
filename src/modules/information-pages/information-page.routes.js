@@ -101,16 +101,17 @@ informationPageAdminRoutes.post('/:id/publish', asyncHandler(async (req, res) =>
   const pageId = parseInput(id, req.params.id);
   const input = parseInput(revision, req.body);
   const { draft: content } = await findPage(pageId);
-  if (!content.pathname || (content.template === 'article' && !sanitizeInformationPageHtml(content.bodyHtml).trim())) {
+  const requiresForm = content.template === 'article';
+  if (!content.pathname || (requiresForm && !sanitizeInformationPageHtml(content.bodyHtml).trim())) {
     throw new AppError(422, 'INFORMATION_PAGE_INCOMPLETE', 'Додайте шлях і вміст сторінки.');
   }
   const [store, form] = await Promise.all([
     query(activeStore),
-    query(`SELECT id FROM application_forms WHERE id = $1 AND form_type = 'simple' AND status = 'published' AND archived_at IS NULL`, [content.formId])
+    requiresForm ? query(`SELECT id FROM application_forms WHERE id = $1 AND form_type = 'simple' AND status = 'published' AND archived_at IS NULL`, [content.formId]) : null
   ]);
   const connection = store.rows[0];
   if (!connection) throw new AppError(409, 'HOROSHOP_STORE_REQUIRED', 'Спочатку підключіть магазин Хорошопа.');
-  if (!form.rows.length) throw new AppError(422, 'INFORMATION_PAGE_FORM_REQUIRED', 'Оберіть опубліковану просту форму заявок.');
+  if (requiresForm && !form?.rows.length) throw new AppError(422, 'INFORMATION_PAGE_FORM_REQUIRED', 'Оберіть опубліковану просту форму заявок.');
   try {
     const row = await saveRevision(pageId, input.revision, 'published = draft, published_path = $3, connection_generation = $4', [content.pathname, connection.generation]);
     res.json({ data: serialize(row, connection.generation) });
@@ -135,6 +136,7 @@ const publishedPages = `SELECT page.public_id, page.published, connection.store_
   FROM information_pages AS page
   JOIN search_horoshop_connections AS connection ON connection.generation = page.connection_generation
   LEFT JOIN application_forms AS form ON form.id::text = (page.published->>'formId')
+    AND (page.published->>'template') = 'article'
     AND form.form_type = 'simple' AND form.status = 'published' AND form.archived_at IS NULL
   WHERE connection.singleton = TRUE AND connection.status IN ('connected', 'syncing') AND page.published IS NOT NULL`;
 

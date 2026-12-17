@@ -62,7 +62,9 @@ function PageSettings({ page, library, busy, onSave, onPublish, onUnpublish }: P
   const [draft, setDraft] = useState<InformationPageContent>(page?.draft ?? emptyDraft);
   const dirty = !page || !equalContent(draft, page.draft);
   const readyToPublish = page && !dirty && (!page.published || !equalContent(page.draft, page.published));
+  const requiresForm = draft.template === 'article';
   const form = library.forms.find((item) => item.id === draft.formId);
+  const formReady = !requiresForm || form?.status === 'published';
   const { storeDomain } = library;
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -78,11 +80,11 @@ function PageSettings({ page, library, busy, onSave, onPublish, onUnpublish }: P
       {draft.template === 'article' && <label className="campaign-name">Вміст HTML
         <textarea rows={9} maxLength={100_000} value={draft.bodyHtml} placeholder="<p>Текст сторінки</p>" onChange={(event) => setDraft({ ...draft, bodyHtml: event.target.value })} />
       </label>}
-      <label className="campaign-name">Форма заявок
+      {requiresForm && <label className="campaign-name">Форма заявок
         <StyledSelect ariaLabel="Форма заявок" value={form ? form.id : ''} onChange={(formId) => setDraft({ ...draft, formId: formId || null })}
           options={[{ value: '', label: 'Оберіть форму' }, ...library.forms.map((item) => ({ value: item.id, label: `${item.name} (${formStatuses[item.status]})` }))]} />
-      </label>
-      {form?.status !== 'published' && <p>Для публікації потрібна активна форма. <Link to="/tools/forms">Відкрити конструктор форм</Link></p>}
+      </label>}
+      {!formReady && <p>Для публікації потрібна активна форма. <Link to="/tools/forms">Відкрити конструктор форм</Link></p>}
       <div className="campaign-bar">
         <button className="button button--primary" type="submit" disabled={!dirty || !draft.name.trim()}><Icon name="save" size={16} /> Зберегти чернетку</button>
       </div>
@@ -93,7 +95,7 @@ function PageSettings({ page, library, busy, onSave, onPublish, onUnpublish }: P
       {!storeDomain && <p>Для публікації підключіть магазин Хорошопа.</p>}
       {page.published && storeDomain && <a href={`https://${storeDomain}${page.published.pathname}/`} target="_blank" rel="noreferrer">Відкрити сторінку на вітрині</a>}
       <div className="campaign-bar">
-        <button className="button button--primary" type="button" disabled={!readyToPublish || !storeDomain || !draft.pathname || form?.status !== 'published'} onClick={() => onPublish(page)}>
+        <button className="button button--primary" type="button" disabled={!readyToPublish || !storeDomain || !draft.pathname || !formReady} onClick={() => onPublish(page)}>
           {page.published ? 'Опублікувати зміни' : 'Опублікувати сторінку'}
         </button>
         {page.published && <button className="button button--secondary" type="button" disabled={dirty} onClick={() => onUnpublish(page)}>Вимкнути публікацію</button>}
