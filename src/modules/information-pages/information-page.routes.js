@@ -156,7 +156,13 @@ informationPagePublicRoutes.get('/placement', asyncHandler(async (req, res) => {
   const { rows: [page] } = await query(`${publishedPages} AND page.published_path = $1`, [path.data]);
   const origins = page ? storeOrigins(page.store_domain) : [];
   if (!origins.includes(req.get('origin'))) return res.json({ data: null });
-  res.json({ data: { publicId: page.public_id, name: page.published.name, formPublicId: page.form_public_id, storeOrigins: origins } });
+  res.json({ data: {
+    publicId: page.public_id,
+    name: page.published.name,
+    template: page.published.template,
+    formPublicId: page.form_public_id,
+    storeOrigins: origins
+  } });
 }));
 
 informationPagePublicRoutes.get('/:publicId/frame', asyncHandler(async (req, res) => {
