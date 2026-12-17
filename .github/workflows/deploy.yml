@@ -61,7 +61,7 @@ jobs:
 
   deploy:
     needs: build-and-push
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
     permissions:
       contents: read
@@ -88,17 +88,13 @@ jobs:
           set -euo pipefail
           REPOSITORY="$(echo 'ghcr.io/${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
           IMAGE="$REPOSITORY:sha-${{ github.sha }}"
-          for attempt in 1 2 3; do
-            if docker pull "$IMAGE"; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "Image download failed after $attempt attempts." >&2
-              exit 1
-            fi
-            sleep "$((attempt * 10))"
-          done
-          docker save "$IMAGE" | gzip -1 > deployment-image.tar.gz
+          # Copy every runtime layer directly from the registry into the Docker archive.
+          skopeo --override-os linux --override-arch amd64 copy --retry-times 3 \
+            --src-authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
+            "docker://$IMAGE" "docker-archive:deployment-image.tar:$IMAGE"
+          gzip -1 deployment-image.tar
+          docker load --input deployment-image.tar.gz
+          test "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
           sha256sum deployment-image.tar.gz > deployment-image.tar.gz.sha256
 
       - name: Sync deployment configuration
