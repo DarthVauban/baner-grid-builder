@@ -11,25 +11,37 @@ const storeSql = `
   FROM store_map_points
   WHERE archived_at IS NULL AND publication_status = 'ACTIVE'`;
 
-export async function calculatorData({ generation = null, intake = null, db = pool } = {}) {
-  const [stores, { connection, products }] = await Promise.all([
-    db.query(storeSql + ' ORDER BY normalized_city, normalized_name, id'),
-    intakeProducts(db, generation)
-  ]);
-  const settings = await loadIntakeSettings(db, intake);
-  const models = await intakeModels(db, settings, products);
+async function intakeData(db, settings, connection, products = null) {
+  const models = await intakeModels(db, settings, products, connection);
   const images = new Map(models.map(({ id, imageUrl }) => [id, imageUrl]));
   return {
     devices: intakeRates(settings).map(({ colors: _colors, ...rate }) => ({ ...rate, imageUrl: images.get(rate.modelId) || '' })),
     models,
     showModelListPhotos: settings.showModelListPhotos,
-    products,
-    stores: stores.rows.map(serializePublicStoreMapPoint).map(({ id, name, city, address, hoursText }) => ({
-      id, name, city, address, hoursText
-    })),
-    storeUrl: connection ? `https://${connection.store_domain}` : '',
-    catalogReady: Boolean(connection)
+    storeUrl: connection ? `https://${connection.store_domain}` : ''
   };
+}
+
+export async function calculatorIntake({ generation = null, intake = null, db = pool } = {}) {
+  const [settings, connection] = await Promise.all([loadIntakeSettings(db, intake), calculatorConnection(db, generation)]);
+  return intakeData(db, settings, connection);
+}
+
+export async function calculatorCatalog({ generation = null, db = pool } = {}) {
+  const { connection, products } = await intakeProducts(db, generation);
+  return { products, catalogReady: Boolean(connection) };
+}
+
+export async function calculatorStores(db = pool) {
+  const { rows } = await db.query(storeSql + ' ORDER BY normalized_city, normalized_name, id');
+  return rows.map(serializePublicStoreMapPoint).map(({ id, name, city, address, hoursText }) => ({ id, name, city, address, hoursText }));
+}
+
+export async function calculatorData({ generation = null, intake = null, db = pool } = {}) {
+  const [settings, stores, { connection, products }] = await Promise.all([
+    loadIntakeSettings(db, intake), calculatorStores(db), intakeProducts(db, generation)
+  ]);
+  return { ...await intakeData(db, settings, connection, products), products, stores, catalogReady: Boolean(connection) };
 }
 
 export async function accessoryOptions(productId, { generation = null, accessoryCategoryIds = null, db = pool } = {}) {

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TradeInCalculator } from './TradeInCalculator';
 import type { TradeInOffer, TradeInQuote } from '../../types/trade-in-calculator';
 
-const api = vi.hoisted(() => ({ data: vi.fn(), accessories: vi.fn(), quote: vi.fn(), submit: vi.fn() }));
+const api = vi.hoisted(() => ({ intake: vi.fn(), catalog: vi.fn(), stores: vi.fn(), accessories: vi.fn(), quote: vi.fn(), submit: vi.fn() }));
 vi.mock('../../lib/api-trade-in-calculator', () => ({ tradeInCalculatorApi: () => api }));
 
 const smartphone: TradeInOffer = {
@@ -57,18 +57,36 @@ function actionFor(model: string, action: string) {
 describe('Trade-in calculator', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    api.data.mockResolvedValue({
+    api.intake.mockResolvedValue({
       devices: [
         { model: 'iPhone 14 Pro', id: '14-128', storageGb: 128, imageUrl: '', prices: { physical: 1800000, esim: 1650000, defects: 1550000 } },
         { model: 'iPhone 13', id: '13-128', storageGb: 128, imageUrl: '', prices: { physical: 1100000, esim: 1100000, defects: 950000 } }
-      ],
-      products: [{ id: 'phone-group', title: 'iPhone 16', brand: 'Apple', popularity: 1, createdAt: null, offers: [smartphone] }],
-      stores: [{ id: 'store', city: 'Київ', address: 'вул. Прикладна, 5', name: 'Mobile Trend', hoursText: '10:00–19:00' }],
-      storeUrl: 'https://example.test', catalogReady: true
+      ], storeUrl: 'https://example.test'
     });
+    api.catalog.mockResolvedValue({
+      products: [{ id: 'phone-group', title: 'iPhone 16', brand: 'Apple', popularity: 1, createdAt: null, offers: [smartphone] }],
+      catalogReady: true
+    });
+    api.stores.mockResolvedValue([{ id: 'store', city: 'Київ', address: 'вул. Прикладна, 5', name: 'Mobile Trend', hoursText: '10:00–19:00' }]);
     api.accessories.mockResolvedValue([{ id: cover.productId, title: cover.title, offers: [cover] }]);
     api.quote.mockResolvedValue(quote);
     api.submit.mockResolvedValue({ id: 'application', number: '001045' });
+  });
+
+  it('loads only intake at first and retries a failed purchase catalog independently', async () => {
+    api.catalog.mockRejectedValueOnce(new Error('Catalog unavailable'));
+    renderCalculator();
+    await screen.findByRole('button', { name: 'Модель' });
+    expect(api.catalog).not.toHaveBeenCalled();
+    expect(api.stores).not.toHaveBeenCalled();
+    await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
+    expect(api.catalog).not.toHaveBeenCalled();
+    fireEvent.click(actionFor('iPhone 14 Pro', 'Обміняти'));
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Каталог смартфонів тимчасово недоступний.');
+    expect(api.stores).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Спробувати ще раз' }));
+    expect(await screen.findByRole('article', { name: smartphone.title })).toBeVisible();
   });
 
   it('adds two estimates, uses the balance for an accessory and displays the workspace application number', async () => {
@@ -87,7 +105,7 @@ describe('Trade-in calculator', () => {
     fireEvent.click(actionFor('iPhone 13', 'Обміняти'));
     expect(summary().getByText(/27\s500/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
-    const card = screen.getByRole('article', { name: smartphone.title });
+    const card = await screen.findByRole('article', { name: smartphone.title });
     expect(card.querySelector('img')).toHaveAttribute('src', smartphone.imageUrl);
     expect(within(card).queryByRole('button', { name: 'Модифікація' })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Додати до обміну' }));
@@ -117,6 +135,7 @@ describe('Trade-in calculator', () => {
     expect(screen.getByRole('heading', { name: 'Перевірте ваш обмін' })).toBeVisible();
     fireEvent.click(summary().getByRole('button', { name: 'Далі' }));
     expect(await screen.findByRole('heading', { name: 'Оформіть заявку' })).toBeVisible();
+    await screen.findByRole('button', { name: 'Місто' });
     chooseOption('Місто', 'Київ');
     fireEvent.click(screen.getByRole('radio', { name: /вул. Прикладна/ }));
     fireEvent.change(screen.getByLabelText('Ім’я'), { target: { value: 'Олена' } });
@@ -142,7 +161,7 @@ describe('Trade-in calculator', () => {
     await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
     fireEvent.click(actionFor('iPhone 14 Pro', 'Обміняти'));
     fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Додати до обміну' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Додати до обміну' }));
     await screen.findByRole('heading', { name: 'Додайте аксесуари' });
     const steps = within(screen.getByRole('list', { name: 'Кроки обміну' }));
     fireEvent.click(steps.getByRole('button', { name: 'Оцінка стану' }));
@@ -173,7 +192,7 @@ describe('Trade-in calculator', () => {
     expect(actionFor('iPhone 14 Pro', 'Обміняти')).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
     expect(screen.getByText(/Доступно для зарахування 18\s000 ₴/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Додати до обміну' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Додати до обміну' }));
     const summary = within(screen.getByRole('complementary', { name: 'Ваш обмін і викуп' }));
     fireEvent.click(summary.getByRole('button', { name: 'Далі' }));
     expect(within(screen.getByRole('region', { name: 'В обмін' })).getByText(/iPhone 14 Pro/)).toBeVisible();

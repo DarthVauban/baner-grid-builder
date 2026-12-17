@@ -124,6 +124,14 @@ test('calculator saves intake models, color assignments, prices and a photo from
   assert.equal(catalog.showModelListPhotos, true);
   assert.deepEqual(catalog.models, [{ id: model.id, name: model.name, imageUrl: photos[0].imageUrl, colors: [color] }]);
   assert.deepEqual(catalog.devices.map(({ id, storageGb }) => [id, storageGb]), [[rate.id, 512]]);
+  const { products, stores, catalogReady, ...intakeData } = catalog;
+  const previewBase = `${adminBase}/${widget.id}/preview`;
+  await client.get(`${previewBase}/intake`).expect(401);
+  for (const response of [await client.get(`${base}/intake`).expect(200), await admin.get(`${previewBase}/intake`).expect(200)]) {
+    assert.deepEqual(response.body.data, intakeData);
+  }
+  assert.deepEqual((await client.get(`${base}/catalog`).expect(200)).body.data, { products, catalogReady });
+  assert.deepEqual((await client.get(`${base}/stores`).expect(200)).body.data, stores);
   assert.deepEqual((await admin.get(config).expect(200)).body.data.settings, { ...intake, showModelListPhotos: true });
   const updateMode = (revision, showModelListPhotos) => admin.put(`${adminBase}/${widget.id}`).send({
     revision, intake: { ...intake, showModelListPhotos }
@@ -180,6 +188,7 @@ test('calculator allows switching between an uploaded model photo and the Horosh
   const options = (await client.get(publicUrl).expect(200)).body.data;
   assert.equal(options.models[0].imageUrl, uploaded.imageUrl);
   assert.equal(options.devices[0].imageUrl, uploaded.imageUrl);
+  assert.equal((await client.get(`${publicUrl}/intake`).expect(200)).body.data.models[0].imageUrl, uploaded.imageUrl);
   assert.equal((await admin.get(`${editor}/preview`).expect(200)).body.data.models[0].imageUrl, uploaded.imageUrl);
   const saved = (await admin.get(`${editor}/intake`).expect(200)).body.data;
   assert.equal(saved.settings.models[0].photoAssetId, uploaded.id);
@@ -462,6 +471,9 @@ test('calculator uses the workbook rates, imported modifications and accessories
   await admin.put(`${adminBase}/${widget.id}`).send({ revision: published.revision, published: false }).expect(200);
   await client.get(`${base}/embed.js`).expect(404);
   await client.get(`${base}/frame`).expect(404);
+  await client.get(`${base}/intake`).expect(404);
+  await client.get(`${base}/catalog`).expect(404);
+  await client.get(`${base}/stores`).expect(404);
 });
 
 test('uses a photo from the exact intake model even for catalog titles with codes and colors', async () => {
@@ -490,7 +502,7 @@ test('uses a photo from the exact intake model even for catalog titles with code
   await admin.put(editor).send({ revision: widget.revision, published: true,
     intake: { ...settings, showModelListPhotos: false } }).expect(200);
 
-  const { data } = (await client.get(`/api/public/trade-in-calculators/${widget.publicId}`).expect(200)).body;
+  const { data } = (await client.get(`/api/public/trade-in-calculators/${widget.publicId}/intake`).expect(200)).body;
   assert.equal(data.showModelListPhotos, false);
   const photoFor = (name) => data.models.find((entry) => entry.name === name).imageUrl;
   assert.equal(photoFor('iPhone 12'), basePhoto);

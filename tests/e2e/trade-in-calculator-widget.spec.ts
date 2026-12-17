@@ -62,6 +62,9 @@ for (const mobile of [false, true]) {
 
     test('mounts on the configured page without HTML and submits exchange and mixed applications', async ({ page }) => {
       let showModelListPhotos = true;
+      let intakeRequests = 0;
+      let catalogRequests = 0;
+      let storeRequests = 0;
       const sharedScript = workspace + horoshopWidgetEmbedPath;
       await page.route(storefront + '/**', async (route) => {
         const requestMobile = /Android|Mobile/u.test(route.request().headers()['user-agent']);
@@ -121,7 +124,7 @@ for (const mobile of [false, true]) {
       }));
       await page.route(api + '/frame', async (route) => route.fulfill({
         contentType: 'text/html; charset=utf-8',
-        headers: { 'content-security-policy': `frame-ancestors ${storefront}` },
+        headers: { 'content-security-policy': `frame-ancestors ${storefront}`, Link: `<${new URL(api).pathname}/intake>; rel=preload; as=fetch; crossorigin` },
         body: await readFile(path.join(assets, 'trade-in-calculator.html'), 'utf8')
       }));
       await page.route(workspace + '/web-assets/**', (route) => route.fulfill({
@@ -130,16 +133,26 @@ for (const mobile of [false, true]) {
       await page.route(workspace + pinnedPhoto, async (route) => route.fulfill({
         contentType: 'image/webp', body: await sharp({ create: { width: 20, height: 24, channels: 3, background: '#fbdd13' } }).webp().toBuffer()
       }));
-      await page.route(api, (route) => route.fulfill({ json: { data: {
-        devices: [...otherRates, deviceRate],
-        showModelListPhotos,
-        models: [
-          ...otherRates.map(({ model }) => ({ id: model, name: model, imageUrl: '', colors: [] })),
-          { id: device.model, name: device.model, imageUrl: pinnedPhoto, colors: [{ id: device.colorId, name: device.color, hex: '#212121' }] }
-        ],
-        products,
-        stores: [store], storeUrl: storefront, catalogReady: true
-      } } }));
+      await page.route(api + '/intake', (route) => {
+        intakeRequests += 1;
+        return route.fulfill({ headers: { 'cache-control': 'no-store' }, json: { data: {
+          devices: [...otherRates, deviceRate],
+          showModelListPhotos,
+          models: [
+            ...otherRates.map(({ model }) => ({ id: model, name: model, imageUrl: '', colors: [] })),
+            { id: device.model, name: device.model, imageUrl: pinnedPhoto, colors: [{ id: device.colorId, name: device.color, hex: '#212121' }] }
+          ],
+          storeUrl: storefront
+        } } });
+      });
+      await page.route(api + '/catalog', (route) => {
+        catalogRequests += 1;
+        return route.fulfill({ json: { data: { products, catalogReady: true } } });
+      });
+      await page.route(api + '/stores', (route) => {
+        storeRequests += 1;
+        return route.fulfill({ json: { data: [store] } });
+      });
       await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: accessories } }));
       const purchase = [{ productId: offer.productId, offerId: offer.id, quantity: 1, forProductId: null }];
       await page.route(api + '/quote', (route) => {
@@ -192,6 +205,10 @@ for (const mobile of [false, true]) {
         expect(await element.boundingBox()).toMatchObject({ x: bounds?.x, width: bounds?.width });
       }
       const frame = container.frameLocator('iframe');
+      await expect(frame.getByRole('button', { name: 'Модель', exact: true })).toBeVisible();
+      expect(intakeRequests).toBe(1);
+      expect(catalogRequests).toBe(0);
+      expect(storeRequests).toBe(0);
       const root = frame.locator('#trade-in-calculator-root');
       const sidebar = frame.getByRole('complementary', { name: 'Ваш обмін' });
       const work = root.locator('.tic-work');

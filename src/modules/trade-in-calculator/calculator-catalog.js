@@ -119,15 +119,20 @@ function priceInKopecks(price, currency) {
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
-function publicOffer(row, modification, categories) {
+function visibleOffer(row, modification) {
   if (modification?.modification_active === false) return null;
   const offer = offerFromRow({
     ...row,
     ...modification,
     item_id: modification?.modification_id || row.product_id
   });
+  return offer.visible ? offer : null;
+}
+
+function publicOffer(row, modification, categories) {
+  const offer = visibleOffer(row, modification);
+  if (!offer) return null;
   const price = priceInKopecks(offer.price, offer.currency);
-  if (!offer.visible) return null;
   const inStock = offer.available && positiveStock.test(offer.availability) && !negativeStock.test(offer.availability);
   const attributes = modification ? modification.modification_attributes : row.product_characteristics;
   const used = [modification?.condition_label, row.condition_label, offer.title, ...breadcrumbs(row, categories)]
@@ -155,6 +160,10 @@ function publicOffer(row, modification, categories) {
   };
 }
 
+const visibleProductsScope = `
+  FROM search_horoshop_products AS product
+  WHERE product.connection_id = $1 AND product.generation = $2 AND product.active = TRUE AND product.visible = TRUE`;
+
 const productsSql = `
   SELECT product.id AS product_id, product.external_id AS product_external_id, product.sku AS product_sku,
          product.titles AS product_titles, product.price AS product_price, product.old_price AS product_old_price,
@@ -165,8 +174,7 @@ const productsSql = `
          product.source_data -> 'color_hex' AS product_color_hex,
          product.condition_label, product.source_data -> 'accessories' AS imported_accessories,
          product.source_data -> 'parent' AS imported_parent, product.source_data -> 'alt_parent' AS imported_alt_parents
-  FROM search_horoshop_products AS product
-  WHERE product.connection_id = $1 AND product.generation = $2 AND product.active = TRUE AND product.visible = TRUE`;
+  ${visibleProductsScope}`;
 
 function connectionParameters(connection) {
   return [connection.id, connection.generation];
@@ -212,25 +220,35 @@ export async function calculatorAccessoryCategoryOptions(db, connection, categor
   }).sort((a, b) => a.title.localeCompare(b.title, 'uk'));
 }
 
-export async function productOffers(db, connection, categories, products) {
-  if (!products.length) return [];
+const photoModificationColumns = `product_id, id AS modification_id, titles AS modification_titles,
+  visible AS modification_visible, active AS modification_active, image_url AS modification_image_url`;
+const offerModificationColumns = `${photoModificationColumns},
+           external_id AS modification_external_id, sku AS modification_sku,
+           price AS modification_price, old_price AS modification_old_price,
+           currency AS modification_currency, availability AS modification_availability,
+           page_url AS modification_page_url, condition_label,
+           attributes AS modification_attributes, source_data -> 'color' AS modification_color,
+           source_data -> 'color_hex' AS modification_color_hex`;
+
+async function productModifications(db, connection, products, columns) {
+  const byProduct = new Map();
+  if (!products.length) return byProduct;
   const params = connectionParameters(connection);
   const matchingProducts = matchesAny('product_id', products.map((row) => row.product_id), params);
   const { rows } = await db.query(`
-    SELECT product_id, id AS modification_id, external_id AS modification_external_id, sku AS modification_sku,
-           titles AS modification_titles, price AS modification_price, old_price AS modification_old_price,
-           currency AS modification_currency, availability AS modification_availability, visible AS modification_visible,
-           image_url AS modification_image_url, page_url AS modification_page_url, active AS modification_active, condition_label,
-           attributes AS modification_attributes, source_data -> 'color' AS modification_color,
-           source_data -> 'color_hex' AS modification_color_hex
+    SELECT ${columns}
     FROM search_horoshop_modifications
     WHERE connection_id = $1 AND generation = $2 AND ${matchingProducts}
     ORDER BY sku, id`, params);
-  const byProduct = new Map();
   for (const row of rows) {
     if (!byProduct.has(row.product_id)) byProduct.set(row.product_id, []);
     byProduct.get(row.product_id).push(row);
   }
+  return byProduct;
+}
+
+export async function productOffers(db, connection, categories, products) {
+  const byProduct = await productModifications(db, connection, products, offerModificationColumns);
   return products.flatMap((row) => {
     const offers = (byProduct.get(row.product_id) || [null])
       .map((modification) => publicOffer({ ...row, store_domain: connection.store_domain }, modification, categories))
@@ -244,6 +262,30 @@ export async function productOffers(db, connection, categories, products) {
       createdAt: row.horoshop_created_at || null,
       offers
     }];
+  });
+}
+
+export async function calculatorPhotoProducts(db, connection, categories, pinnedIds) {
+  const params = connectionParameters(connection);
+  const pinnedProducts = matchesAny('product.id', pinnedIds, params);
+  const pinnedModifications = matchesAny('modification.id', pinnedIds, params);
+  const { rows } = await db.query(`
+    SELECT product.id AS product_id, product.titles AS product_titles, product.primary_image_url, product.category_external_id
+    ${visibleProductsScope}
+    AND (LOWER(product.titles::text) LIKE '%iphone%' OR ${pinnedProducts} OR product.id IN (
+      SELECT modification.product_id FROM search_horoshop_modifications AS modification
+      WHERE modification.connection_id = $1 AND modification.generation = $2 AND modification.active = TRUE
+        AND (LOWER(modification.titles::text) LIKE '%iphone%' OR ${pinnedModifications})
+    )) ORDER BY product.id`, params);
+  const phones = rows.filter((row) => isTradeInPhone(row, categories));
+  const byProduct = await productModifications(db, connection, phones, photoModificationColumns);
+  return phones.flatMap((row) => {
+    const product = { ...row, store_domain: connection.store_domain };
+    const offers = (byProduct.get(row.product_id) || [null]).flatMap((modification) => {
+      const offer = visibleOffer(product, modification);
+      return offer ? [{ id: offer.id, title: offer.title, imageUrl: offer.imageUrl }] : [];
+    });
+    return offers.length ? [{ title: titleText(row.product_titles) || offers[0].title, offers }] : [];
   });
 }
 

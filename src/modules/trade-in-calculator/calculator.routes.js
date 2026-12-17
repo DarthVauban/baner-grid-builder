@@ -7,7 +7,10 @@ import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
 import { createMediaAsset } from '../media/media.service.js';
-import { accessoryOptions, calculatorData, calculatorDeviceActions, calculatorQuote, submitCalculatorApplication } from './calculator.service.js';
+import {
+  accessoryOptions, calculatorCatalog, calculatorData, calculatorDeviceActions, calculatorIntake, calculatorQuote,
+  calculatorStores, submitCalculatorApplication
+} from './calculator.service.js';
 import { intakeForEditor, intakeInput, searchIntakePhotos } from './intake.js';
 import { pool } from '../../db/pool.js';
 import { tradeInCalculatorEmbed } from './widget.embed.js';
@@ -118,6 +121,15 @@ function calculatorFlow({ preview, resolveWidget }) {
   router.get('/', readLimiter, asyncHandler(async (_req, res) => {
     res.json({ data: await calculatorData({ generation: res.locals.generation, intake: res.locals.widget.intake_settings }) });
   }));
+  router.get('/intake', readLimiter, asyncHandler(async (_req, res) => {
+    res.json({ data: await calculatorIntake({ generation: res.locals.generation, intake: res.locals.widget.intake_settings }) });
+  }));
+  router.get('/catalog', readLimiter, asyncHandler(async (_req, res) => {
+    res.json({ data: await calculatorCatalog({ generation: res.locals.generation }) });
+  }));
+  router.get('/stores', readLimiter, asyncHandler(async (_req, res) => {
+    res.json({ data: await calculatorStores() });
+  }));
   router.get('/accessories/:productId', readLimiter, asyncHandler(async (req, res) => {
     const productId = parseInput(z.uuid(), req.params.productId);
     res.json({ data: await accessoryOptions(productId, {
@@ -194,6 +206,7 @@ export function publicTradeInCalculatorRoutes(sendFrame) {
   }));
   router.get('/:publicId/frame', readLimiter, asyncHandler(async (req, res) => {
     const widget = await publishedWidget(req);
+    res.append('Link', `<${req.baseUrl}/${widget.public_id}/intake>; rel=preload; as=fetch; crossorigin`);
     return sendFrame(res, calculatorFrameOrigins(widget.store_domain));
   }));
   router.use('/:publicId', calculatorFlow({ preview: false, resolveWidget: publishedWidget }));

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from '../../lib/app-error.js';
-import { calculatorCategories, calculatorConnection, calculatorProducts } from './calculator-catalog.js';
+import { calculatorCategories, calculatorConnection, calculatorPhotoProducts, calculatorProducts } from './calculator-catalog.js';
 
 const key = z.string().trim().min(1).max(80);
 const amount = z.number().int().positive().max(1_000_000);
@@ -51,16 +51,19 @@ export const intakeInput = z.object({
 const normalized = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
 const seedKey = (kind, name) => kind + '-' + createHash('sha256').update(name.toLowerCase()).digest('hex').slice(0, 24);
 
-function catalogPhotoForModel(name, products) {
+function catalogPhotoCandidates(products) {
+  return products.flatMap(({ title, offers }) => {
+    const parentTitle = normalized(title);
+    return offers.filter(({ imageUrl }) => imageUrl).map(({ title: offerTitle, imageUrl }) => {
+      const variantTitle = normalized(offerTitle);
+      return { imageUrl, variantTitle, parentTitle: /(?:^| )iphone(?: |$)/u.test(variantTitle) ? '' : parentTitle };
+    });
+  });
+}
+
+function catalogPhotoForModel(name, candidates) {
   const pattern = new RegExp(`(?:^| )${normalized(name)}(?= |$)(?! (?:pro|max|plus|mini|air|ultra|se|e)(?: |$))`, 'u');
-  for (const { title, offers } of products) {
-    const parentMatches = pattern.test(normalized(title));
-    for (const { title: offerTitle, imageUrl } of offers) {
-      const variant = normalized(offerTitle);
-      if (imageUrl && (pattern.test(variant) || (parentMatches && !/(?:^| )iphone(?: |$)/u.test(variant)))) return imageUrl;
-    }
-  }
-  return '';
+  return candidates.find(({ parentTitle, variantTitle }) => pattern.test(variantTitle) || pattern.test(parentTitle))?.imageUrl || '';
 }
 
 export async function intakeProducts(db, generation = null) {
@@ -107,15 +110,20 @@ export async function assertIntakePhotos(db, settings, previous, userId) {
   }
 }
 
-export async function intakeModels(db, settings, products) {
+export async function intakeModels(db, settings, products, connection = null) {
   const colors = new Map(settings.colors.map((color) => [color.id, color]));
-  const photos = new Map(products.flatMap(({ offers }) => offers.filter(({ imageUrl }) => imageUrl).map(({ id, imageUrl }) => [id, imageUrl])));
   const uploads = new Map((await intakePhotoAssets(db, intakePhotoIds(settings))).map(({ id, url }) => [id, url]));
+  const needsCatalogPhoto = settings.models.filter(({ photoAssetId }) => !uploads.get(photoAssetId));
+  const pinnedIds = [...new Set(needsCatalogPhoto.map(({ photoOfferId }) => photoOfferId).filter(Boolean))];
+  const catalog = products ?? (connection && needsCatalogPhoto.length
+    ? await calculatorPhotoProducts(db, connection, await calculatorCategories(db, connection), pinnedIds) : []);
+  const photos = new Map(catalog.flatMap(({ offers }) => offers.filter(({ imageUrl }) => imageUrl).map(({ id, imageUrl }) => [id, imageUrl])));
+  let candidates;
   return settings.models.map((model) => ({
     id: model.id,
     name: model.name,
     imageUrl: uploads.get(model.photoAssetId) || photos.get(model.photoOfferId)
-      || catalogPhotoForModel(model.name, products),
+      || catalogPhotoForModel(model.name, candidates ??= catalogPhotoCandidates(catalog)),
     colors: model.colorIds.map((id) => colors.get(id)).filter(Boolean)
   }));
 }
