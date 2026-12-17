@@ -1,3 +1,7 @@
+.information-pages-tool {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .information-pages-tool .page-heading > a {
   display: inline-flex;
   align-items: center;
@@ -7,11 +11,51 @@
   color: var(--text-muted);
 }
 
-.information-pages-tool .campaign-library__item small {
+.information-page-toolbar,
+.information-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.information-page-toolbar {
+  margin-bottom: 16px;
+}
+
+.information-page-picker {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.information-page-picker .custom-select__button {
+  min-width: 0;
+}
+
+.information-page-picker .custom-select__button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.information-page-preview iframe {
   display: block;
-  margin-top: 4px;
-  font-weight: 400;
-  opacity: .75;
+  width: 100%;
+  height: 680px;
+  border: 0;
+  border-radius: 18px;
+  background: #f5f5f3;
+}
+
+.information-page-settings {
+  display: grid;
+  gap: 16px;
+  width: min(900px, 100%);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .information-pages-tool textarea {
@@ -19,4 +63,26 @@
   padding: 10px 12px;
   resize: vertical;
   font-family: ui-monospace, Consolas, monospace;
+}
+
+@media (max-width: 620px) {
+  .information-page-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-bottom: 0;
+  }
+
+  .information-page-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .information-page-add {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .information-page-toolbar .button {
+    padding-inline: 12px;
+  }
 }

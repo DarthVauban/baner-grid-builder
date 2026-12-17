@@ -60,6 +60,7 @@ async function saveRevision(pageId, expected, sql, values) {
 function sendFrame(res, page, origins = []) {
   res.set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex, nofollow');
   if (origins.length) res.removeHeader('X-Frame-Options');
+  else res.set('X-Frame-Options', 'SAMEORIGIN');
   res.set('Content-Security-Policy', [
     "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' https:",
     "font-src 'self'", "base-uri 'none'", "object-src 'none'", widgetFrameAncestors(origins)
