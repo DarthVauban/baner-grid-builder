@@ -1,3 +1,5 @@
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { Router, raw } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -19,6 +21,8 @@ import {
   calculatorFrameOrigins, createCalculatorWidget, listCalculatorWidgets, ownedCalculatorWidget,
   publishedCalculatorWidget, tradeInCalculatorToolId, tradeInStorefrontConfig, updateCalculatorWidget
 } from './widget.service.js';
+
+const gzipAsync = promisify(gzip);
 
 const itemSchema = z.object({
   productId: z.uuid(),
@@ -124,8 +128,15 @@ function calculatorFlow({ preview, resolveWidget }) {
   router.get('/intake', readLimiter, asyncHandler(async (_req, res) => {
     res.json({ data: await calculatorIntake({ generation: res.locals.generation, intake: res.locals.widget.intake_settings }) });
   }));
-  router.get('/catalog', readLimiter, asyncHandler(async (_req, res) => {
-    res.json({ data: await calculatorCatalog({ generation: res.locals.generation }) });
+  router.get('/catalog', readLimiter, asyncHandler(async (req, res) => {
+    const body = { data: await calculatorCatalog({ generation: res.locals.generation }) };
+    res.vary('Accept-Encoding');
+    if (req.acceptsEncodings('gzip', 'identity') === 'gzip') {
+      const compressed = await gzipAsync(JSON.stringify(body));
+      res.type('json').set('Content-Encoding', 'gzip').send(compressed);
+    } else {
+      res.json(body);
+    }
   }));
   router.get('/stores', readLimiter, asyncHandler(async (_req, res) => {
     res.json({ data: await calculatorStores() });

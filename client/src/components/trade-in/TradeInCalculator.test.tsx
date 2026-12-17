@@ -93,14 +93,19 @@ describe('Trade-in calculator', () => {
     expect(screen.getByRole('img', { name: 'Фото товару' })).toHaveClass('tic-image-placeholder');
   });
 
-  it('loads only intake at first and retries a failed purchase catalog independently', async () => {
+  it('preloads the catalog during condition assessment and retries independently if it fails', async () => {
     api.catalog.mockRejectedValueOnce(new Error('Catalog unavailable'));
     renderCalculator();
     await screen.findByRole('button', { name: 'Модель' });
     expect(api.catalog).not.toHaveBeenCalled();
     expect(api.stores).not.toHaveBeenCalled();
-    await addDevice('iPhone 14 Pro', 'Ідеальний стан', 'Є фізична SIM (з eSIM або без)');
-    expect(api.catalog).not.toHaveBeenCalled();
+    chooseOption('Модель', 'iPhone 14 Pro');
+    chooseOption('Пам’ять', '128 ГБ');
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    await waitFor(() => expect(api.catalog).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('radio', { name: 'Ідеальний стан' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
     fireEvent.click(actionFor('iPhone 14 Pro', 'Обміняти'));
     fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Каталог смартфонів тимчасово недоступний.');
