@@ -13,6 +13,7 @@ export interface TradeInCalculatorWidget {
   name: string;
   revision: number;
   accessoryCategoryIds: string[] | null;
+  headerLinkUrl: string | null;
   published: boolean;
   active: boolean;
 }
@@ -32,6 +33,7 @@ export const tradeInCalculatorWidgets = {
   create: (name: string) => request<TradeInCalculatorWidget>(adminBase, { method: 'POST', body: jsonBody({ name }) }),
   update: (id: string, input: {
     revision: number; name?: string; published?: boolean; intake?: TradeInIntakeSettings; accessoryCategoryIds?: string[] | null;
+    headerLinkUrl?: string | null;
   }) =>
     request<TradeInCalculatorWidget>(`${adminBase}/${encodeURIComponent(id)}`, { method: 'PUT', body: jsonBody(input) }),
   intake: (id: string, signal?: AbortSignal) =>
@@ -47,6 +49,11 @@ export const tradeInCalculatorWidgets = {
 export function tradeInCalculatorSnippet(publicId: string, origin: string) {
   const loader = new URL(`${publicBase}/${encodeURIComponent(publicId)}/embed.js`, origin).href;
   return `<div data-mt-trade-in-calculator="${publicId}"></div>\n<script async src="${loader}"></script>`;
+}
+
+export function tradeInCalculatorHeaderSnippet(publicId: string, origin: string) {
+  const loader = new URL(`${publicBase}/${encodeURIComponent(publicId)}/header.js`, origin).href;
+  return `<script async src="${loader}"></script>`;
 }
 
 export function tradeInCalculatorApi(widgetId: string, preview: boolean) {

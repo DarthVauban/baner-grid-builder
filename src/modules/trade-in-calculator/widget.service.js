@@ -15,6 +15,7 @@ function serialize(row, connection) {
     name: row.name,
     revision: row.revision,
     accessoryCategoryIds: row.accessory_category_ids ?? null,
+    headerLinkUrl: row.header_link_url ?? null,
     published: Boolean(row.connection_generation),
     active: Boolean(connection && row.connection_generation === connection.generation)
   };
@@ -52,6 +53,7 @@ export async function updateCalculatorWidget(userId, id, input) {
   const intake = input.intake ? { ...widget.intake_settings, ...input.intake } : widget.intake_settings;
   if (input.intake) await assertIntakePhotos(pool, input.intake, widget.intake_settings, userId);
   const accessoryCategoryIds = input.accessoryCategoryIds === undefined ? widget.accessory_category_ids : input.accessoryCategoryIds;
+  const headerLinkUrl = input.headerLinkUrl === undefined ? widget.header_link_url : input.headerLinkUrl;
   if (input.accessoryCategoryIds?.length) {
     if (!connection) throw new AppError(409, 'TRADE_IN_CATALOG_UNAVAILABLE', 'Підключіть каталог Хорошопа, щоб вибрати категорії.');
     const categories = await calculatorCategories(pool, connection);
@@ -63,10 +65,11 @@ export async function updateCalculatorWidget(userId, id, input) {
   const { rows } = await pool.query(`
     UPDATE trade_in_calculators
     SET name = $1, connection_generation = $2, intake_settings = $6::jsonb, accessory_category_ids = $7::jsonb,
+        header_link_url = $8,
         revision = revision + 1, updated_at = NOW()
     WHERE id = $3 AND user_id = $4 AND revision = $5
     RETURNING *`, [input.name ?? widget.name, generation, id, userId, input.revision,
-    intake ? JSON.stringify(intake) : null, accessoryCategoryIds ? JSON.stringify(accessoryCategoryIds) : null]);
+    intake ? JSON.stringify(intake) : null, accessoryCategoryIds ? JSON.stringify(accessoryCategoryIds) : null, headerLinkUrl]);
   if (!rows[0]) throw new AppError(409, 'TRADE_IN_CALCULATOR_CHANGED', 'Калькулятор вже змінено. Оновіть список.');
   return serialize(rows[0], connection);
 }

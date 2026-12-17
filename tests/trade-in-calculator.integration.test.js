@@ -240,6 +240,38 @@ test('selected accessory categories drive preview, storefront availability, quot
   assert.deepEqual((await client.get(lookup(base)).expect(200)).body.data.map(({ id }) => id), [accessory]);
 });
 
+test('publishes the header script with the saved storefront link and disables it when cleared', async () => {
+  const client = request(app);
+  const admin = request.agent(app);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const widget = (await admin.post(adminBase).send({ name: 'Trade-in у шапці' }).expect(201)).body.data;
+  const editor = `${adminBase}/${widget.id}`;
+  const endpoint = `/api/public/trade-in-calculators/${widget.publicId}/header.js`;
+  const update = async (revision, values) => (await admin.put(editor).send({ revision, ...values }).expect(200)).body.data;
+  assert.equal(widget.headerLinkUrl, null);
+  for (const headerLinkUrl of ['javascript:alert(1)', '//other.example/trade-in', '/\\other.example', 'https://user:pass@other.example/']) {
+    await admin.put(editor).send({ revision: widget.revision, headerLinkUrl }).expect(422);
+  }
+  let saved = await update(widget.revision, { headerLinkUrl: ' /trade-in/ ' });
+  assert.equal(saved.headerLinkUrl, '/trade-in/');
+  await client.get(endpoint).expect(404);
+  saved = await update(saved.revision, { published: true });
+  const script = await client.get(endpoint).expect('Content-Type', /javascript/u).expect(200);
+  assert.equal(script.headers['cache-control'], 'no-store');
+  assert.match(script.text, /"destination":"\/trade-in\/","storeOrigins":\["https:\/\/example-store\.test"\]/u);
+  const renamed = await update(saved.revision, { name: 'Оновлений Trade-in' });
+  assert.equal(renamed.headerLinkUrl, '/trade-in/');
+  assert.equal((await admin.get(adminBase).expect(200)).body.data.items.find(({ id }) => id === widget.id).headerLinkUrl, '/trade-in/');
+
+  saved = await update(renamed.revision, { headerLinkUrl: 'https://example-store.test/exchange/?from=header' });
+  assert.ok((await client.get(endpoint).expect(200)).text.includes('"destination":"https://example-store.test/exchange/?from=header"'));
+  saved = await update(saved.revision, { headerLinkUrl: null });
+  await client.get(endpoint).expect(204);
+  saved = await update(saved.revision, { headerLinkUrl: '/trade-in/' });
+  await update(saved.revision, { published: false });
+  await client.get(endpoint).expect(404);
+});
+
 test('calculator uses the workbook rates, imported modifications and accessories to create a single workspace application', async () => {
   const client = request(app);
   const admin = request.agent(app);
