@@ -89,9 +89,19 @@ jobs:
           REPOSITORY="$(echo 'ghcr.io/${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
           IMAGE="$REPOSITORY:sha-${{ github.sha }}"
           # Copy every runtime layer directly from the registry into the Docker archive.
-          skopeo --override-os linux --override-arch amd64 copy --retry-times 3 \
-            --src-authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
-            "docker://$IMAGE" "docker-archive:deployment-image.tar:$IMAGE"
+          for attempt in 1 2 3; do
+            if skopeo --override-os linux --override-arch amd64 copy \
+              --src-authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
+              "docker://$IMAGE" "docker-archive:deployment-image.tar:$IMAGE"; then
+              break
+            fi
+            rm -f -- deployment-image.tar
+            if [ "$attempt" -eq 3 ]; then
+              echo "Image archive copy failed after $attempt attempts." >&2
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
           gzip -1 deployment-image.tar
           docker load --input deployment-image.tar.gz
           test "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
