@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TradeInCalculator } from './TradeInCalculator';
+import { TradeInProductImage } from './TradeInCalculatorShop';
 import type { TradeInOffer, TradeInQuote } from '../../types/trade-in-calculator';
 
 const api = vi.hoisted(() => ({ intake: vi.fn(), catalog: vi.fn(), stores: vi.fn(), accessories: vi.fn(), quote: vi.fn(), submit: vi.fn() }));
@@ -71,6 +72,25 @@ describe('Trade-in calculator', () => {
     api.accessories.mockResolvedValue([{ id: cover.productId, title: cover.title, offers: [cover] }]);
     api.quote.mockResolvedValue(quote);
     api.submit.mockResolvedValue({ id: 'application', number: '001045' });
+  });
+
+  it('uses small Horoshop photos and retries the catalog original once', () => {
+    const imageUrl = 'https://shop.example.test/content/images/13/13051354450120_+d809880b37.jpg';
+    render(<>
+      <TradeInProductImage imageUrl={imageUrl} alt="Фото товару" thumbnailSize={320} priority />
+      <TradeInProductImage imageUrl="https://shop.example.test/content/images/13/65x78l80nn0/13051354450120.webp"
+        alt="Палітра" thumbnailSize={96} />
+    </>);
+    const hero = screen.getByRole('img', { name: 'Фото товару' });
+    const thumbnail = screen.getByRole('img', { name: 'Палітра' });
+    expect(hero).toHaveAttribute('src', 'https://shop.example.test/content/images/13/320x320l80nn0/13051354450120.webp');
+    expect(thumbnail).toHaveAttribute('src', 'https://shop.example.test/content/images/13/96x96l80nn0/13051354450120.webp');
+    expect(hero).toHaveAttribute('fetchpriority', 'high');
+    expect(thumbnail).toHaveAttribute('loading', 'lazy');
+    fireEvent.error(hero);
+    expect(hero).toHaveAttribute('src', imageUrl);
+    fireEvent.error(hero);
+    expect(screen.getByRole('img', { name: 'Фото товару' })).toHaveClass('tic-image-placeholder');
   });
 
   it('loads only intake at first and retries a failed purchase catalog independently', async () => {
