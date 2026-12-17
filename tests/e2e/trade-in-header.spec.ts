@@ -1,4 +1,4 @@
-import { devices, expect, test } from '@playwright/test';
+import { devices, expect, test, type Locator } from '@playwright/test';
 import { horoshopWidgetEmbedPath, horoshopWidgetLoaderScript } from '../../src/modules/horoshop-widgets/widget.service.js';
 import {
   tradeInStorefrontConfigPath, tradeInStorefrontEmbedPath, tradeInStorefrontEmbedScript
@@ -8,6 +8,24 @@ const store = 'https://trade-in-store.test';
 const workspace = 'https://trade-in-workspace.test';
 const sharedScript = workspace + horoshopWidgetEmbedPath;
 const target = '/trade-in/?from=header';
+
+async function expectCenteredContent(control: Locator) {
+  const offsets = await control.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const arrows = element.querySelector('.mt-trade-in-header-arrows')!.getBoundingClientRect();
+    const label = element.querySelector('.mt-trade-in-header-button__label, .mt-trade-in-header-nav__label')!.getBoundingClientRect();
+    const centerY = box.top + box.height / 2;
+    const contentRight = label.width ? label.right : arrows.right;
+    return {
+      horizontal: Math.abs((arrows.left + contentRight) / 2 - (box.left + box.width / 2)),
+      arrows: Math.abs(arrows.top + arrows.height / 2 - centerY),
+      label: label.width ? Math.abs(label.top + label.height / 2 - centerY) : 0
+    };
+  });
+  expect(offsets.horizontal).toBeLessThanOrEqual(1);
+  expect(offsets.arrows).toBeLessThanOrEqual(1);
+  expect(offsets.label).toBeLessThanOrEqual(1);
+}
 
 function desktopHeader(legacy: boolean, current: boolean) {
   return `<header class="header">
@@ -85,6 +103,7 @@ for (const mobile of [false, true]) {
         await expect(searchLink).toHaveCount(1);
         await expect(searchLink).toHaveAccessibleName('Trade-in');
         await expect(searchLink).toHaveAttribute('href', store + target);
+        await expectCenteredContent(searchLink);
         if (mobile) {
           await expect(searchLink.locator('.mt-trade-in-header-button__icon')).toHaveCSS('background-color', 'rgb(251, 221, 19)');
           await page.getByRole('button', { name: 'Меню' }).click();
@@ -104,7 +123,8 @@ for (const mobile of [false, true]) {
         const badge = menuLink.locator('.mt-trade-in-header-nav__badge');
         await expect(badge).toHaveCSS('background-color', 'rgb(251, 221, 19)');
         await expect(badge).toHaveCSS('color', 'rgb(0, 0, 0)');
-        await expect(badge.locator('[aria-hidden="true"]')).toHaveText('⇄');
+        await expect(badge.locator('[aria-hidden="true"] .mt-trade-in-header-arrows')).toBeVisible();
+        await expectCenteredContent(badge);
         if (!mobile) {
           await menuLink.hover();
           await expect(badge).toHaveCSS('color', 'rgb(251, 221, 19)');
