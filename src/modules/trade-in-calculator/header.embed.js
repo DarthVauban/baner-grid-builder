@@ -13,6 +13,10 @@ export const tradeInHeaderStyles = `
   outline: 2px solid #000000; outline-offset: 2px;
 }
 .mt-trade-in-header-button__icon { font-family: system-ui, sans-serif; font-size: 18px; }
+:is(.header__top, #menu) :is(.mt-trade-in-header-nav-item, .mt-trade-in-header-nav) {
+  /* Horoshop can dim the current page's menu item or its link. */
+  opacity: 1 !important;
+}
 .header__top .site-menu__link.mt-trade-in-header-nav,
 #menu .main-nav__link.mt-trade-in-header-nav { text-decoration: none; }
 .mt-trade-in-header-nav__badge {
@@ -81,7 +85,7 @@ export function installTradeInHeader({ document, location }, destination, css) {
       || /^(?:trade[\s\p{Pd}]*in|трейд[\s\p{Pd}]*[іи]н)$/iu.test(anchor.textContent.trim())
     );
     const item = link?.closest('.' + itemClass) || document.createElement(itemTag);
-    item.classList.add(itemClass);
+    item.classList.add(itemClass, 'mt-trade-in-header-nav-item');
     if (!link) {
       link = document.createElement('a');
       link.className = linkClass;
