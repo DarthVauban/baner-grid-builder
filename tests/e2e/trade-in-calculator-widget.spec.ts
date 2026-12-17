@@ -60,19 +60,19 @@ for (const mobile of [false, true]) {
     const deviceSettings = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
     test.use({ viewport: deviceSettings.viewport, userAgent: deviceSettings.userAgent, isMobile: mobile, hasTouch: mobile });
 
-    test('mounts through the shared script and submits exchange and mixed applications', async ({ page }) => {
+    test('mounts on the configured page without HTML and submits exchange and mixed applications', async ({ page }) => {
       let showModelListPhotos = true;
-      const expectedSnippet = `<div data-mt-trade-in-calculator="${publicId}"></div>`;
       const sharedScript = workspace + horoshopWidgetEmbedPath;
-      await page.route(storefront + '/trade-in', async (route) => {
+      await page.route(storefront + '/**', async (route) => {
         const requestMobile = /Android|Mobile/u.test(route.request().headers()['user-agent']);
         expect(requestMobile).toBe(mobile);
+        const manual = new URL(route.request().url()).searchParams.has('manual');
+        const snippet = manual ? `<div id="manual-placement" data-mt-trade-in-calculator="${publicId}"></div>` : '';
         const desktopPage = (title: string, snippet: string, menu: string) => `<div class="layout">
           <div class="layout-main"><div class="layout-main-inner"><section class="page">
             <nav class="breadcrumbs" aria-label="Навігаційний шлях">Головна / ${title}</nav>
-            <h1 class="main-h">${title}</h1><div class="page-content">
-              <div class="article-text __fullWidth text">${snippet}</div>
-            </div>
+            <h1 class="main-h">${title}</h1>${snippet
+              ? `<div class="page-content"><div class="article-text __fullWidth text">${snippet}</div></div>` : ''}
           </section></div></div>
           <aside class="layout-aside"><div class="layout-aside-inner"><nav class="sideMenu" aria-label="${menu}">
             <a href="/delivery">Оплата і доставка</a>
@@ -81,17 +81,23 @@ for (const mobile of [false, true]) {
         const content = requestMobile
           ? `<section class="blog wrapper"><div class="blog__inner">
               <nav class="breadcrumbs" aria-label="Навігаційний шлях">Головна / Trade-in магазину</nav>
-              <h1 class="heading">Trade-in магазину</h1><div class="text">${expectedSnippet}</div>
+              <h1 class="heading">Trade-in магазину</h1>${snippet ? `<div class="text">${snippet}</div>` : ''}
             </div></section>`
-          : `<div class="wrapper">${desktopPage('Trade-in магазину', expectedSnippet, 'Меню Trade-in')}
+          : `<div class="wrapper">${desktopPage('Trade-in магазину', snippet, 'Меню Trade-in')}
               ${desktopPage('Інша сторінка', '', 'Меню іншої сторінки')}</div>`;
+        const navigation = '<a href="/catalog">Каталог магазину</a>';
+        const header = requestMobile
+          ? `<header id="header"><div class="header__right"><div class="search"></div></div>
+              <nav aria-label="Головне меню">${navigation}</nav></header>`
+          : `<header class="header"><div class="header__top"><nav class="site-menu j-site-menu" aria-label="Головне меню">
+              <span class="site-menu__item">${navigation}</span></nav></div></header>`;
         await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
           <style>
             .layout { display: flex } .layout-main { order: 1; flex-grow: 1; min-width: 0 }
             .layout-main-inner { padding-left: 20px } .layout-aside { flex: 0 0 220px }
           </style>
           <script async src="${sharedScript}"></script>
-          <header><nav aria-label="Головне меню"><a href="/catalog">Каталог магазину</a></nav></header>
+          ${header}
           <main>${content}<section class="text">Сусідній блок</section></main>` });
       });
       await page.route(sharedScript, (route) => route.fulfill({
@@ -105,7 +111,10 @@ for (const mobile of [false, true]) {
       }));
       await page.route(workspace + tradeInStorefrontConfigPath, (route) => route.fulfill({
         headers: { 'access-control-allow-origin': '*' },
-        json: { data: { storeOrigins: [storefront], headerLinkUrl: null, publicIds: [publicId] } }
+        json: { data: {
+          storeOrigins: [storefront], headerLinkUrl: '/trade-in/', publicIds: [publicId],
+          placements: [{ publicId, pathname: '/trade-in/' }]
+        } }
       }));
       await page.route(api + '/embed.js', (route) => route.fulfill({
         contentType: 'application/javascript; charset=utf-8', body: tradeInCalculatorEmbed(publicId, [storefront])
@@ -156,12 +165,15 @@ for (const mobile of [false, true]) {
         await route.fulfill({ status: 201, json: { data: { id: 'application', number: mixed ? '10429' : '10428' } } });
       });
 
-      await page.goto(storefront + '/trade-in');
       const container = page.locator(`[data-mt-trade-in-calculator="${publicId}"]`);
       const element = container.locator('iframe');
+      await page.goto(storefront + '/trade-in-other/');
+      await expect(page.locator('#mt-trade-in-header-style')).toHaveCount(1);
+      await expect(container).toHaveCount(0);
+      await page.goto(storefront + '/trade-in?utm_source=test');
       await expect(element).toHaveCount(1);
-      await page.addScriptTag({ url: api + '/embed.js' });
-      await expect(element).toHaveCount(1);
+      const placementHost = page.locator(mobile ? 'section.blog > .blog__inner' : 'section.page').filter({ has: container });
+      await expect(placementHost.locator(':scope > [data-mt-trade-in-calculator]')).toHaveCount(1);
       await expect(page.getByRole('heading', { name: 'Trade-in магазину' })).toBeVisible();
       await expect(page.getByRole('navigation', { name: 'Головне меню' })).toBeVisible();
       await expect(page.getByRole('navigation', { name: 'Навігаційний шлях' }).filter({ hasText: 'Trade-in магазину' })).toBeVisible();
@@ -256,7 +268,11 @@ for (const mobile of [false, true]) {
       await expectPhonePreview();
 
       showModelListPhotos = false;
-      await page.reload();
+      await page.goto(storefront + '/trade-in/?manual=1');
+      await expect(container).toHaveCount(1);
+      await expect(page.locator('#manual-placement').locator('iframe')).toHaveCount(1);
+      await page.addScriptTag({ url: api + '/embed.js' });
+      await expect(element).toHaveCount(1);
       await modelField.click();
       await modelSearch.fill('14 Pro');
       await expect(modelOption).toBeVisible();

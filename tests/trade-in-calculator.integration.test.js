@@ -261,6 +261,9 @@ test('shares published calculator placements and the last configured header addr
   assert.deepEqual(config.storeOrigins, ['https://example-store.test']);
   assert.equal(config.headerLinkUrl, '/trade-in/');
   assert.ok(config.publicIds.includes(widget.publicId));
+  assert.deepEqual(config.placements.filter(({ publicId }) => publicId === widget.publicId), [
+    { publicId: widget.publicId, pathname: '/trade-in/' }
+  ]);
   const renamed = await update(saved.revision, { name: 'Оновлений Trade-in' });
   assert.equal(renamed.headerLinkUrl, '/trade-in/');
   assert.equal((await admin.get(adminBase).expect(200)).body.data.items.find(({ id }) => id === widget.id).headerLinkUrl, '/trade-in/');
@@ -270,11 +273,21 @@ test('shares published calculator placements and the last configured header addr
   const otherPublished = (await admin.put(`${adminBase}/${other.id}`).send({
     revision: other.revision, headerLinkUrl: '/another-trade-in/', published: true
   }).expect(200)).body.data;
-  assert.equal((await getConfig()).headerLinkUrl, '/another-trade-in/');
+  const multiple = await getConfig();
+  assert.equal(multiple.headerLinkUrl, '/another-trade-in/');
+  assert.deepEqual(multiple.placements.slice(0, 2), [
+    { publicId: other.publicId, pathname: '/another-trade-in/' },
+    { publicId: widget.publicId, pathname: '/exchange/' }
+  ]);
   saved = await update(saved.revision, { name: 'Зміна без редагування адреси' });
   assert.equal((await getConfig()).headerLinkUrl, '/another-trade-in/');
   await admin.put(`${adminBase}/${other.id}`).send({ revision: otherPublished.revision, published: false }).expect(200);
-  assert.equal((await getConfig()).headerLinkUrl, 'https://example-store.test/exchange/?from=header');
+  const unpublished = await getConfig();
+  assert.equal(unpublished.headerLinkUrl, 'https://example-store.test/exchange/?from=header');
+  assert.ok(!unpublished.placements.some(({ publicId }) => publicId === other.publicId));
+  saved = await update(saved.revision, { headerLinkUrl: 'https://other.example/trade-in/' });
+  assert.equal((await getConfig()).headerLinkUrl, 'https://other.example/trade-in/');
+  assert.ok(!(await getConfig()).placements.some(({ publicId }) => publicId === widget.publicId));
   saved = await update(saved.revision, { headerLinkUrl: null });
   assert.equal((await getConfig()).headerLinkUrl, null);
   assert.ok((await getConfig()).publicIds.includes(widget.publicId));
