@@ -28,7 +28,7 @@ before(async () => {
 
 after(async () => pool.end());
 
-test('publishes the repair draft for its text page and sends requests to workspace applications', async () => {
+test('publishes the repair page with phone links independently of its former form', async () => {
   await request(app).get(adminBase).expect(401);
   const list = (await admin.get(adminBase).expect(200)).body.data;
   const repair = list.pages.find(({ draft }) => draft.template === 'repair');
@@ -39,30 +39,23 @@ test('publishes the repair draft for its text page and sends requests to workspa
   assert.match(preview.text, /Ремонт смартфонів/u);
   assert.match(preview.text, /\+380 63 959 21 26/u);
   assert.doesNotMatch(preview.text, /class="(?:site-header|breadcrumbs)"/u);
+  assert.doesNotMatch(preview.text, /data-application-trigger/u);
 
   const repairPath = '/remont-smartfoniv';
   const placement = (origin = storefront) => request(app).get(`${publicBase}/placement`).query({ pathname: `${repairPath}/` }).set('Origin', origin);
   const edit = (await admin.put(`${adminBase}/${repair.id}`).send({ revision: repair.revision, draft: { ...repair.draft, pathname: `${repairPath}/` } }).expect(200)).body.data;
   const publish = (revision) => admin.post(`${adminBase}/${repair.id}/publish`).send({ revision });
-  await publish(edit.revision).expect(422);
   assert.equal((await placement().expect(200)).body.data, null);
-  const form = (await admin.patch(`/api/forms/${repair.draft.formId}/publish`).expect(200)).body.data;
   const published = (await publish(edit.revision).expect(200)).body.data;
+  await admin.patch(`/api/forms/${repair.draft.formId}/publish`).expect(200);
   const publicPage = (await placement().expect(200)).body.data;
-  assert.equal(publicPage.formPublicId, form.publicId);
+  assert.equal(publicPage.formPublicId, null);
   assert.equal((await placement('https://another-store.test').expect(200)).body.data, null);
   const frame = await request(app).get(`${publicBase}/${publicPage.publicId}/frame`).query({ parentOrigin: storefront }).expect(200);
   assert.match(frame.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/mobiletrend\.com\.ua/u);
-  assert.match(frame.text, /data-accepts-applications="true"/u);
-
-  const submitted = (await request(app).post(`/api/public/application-forms/${form.publicId}/applications`).send({
-    values: { service: 'screen', device_model: 'iPhone 16', issue: 'Тріснуло скло', contact_phone: '+380501234567' },
-    context: { sourceUrl: `${storefront}${repairPath}/` }
-  }).expect(201)).body.data;
-  const application = (await admin.get(`/api/applications/${submitted.id}`).expect(200)).body.data;
-  assert.equal(application.formName, 'Ремонт смартфона');
-  assert.equal(application.status, 'new');
-  assert.ok(application.values.some(({ key, value }) => key === 'service' && value === 'screen'));
+  assert.match(frame.text, /data-accepts-applications="false"/u);
+  assert.match(frame.text, /href="tel:\+380639592126">Запитати про ремонт/u);
+  assert.doesNotMatch(frame.text, /data-application-trigger/u);
 
   const changed = (await admin.put(`${adminBase}/${repair.id}`).send({ revision: published.revision, draft: { ...published.draft, name: 'Нова назва чернетки' } }).expect(200)).body.data;
   assert.equal((await placement().expect(200)).body.data.name, published.draft.name);
@@ -71,11 +64,30 @@ test('publishes the repair draft for its text page and sends requests to workspa
   await request(app).get(`${publicBase}/${publicPage.publicId}/frame`).expect(404);
 });
 
-test('accepts separate article drafts and renders only supported markup', async () => {
+test('renders supported article markup and serves an article’s published application form', async () => {
   const saved = (await admin.post(adminBase).send({ name: 'Доставка', pathname: '/service-info/', template: 'article', formId: null,
     bodyHtml: '<h2>Доставка</h2><details><summary>Умови</summary><p>Доступна щодня</p></details><iframe src="https://example.test"></iframe>'
   }).expect(201)).body.data;
   const preview = await admin.get(`${adminBase}/${saved.id}/preview`).expect(200);
   assert.match(preview.text, /<details><summary>Умови<\/summary>/u);
   assert.doesNotMatch(preview.text, /<iframe/u);
+  const publish = (revision) => admin.post(`${adminBase}/${saved.id}/publish`).send({ revision });
+  await publish(saved.revision).expect(422);
+  const library = (await admin.get(adminBase).expect(200)).body.data;
+  const formId = library.forms.find(({ name }) => name === 'Ремонт смартфона').id;
+  const form = (await admin.patch(`/api/forms/${formId}/publish`).expect(200)).body.data;
+  const edited = (await admin.put(`${adminBase}/${saved.id}`).send({ revision: saved.revision, draft: { ...saved.draft, formId } }).expect(200)).body.data;
+  await publish(edited.revision).expect(200);
+  const placement = (await request(app).get(`${publicBase}/placement`).query({ pathname: '/service-info/' }).set('Origin', storefront).expect(200)).body.data;
+  assert.equal(placement.formPublicId, form.publicId);
+  const frame = await request(app).get(`${publicBase}/${placement.publicId}/frame`).query({ parentOrigin: storefront }).expect(200);
+  assert.match(frame.text, /data-application-trigger>Залишити заявку/u);
+
+  const submission = (await request(app).post(`/api/public/application-forms/${form.publicId}/applications`).send({
+    values: { service: 'screen', device_model: 'iPhone 16', issue: 'Тріснуло скло', contact_phone: '+380501234567' },
+    context: { sourceUrl: `${storefront}/service-info/` }
+  }).expect(201)).body.data;
+  const application = (await admin.get(`/api/applications/${submission.id}`).expect(200)).body.data;
+  assert.equal(application.status, 'new');
+  assert.ok(application.values.some(({ key, value }) => key === 'service' && value === 'screen'));
 });
