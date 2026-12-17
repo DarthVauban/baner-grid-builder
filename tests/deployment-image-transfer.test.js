@@ -10,6 +10,8 @@ const runnerScript = workflow.match(/- name: Prepare deployment image archive\n[
   .split('\n').map((line) => line.slice(10)).join('\n')
   .replaceAll('${{ github.repository }}', 'DarthVauban/baner-grid-builder')
   .replaceAll('${{ github.sha }}', 'a'.repeat(40));
+const lockScript = workflow.match(/^ {12}exec 9>"\$XDG_RUNTIME_DIR\/mt-workspace-deploy\.lock"\n[\s\S]*?(?=\n\n {12}REPOSITORY=)/m)[0]
+  .split('\n').map((line) => line.slice(12)).join('\n');
 const loadScript = workflow.match(/^ {12}sha256sum --check deployment-image\.tar\.gz\.sha256\n[\s\S]*?(?=^ {12}docker compose config --quiet)/m)[0]
   .split('\n').map((line) => line.slice(12)).join('\n');
 const shell = process.platform === 'win32'
@@ -17,6 +19,7 @@ const shell = process.platform === 'win32'
   : 'bash';
 const image = `ghcr.io/darthvauban/baner-grid-builder:sha-${'a'.repeat(40)}`;
 const copyCall = `skopeo --override-os linux --override-arch amd64 copy --src-authfile registry-auth/config.json docker://${image} docker-archive:deployment-image.tar:${image}`;
+const lockCall = 'flock -w 600 9';
 const loadCall = 'docker load --input deployment-image.tar.gz';
 const archiveContents = 'complete Docker archive fixture';
 
@@ -26,13 +29,17 @@ function withTransfer(run) {
   const server = path.join(directory, 'server');
   mkdirSync(runner);
   mkdirSync(server);
-  function execute(cwd, script, { copyFailures = 0, loadStatus = 0, platform = 'linux/amd64' } = {}) {
+  function execute(cwd, script, { copyFailures = 0, loadStatus = 0, lockStatus = 0, platform = 'linux/amd64' } = {}) {
     const callsFile = path.join(cwd, 'calls');
     writeFileSync(callsFile, '');
     const result = spawnSync(shell, ['-c', `
       set -euo pipefail
       copy_attempt=0
       sleep() { printf 'sleep %s\\n' "$*" >> "$TEST_CALLS_FILE"; }
+      flock() {
+        printf 'flock %s\\n' "$*" >> "$TEST_CALLS_FILE"
+        return "$TEST_LOCK_STATUS"
+      }
       skopeo() {
         printf 'skopeo %s\\n' "$*" >> "$TEST_CALLS_FILE"
         [ ! -e deployment-image.tar ] || return 2
@@ -65,6 +72,7 @@ function withTransfer(run) {
       cwd, encoding: 'utf8', timeout: 10_000,
       env: {
         ...process.env, DOCKER_CONFIG: 'registry-auth', TEST_CALLS_FILE: callsFile.replaceAll('\\', '/'),
+        XDG_RUNTIME_DIR: directory.replaceAll('\\', '/'), TEST_LOCK_STATUS: String(lockStatus),
         TEST_COPY_FAILURES: String(copyFailures), TEST_LOAD_STATUS: String(loadStatus),
         TEST_PLATFORM: platform, TEST_ARCHIVE_CONTENTS: archiveContents
       }
@@ -73,7 +81,7 @@ function withTransfer(run) {
     return { ...result, calls: readFileSync(callsFile, 'utf8').trim().split('\n').filter(Boolean) };
   }
   const prepare = (options) => execute(runner, runnerScript, options);
-  const load = () => execute(server, `IMAGE='${image}'\n${loadScript}`);
+  const load = (options) => execute(server, `IMAGE='${image}'\n${lockScript}\n${loadScript}`, options);
   function transfer() {
     for (const file of ['deployment-image.tar.gz', 'deployment-image.tar.gz.sha256']) {
       copyFileSync(path.join(runner, file), path.join(server, file));
@@ -97,7 +105,7 @@ test('runner retries registry downloads and server loads the transferred archive
     const loaded = load();
     assert.equal(loaded.status, 0, loaded.stderr);
     assert.equal(readFileSync(path.join(server, 'loaded-image'), 'utf8'), archiveContents);
-    assert.deepEqual(loaded.calls, [loadCall, `docker image inspect ${image} --format {{.Id}}`]);
+    assert.deepEqual(loaded.calls, [lockCall, loadCall, `docker image inspect ${image} --format {{.Id}}`]);
     assert.equal(existsSync(path.join(server, 'deployment-image.tar.gz')), false);
     assert.equal(existsSync(path.join(server, 'deployment-image.tar.gz.sha256')), false);
   });
@@ -134,7 +142,22 @@ test('corrupted image delivery fails verification before Docker can load or repl
     writeFileSync(path.join(server, 'deployment-image.tar.gz'), 'truncated image');
     const result = load();
     assert.notEqual(result.status, 0);
-    assert.deepEqual(result.calls, []);
+    assert.deepEqual(result.calls, [lockCall]);
     assert.equal(existsSync(path.join(server, 'loaded-image')), false);
+  });
+});
+
+test('a busy shared deployment lock prevents loading an image or consuming the transferred archive', () => {
+  withTransfer(({ server, prepare, transfer, load }) => {
+    const prepared = prepare();
+    assert.equal(prepared.status, 0, prepared.stderr);
+    transfer();
+    const result = load({ lockStatus: 1 });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Could not acquire the shared workspace deployment lock/);
+    assert.deepEqual(result.calls, [lockCall]);
+    assert.equal(existsSync(path.join(server, 'loaded-image')), false);
+    assert.equal(existsSync(path.join(server, 'deployment-image.tar.gz')), true);
+    assert.equal(existsSync(path.join(server, 'deployment-image.tar.gz.sha256')), true);
   });
 });

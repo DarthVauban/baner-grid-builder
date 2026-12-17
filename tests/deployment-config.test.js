@@ -55,6 +55,14 @@ test('remote deployment fails fast and verifies the running revision', () => {
   assert.match(workflow, /grep -Fq 'id="storefront-root"' <<< "\$STOREFRONT"/);
 });
 
+test('remote deployments share a lock for image loading, application startup and cleanup', () => {
+  const remoteStep = workflow.split('- name: Deploy via SSH')[1];
+  assert.match(remoteStep, /command_timeout: 30m/);
+  assert.match(remoteStep, /exec 9>"\$XDG_RUNTIME_DIR\/mt-workspace-deploy\.lock"\r?\n/);
+  assert.match(remoteStep, /if ! flock -w 600 9; then[\s\S]*?exit 1[\s\S]*?\bfi\b[\s\S]*docker load --input deployment-image\.tar\.gz[\s\S]*docker compose up -d --no-build --force-recreate app[\s\S]*docker image rm/);
+  assert.doesNotMatch(remoteStep, /flock -u|exec 9>&-/);
+});
+
 test('deployment transfers a verified image archive instead of pulling GHCR layers from the VPS', () => {
   assert.match(workflow, /command_timeout: 20m/);
   const runnerScript = workflow.split('- name: Prepare deployment image archive')[1].split('- name: Sync deployment configuration')[0];
