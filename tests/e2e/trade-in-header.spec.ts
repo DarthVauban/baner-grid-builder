@@ -9,12 +9,12 @@ const workspace = 'https://trade-in-workspace.test';
 const sharedScript = workspace + horoshopWidgetEmbedPath;
 const target = '/trade-in/?from=header';
 
-function desktopHeader(legacy: boolean) {
+function desktopHeader(legacy: boolean, current: boolean) {
   return `<header class="header">
     <div class="header__top"><nav class="site-menu j-site-menu">
       <span class="site-menu__item"><a class="site-menu__link" href="/about/">Про нас</a></span>
       <span class="site-menu__item"><a class="site-menu__link" href="/delivery/">Оплата і доставка</a></span>
-      ${legacy ? '<span class="site-menu__item"><a class="site-menu__link" href="/previous-trade-in/">Trade-In</a></span>' : ''}
+      ${legacy ? `<span class="site-menu__item"><a class="site-menu__link${current ? ' __active' : ''}" href="/previous-trade-in/">Trade-In</a></span>` : ''}
     </nav></div>
     <div class="header__layout header__layout--middle"><div class="header__column">
       <div class="header__section header__section--search"><form><input type="search" aria-label="Пошук товарів"></form></div>
@@ -22,7 +22,7 @@ function desktopHeader(legacy: boolean) {
   </header>`;
 }
 
-function mobileHeader(legacy: boolean) {
+function mobileHeader(legacy: boolean, current: boolean) {
   return `<header id="header" class="header">
     <div class="header__left"><button type="button" onclick="document.getElementById('menu').hidden = false">Меню</button></div>
     <div class="header__right">
@@ -35,7 +35,7 @@ function mobileHeader(legacy: boolean) {
     <div class="menu__section"><ul class="main-nav" data-panel-content>
       <li class="main-nav__item"><a class="main-nav__link" href="/about/">Про нас</a></li>
       <li class="main-nav__item"><a class="main-nav__link" href="/delivery/">Оплата і доставка</a></li>
-      ${legacy ? '<li class="main-nav__item"><a class="main-nav__link" href="/previous-trade-in/">Trade-In</a></li>' : ''}
+      ${legacy ? `<li class="main-nav__item${current ? ' __active' : ''}"><a class="main-nav__link" href="/previous-trade-in/">Trade-In</a></li>` : ''}
     </ul></div>
   </div></div></div></div>`;
 }
@@ -65,9 +65,12 @@ for (const mobile of [false, true]) {
         const renderHeader = mobile ? mobileHeader : desktopHeader;
         await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="uk"><head>
           <meta name="viewport" content="width=device-width,initial-scale=1">
-          <style>.header__column, .header__right { display: flex; align-items: center; gap: 8px; }</style>
+          <style>
+            .header__column, .header__right { display: flex; align-items: center; gap: 8px; }
+            .header__top .site-menu__link.__active, #menu .main-nav__item.__active { opacity: .6; }
+          </style>
           <script async src="${sharedScript}"></script><script async src="${sharedScript}"></script>
-        </head><body>${renderHeader(path !== '/')}
+        </head><body>${renderHeader(path !== '/', path === '/trade-in/')}
           <main><h1>${path === '/trade-in/' ? 'Калькулятор Trade-in' : 'Магазин'}</h1></main>
         </body></html>` });
       });
@@ -110,6 +113,11 @@ for (const mobile of [false, true]) {
         await (path === '/' ? searchLink : menuLink).click();
         await expect(page).toHaveURL(store + target);
         await expect(page.getByRole('heading', { name: 'Калькулятор Trade-in' })).toBeVisible();
+        const currentItem = menu.locator(':scope > :first-child');
+        const currentLink = currentItem.locator('a.mt-trade-in-header-nav');
+        await expect(mobile ? currentItem : currentLink).toHaveClass(/__active/);
+        await expect(currentItem).toHaveCSS('opacity', '1');
+        await expect(currentLink).toHaveCSS('opacity', '1');
       }
     });
   });
