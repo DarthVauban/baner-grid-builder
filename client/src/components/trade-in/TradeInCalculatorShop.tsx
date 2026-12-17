@@ -17,10 +17,28 @@ function compareOfferPrice(a: TradeInCatalogOffer, b: TradeInCatalogOffer, desce
   return descending ? b.price - a.price : a.price - b.price;
 }
 
-export function TradeInProductImage({ imageUrl, alt }: { imageUrl?: string; alt: string }) {
-  const [failed, setFailed] = useState(false);
-  return imageUrl && !failed
-    ? <img src={imageUrl} alt={alt} onError={() => setFailed(true)} loading="lazy" />
+type ThumbnailSize = 96 | 320;
+
+function horoshopThumbnail(imageUrl: string, size: ThumbnailSize) {
+  let url;
+  try { url = new URL(imageUrl); } catch { return imageUrl; }
+  const photo = /^\/content\/images\/(\d+)\/(?:\d+x\d+l\d+[a-z0-9]+\/)?(\d+)(?:_(?:\+|%2b)[\da-f]+)?\.(?:jpe?g|png|webp)$/iu.exec(url.pathname);
+  if (url.protocol !== 'https:' || !photo) return imageUrl;
+  url.pathname = `/content/images/${photo[1]}/${size}x${size}l80nn0/${photo[2]}.webp`;
+  return url.href;
+}
+
+export function TradeInProductImage({ imageUrl, alt, thumbnailSize, priority = false }: {
+  imageUrl?: string;
+  alt: string;
+  thumbnailSize?: ThumbnailSize;
+  priority?: boolean;
+}) {
+  const [attempt, setAttempt] = useState<'thumbnail' | 'original' | 'placeholder'>('thumbnail');
+  const src = imageUrl && thumbnailSize && attempt === 'thumbnail' ? horoshopThumbnail(imageUrl, thumbnailSize) : imageUrl;
+  return src && attempt !== 'placeholder'
+    ? <img src={src} alt={alt} decoding="async" loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined}
+      onError={() => setAttempt(src === imageUrl ? 'placeholder' : 'original')} />
     : <span className="tic-image-placeholder" aria-label={alt} role="img"><Icon name="phone" size={30} /></span>;
 }
 
@@ -146,8 +164,9 @@ export function TradeInProductPages({ products, credit, onAdd, onPageChange, acc
   return <>
     <div className="tic-product-grid" id={id} ref={grid} tabIndex={-1} role="region"
       aria-label={accessory ? 'Товари з каталогу аксесуарів' : 'Товари з каталогу смартфонів'}>
-      {products.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((group) =>
-        <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} accessory={accessory} />
+      {products.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map((group, index) =>
+        <TradeInProductCard key={group.id} group={group} credit={credit} onAdd={onAdd} accessory={accessory}
+          prioritizeImage={index < columns} />
       )}
     </div>
     {lastPage > 0 && <div className="tic-shop-pages">
@@ -161,11 +180,12 @@ export function TradeInProductPages({ products, credit, onAdd, onPageChange, acc
 
 const colorKey = (offer: TradeInCatalogOffer) => offer.color?.label.normalize('NFKC').toLocaleLowerCase('uk') || '';
 
-export function TradeInProductCard({ group, onAdd, credit, accessory = false }: {
+export function TradeInProductCard({ group, onAdd, credit, accessory = false, prioritizeImage = false }: {
   group: TradeInProductGroup;
   onAdd: (offer: TradeInOffer) => void;
   credit: number;
   accessory?: boolean;
+  prioritizeImage?: boolean;
 }) {
   const titleId = useId();
   const [selection, setSelection] = useState<{ color: string; storage: number | null; offerId?: string }>();
@@ -191,7 +211,7 @@ export function TradeInProductCard({ group, onAdd, credit, accessory = false }: 
 
   return <article className="tic-product-card" aria-labelledby={titleId}>
     <div className="tic-product-card__image">
-      <TradeInProductImage key={imageUrl} imageUrl={imageUrl} alt="" />
+      <TradeInProductImage key={imageUrl} imageUrl={imageUrl} alt="" thumbnailSize={320} priority={prioritizeImage} />
     </div>
     <h2 id={titleId}>{title}</h2>
     {(showColors || showStorage) && <div className="tic-variants">
@@ -207,7 +227,7 @@ export function TradeInProductCard({ group, onAdd, credit, accessory = false }: 
             title={available ? label : `${label} — немає в наявності для цієї пам’яті`}
             onClick={() => setSelection({ color: key, storage: chosen.storage })}>
             {item.color?.hex ? <span aria-hidden="true" className="tic-variant__swatch" style={{ backgroundColor: item.color.hex }} />
-              : item.color && item.imageUrl ? <TradeInProductImage key={item.imageUrl} imageUrl={item.imageUrl} alt="" />
+              : item.color && item.imageUrl ? <TradeInProductImage key={item.imageUrl} imageUrl={item.imageUrl} alt="" thumbnailSize={96} />
               : label}
           </button>;
         })}</div>

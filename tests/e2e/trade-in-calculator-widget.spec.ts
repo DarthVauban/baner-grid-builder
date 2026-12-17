@@ -13,8 +13,10 @@ const workspace = 'https://trade-in-workspace.test';
 const publicId = '2669bf42-3b07-4656-bb31-6f886839897f';
 const api = `${workspace}/api/public/trade-in-calculators/${publicId}`;
 const assets = process.env.TRADE_IN_CALCULATOR_WEB_DIR || path.resolve('dist/web');
+const originalProductPhoto = storefront + '/content/images/13/13051354450120_+d809880b37.jpg';
+const productThumbnail = storefront + '/content/images/13/320x320l80nn0/13051354450120.webp';
 const offer = {
-  id: 'variant', productId: 'smartphone', title: 'iPhone 16 128 ГБ', sku: 'IP16-128', imageUrl: '',
+  id: 'variant', productId: 'smartphone', title: 'iPhone 16 128 ГБ', sku: 'IP16-128', imageUrl: originalProductPhoto,
   price: 2299900, oldPrice: null, used: false, storageGb: 128, availability: 'В наявності',
   inStock: true, color: { label: 'Чорний', hex: '#000000' }
 };
@@ -65,6 +67,7 @@ for (const mobile of [false, true]) {
       let intakeRequests = 0;
       let catalogRequests = 0;
       let storeRequests = 0;
+      let originalPhotoRequests = 0;
       const sharedScript = workspace + horoshopWidgetEmbedPath;
       await page.route(storefront + '/**', async (route) => {
         const requestMobile = /Android|Mobile/u.test(route.request().headers()['user-agent']);
@@ -133,6 +136,13 @@ for (const mobile of [false, true]) {
       await page.route(workspace + pinnedPhoto, async (route) => route.fulfill({
         contentType: 'image/webp', body: await sharp({ create: { width: 20, height: 24, channels: 3, background: '#fbdd13' } }).webp().toBuffer()
       }));
+      await page.route(productThumbnail, async (route) => route.fulfill({
+        contentType: 'image/webp', body: await sharp({ create: { width: 32, height: 32, channels: 3, background: '#ffffff' } }).webp().toBuffer()
+      }));
+      await page.route(originalProductPhoto, (route) => {
+        originalPhotoRequests += 1;
+        return route.abort();
+      });
       await page.route(api + '/intake', (route) => {
         intakeRequests += 1;
         return route.fulfill({ headers: { 'cache-control': 'no-store' }, json: { data: {
@@ -357,6 +367,13 @@ for (const mobile of [false, true]) {
       await expect(card).toHaveCSS('border-top-width', '0px');
       const productImage = card.locator('.tic-product-card__image');
       await expect(productImage).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      const firstImage = productImage.locator('img');
+      await expect(firstImage).toHaveAttribute('src', productThumbnail);
+      await expect(firstImage).toHaveAttribute('loading', 'eager');
+      await expect(firstImage).toHaveAttribute('fetchpriority', 'high');
+      await expect.poll(() => firstImage.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(32);
+      await expect(cards.nth(mobile ? 2 : 4).locator('.tic-product-card__image img')).toHaveAttribute('loading', 'lazy');
+      expect(originalPhotoRequests).toBe(0);
       const imageHeight = await productImage.evaluate((node) => node.clientHeight);
       const addButton = card.getByRole('button', { name: 'Додати до обміну' });
       if (!mobile) await page.mouse.move(0, 0);
