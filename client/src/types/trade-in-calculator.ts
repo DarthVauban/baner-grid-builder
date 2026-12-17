@@ -1,6 +1,7 @@
 export type TradeInConditionChoice = 'ideal' | 'defects';
 export type TradeInSim = 'physical' | 'esim';
-export type TradeInMode = 'exchange' | 'sale';
+export type TradeInDeviceAction = 'exchange' | 'sale';
+export type TradeInMode = TradeInDeviceAction | 'mixed';
 
 export interface TradeInIntakeColor {
   id: string;
@@ -47,6 +48,7 @@ export interface TradeInDeviceSelection {
   condition: TradeInConditionChoice;
   sim: TradeInSim;
   colorId?: string;
+  action?: TradeInDeviceAction;
 }
 
 export interface TradeInEstimatedDevice extends TradeInDeviceSelection {
@@ -114,7 +116,8 @@ export interface TradeInCartLine {
 }
 
 export interface TradeInSelection {
-  mode?: TradeInMode;
+  /** Legacy clients can set a single action for all devices. */
+  mode?: TradeInDeviceAction;
   devices: TradeInDeviceSelection[];
   items: Array<{ productId: string; offerId: string; quantity: number; forProductId: string | null }>;
 }
@@ -124,6 +127,7 @@ export interface TradeInQuote {
   devices: TradeInEstimatedDevice[];
   items: TradeInCartLine[];
   deviceTotal: number;
+  exchangeTotal: number;
   itemTotal: number;
   due: number;
   remaining: number;

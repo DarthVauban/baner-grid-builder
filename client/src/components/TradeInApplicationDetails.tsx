@@ -4,14 +4,20 @@ import '../styles/trade-in-application.css';
 type Details = NonNullable<ReturnType<typeof tradeInApplicationDetails>>;
 
 export function TradeInApplicationDetails({ details, phone }: { details: Details; phone: string }) {
+  const phoneGroups = details.mode === 'mixed' ? [
+    { title: 'Телефони в обмін', phones: details.phones.filter(({ sale }) => !sale) },
+    { title: 'Телефони на викуп', phones: details.phones.filter(({ sale }) => sale) }
+  ] : [{
+    title: details.mode === 'sale' ? 'Телефони на викуп' : 'Телефони на приймання', phones: details.phones
+  }];
   return <div className="trade-in-application">
     <div className="trade-in-application__exchange">
-      <section>
+      {phoneGroups.map(({ title, phones }) => <section key={title} aria-label={title}>
         <header className="trade-in-application__section-head">
-          <h3>Телефони на приймання</h3><span>{details.phones.length} iPhone</span>
+          <h3>{title}</h3><span>{phones.length} iPhone</span>
         </header>
         <ul className="trade-in-application__phones">
-          {details.phones.map(({ field, data }) => <li key={field.id}>
+          {phones.map(({ field, data }) => <li key={field.id}>
             <div>
               <strong>{data?.model || field.label}</strong>
               <p>{data?.details || field.optionLabel || field.value || 'Не вказано'}</p>
@@ -19,7 +25,7 @@ export function TradeInApplicationDetails({ details, phone }: { details: Details
             {data && <span className="trade-in-application__price">{data.estimate}</span>}
           </li>)}
         </ul>
-      </section>
+      </section>)}
       {details.products.length > 0 && <section>
         <header className="trade-in-application__section-head">
           <h3>Товари до видачі</h3><span>Позицій · {details.products.length}</span>
@@ -56,21 +62,25 @@ export function TradeInApplicationDetails({ details, phone }: { details: Details
       </section>
     </div>
     <aside className="trade-in-application__sidebar" aria-label="Розрахунок і контакти">
-      <section className="trade-in-application__calculation">
-        <h3>{details.sale ? 'Розрахунок викупу' : 'Розрахунок'}</h3>
+      {details.mode !== 'sale' && <section className="trade-in-application__calculation">
+        <h3>{details.mode === 'mixed' ? 'Розрахунок обміну' : 'Розрахунок'}</h3>
         <dl>
-          {!details.sale && <>
-            <div><dt>Вартість товарів</dt><dd>{details.read('itemsTotal') || '—'}</dd></div>
-            <div><dt>Оцінка iPhone</dt><dd>{details.read('estimate') || '—'}</dd></div>
-            <div><dt>Залишок оцінки</dt><dd>{details.read('remaining') || '—'}</dd></div>
-          </>}
+          <div><dt>Вартість товарів</dt><dd>{details.read('itemsTotal') || '—'}</dd></div>
+          <div><dt>{details.mode === 'mixed' ? 'Оцінка для обміну' : 'Оцінка iPhone'}</dt><dd>{details.read('estimate') || '—'}</dd></div>
+          <div><dt>Залишок оцінки</dt><dd>{details.read('remaining') || '—'}</dd></div>
           <div className="trade-in-application__surcharge">
-            <dt>{details.sale ? 'Попередня сума викупу' : 'Попередня доплата'}</dt>
-            <dd>{details.read(details.sale ? 'payout' : 'surcharge') || '—'}</dd>
+            <dt>Попередня доплата</dt><dd>{details.read('surcharge') || '—'}</dd>
           </div>
         </dl>
         <p>Суму уточнять після огляду в магазині.</p>
-      </section>
+      </section>}
+      {details.mode !== 'exchange' && <section className="trade-in-application__calculation">
+        <h3>Розрахунок викупу</h3>
+        <dl><div className="trade-in-application__surcharge">
+          <dt>Попередня сума викупу</dt><dd>{details.read('payout') || '—'}</dd>
+        </div></dl>
+        {details.mode === 'sale' && <p>Суму уточнять після огляду в магазині.</p>}
+      </section>}
       <section className="trade-in-application__contact">
         <h3>Контакт і відділення</h3>
         <dl>

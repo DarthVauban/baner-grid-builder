@@ -60,6 +60,15 @@ export function calculatorTotals(devices, items) {
   return { deviceTotal, itemTotal, due: Math.max(0, itemTotal - deviceTotal), remaining: Math.max(0, deviceTotal - itemTotal) };
 }
 
+export function calculatorDeviceActions({ devices, mode = 'exchange' }) {
+  return devices.map(({ action }) => action ?? mode);
+}
+
+function applicationMode(actions) {
+  if (!actions.includes('sale')) return 'exchange';
+  return actions.includes('exchange') ? 'mixed' : 'sale';
+}
+
 async function quoteItems(items, db, generation, accessoryCategoryIds) {
   if (!items.length) return [];
   const connection = await calculatorConnection(db, generation);
@@ -91,22 +100,25 @@ async function quoteItems(items, db, generation, accessoryCategoryIds) {
 }
 
 export async function calculatorQuote(selection, { generation = null, intake = null, accessoryCategoryIds = null, db = pool } = {}) {
-  const mode = selection.mode ?? 'exchange';
+  const actions = calculatorDeviceActions(selection);
+  const mode = applicationMode(actions);
   const [settings, items] = await Promise.all([
     loadIntakeSettings(db, intake),
     quoteItems(selection.items, db, generation, accessoryCategoryIds)
   ]);
-  const devices = quoteDevices(intakeRates(settings), selection.devices, Boolean(intake));
-  const totals = calculatorTotals(devices, items);
+  const pricedDevices = quoteDevices(intakeRates(settings), selection.devices, Boolean(intake));
+  const devices = pricedDevices.map((device, index) => ({ ...device, action: actions[index] }));
+  const totals = calculatorTotals(devices.filter(({ action }) => action === 'exchange'), items);
+  const payout = devices.reduce((total, { action, amount }) => action === 'sale' ? total + amount : total, 0);
+  // Pure exchanges and sales retain their existing quote tokens across deployments.
   const token = createHash('sha256').update(JSON.stringify({
-    ...(mode === 'sale' ? { mode } : {}),
-    devices,
+    ...(mode === 'exchange' ? {} : { mode }),
+    devices: mode === 'mixed' ? devices : pricedDevices,
     items: items.map(({ offer, quantity, forProductId }) => [offer.id, offer.sku, offer.title, offer.price, quantity, forProductId])
   })).digest('hex');
   return {
     mode, devices, items, ...totals, token,
-    remaining: mode === 'sale' ? 0 : totals.remaining,
-    payout: mode === 'sale' ? totals.deviceTotal : 0
+    exchangeTotal: totals.deviceTotal, deviceTotal: totals.deviceTotal + payout, payout
   };
 }
 
@@ -115,35 +127,44 @@ const formatMoney = (amount) => money.format(amount / 100);
 
 function applicationFields(quote, store, input) {
   const sale = quote.mode === 'sale';
+  const mixed = quote.mode === 'mixed';
   const rows = [
-    ...(sale ? [{
-      key: 'trade_in_mode', label: 'Тип заявки', value: 'sale',
-      options: [{ value: 'sale', label: 'Викуп б/в iPhone' }]
+    ...(sale || mixed ? [{
+      key: 'trade_in_mode', label: 'Тип заявки', value: quote.mode,
+      options: [{ value: quote.mode, label: mixed ? 'Обмін і викуп iPhone' : 'Викуп б/в iPhone' }]
     }] : []),
     { key: 'first_name', label: 'Ім’я', value: input.name, systemFieldType: 'first_name' },
     { key: 'phone', label: 'Телефон', value: input.phone, systemFieldType: 'phone' },
     { key: 'trade_in_store', label: 'Магазин', value: [store.city, store.address, store.name].filter(Boolean).join(' · ') },
     { key: 'trade_in_store_id', label: 'Ідентифікатор магазину', value: store.id, showInSummary: false },
-    ...quote.devices.map((device, index) => ({
-      key: `trade_in_phone_${index + 1}`,
-      label: `Здає iPhone №${index + 1}`,
-      value: [device.model, device.storageGb >= 1024 ? `${device.storageGb / 1024} ТБ` : `${device.storageGb} ГБ`, device.color,
-        device.condition === 'ideal' ? 'ідеальний стан' : 'з дефектами', device.sim === 'esim' ? 'eSIM' : 'фізична SIM',
-        formatMoney(device.amount)].filter(Boolean).join(' · ')
-    })),
+    ...quote.devices.flatMap((device, index) => {
+      const number = index + 1;
+      const actionLabel = device.action === 'sale' ? 'Викуп' : 'Обмін';
+      const phone = {
+        key: `trade_in_phone_${number}`,
+        label: mixed ? `${actionLabel} · iPhone №${number}` : `Здає iPhone №${number}`,
+        value: [device.model, device.storageGb >= 1024 ? `${device.storageGb / 1024} ТБ` : `${device.storageGb} ГБ`, device.color,
+          device.condition === 'ideal' ? 'ідеальний стан' : 'з дефектами', device.sim === 'esim' ? 'eSIM' : 'фізична SIM',
+          formatMoney(device.amount)].filter(Boolean).join(' · ')
+      };
+      return mixed ? [phone, {
+        key: `trade_in_phone_action_${number}`, label: `Дія для iPhone №${number}`, value: device.action,
+        options: [{ value: device.action, label: actionLabel }], showInSummary: false
+      }] : [phone];
+    }),
     ...quote.items.map(({ offer, quantity }, index) => ({
       key: `trade_in_product_${index + 1}`,
       label: `Товар №${index + 1}`,
       value: `${offer.title} · арт. ${offer.sku} · ${quantity} × ${formatMoney(offer.price)}`
     })),
-    { key: 'trade_in_value', label: 'Попередня оцінка', value: formatMoney(quote.deviceTotal) },
-    ...(sale
-      ? [{ key: 'trade_in_payout', label: 'Попередня сума викупу', value: formatMoney(quote.payout) }]
-      : [
-        { key: 'trade_in_items_sum', label: 'Вартість товарів', value: formatMoney(quote.itemTotal) },
-        { key: 'trade_in_surcharge', label: 'Попередня доплата', value: formatMoney(quote.due) },
-        { key: 'trade_in_remaining', label: 'Залишок оцінки', value: formatMoney(quote.remaining) }
-      ]),
+    { key: 'trade_in_value', label: mixed ? 'Оцінка для обміну' : 'Попередня оцінка',
+      value: formatMoney(sale ? quote.payout : quote.exchangeTotal) },
+    ...(!sale ? [
+      { key: 'trade_in_items_sum', label: 'Вартість товарів', value: formatMoney(quote.itemTotal) },
+      { key: 'trade_in_surcharge', label: 'Попередня доплата', value: formatMoney(quote.due) },
+      { key: 'trade_in_remaining', label: 'Залишок оцінки', value: formatMoney(quote.remaining) }
+    ] : []),
+    ...(sale || mixed ? [{ key: 'trade_in_payout', label: 'Попередня сума викупу', value: formatMoney(quote.payout) }] : []),
     { key: 'trade_in_comment', label: 'Коментар', value: input.comment }
   ];
   return {
@@ -160,7 +181,8 @@ function applicationFields(quote, store, input) {
 export async function submitCalculatorApplication({ widget, input, req, preview, db = pool }) {
   if (input.honeypot) return { status: 204, data: null };
   const publicId = widget.public_id;
-  const key = `${preview ? 'calculator-preview' : 'calculator'}:${input.mode === 'sale' ? 'sale:' : ''}${input.idempotencyKey}`;
+  const mode = applicationMode(calculatorDeviceActions(input));
+  const key = `${preview ? 'calculator-preview' : 'calculator'}:${mode === 'exchange' ? '' : mode + ':'}${input.idempotencyKey}`;
   async function previousSubmission() {
     const { rows } = await db.query(`
       SELECT id, application_number FROM applications WHERE form_public_id = $1 AND idempotency_key = $2

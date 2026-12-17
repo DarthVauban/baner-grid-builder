@@ -10,6 +10,8 @@ const storedDetails = {
   payout: 'trade_in_payout'
 } as const;
 const modeKey = 'trade_in_mode';
+const phoneKeyPrefix = 'trade_in_phone_';
+const actionKeyPrefix = 'trade_in_phone_action_';
 
 const money = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
 
@@ -52,14 +54,23 @@ export function tradeInApplicationDetails(application: ApplicationRecord) {
   const ordered = application.values.slice().sort((a, b) => a.sortOrder - b.sortOrder);
   const phones = ordered.filter(({ key }) => /^trade_in_phone_\d+$/u.test(key));
   const products = ordered.filter(({ key }) => /^trade_in_product_\d+$/u.test(key));
-  const sale = ordered.some(({ key, value }) => key === modeKey && value === 'sale');
-  if (!phones.length || (!products.length && !sale)) return null;
+  const rawValues = new Map(ordered.map(({ key, value }) => [key, value]));
+  const storedMode = rawValues.get(modeKey);
+  const mode = storedMode === 'sale' || storedMode === 'mixed' ? storedMode : 'exchange';
+  if (!phones.length || (!products.length && mode === 'exchange')) return null;
   const values = new Map(ordered.map((field) => [field.key, fieldText(field)]));
   return {
-    sale,
-    phones: phones.map((field) => ({ field, data: readPhone(field) })),
+    mode,
+    phones: phones.map((field) => {
+      const actionKey = actionKeyPrefix + field.key.slice(phoneKeyPrefix.length);
+      const sale = mode === 'sale' || (mode === 'mixed' && rawValues.get(actionKey) === 'sale');
+      return { field, data: readPhone(field), sale };
+    }),
     products: products.map((field) => ({ field, data: readProduct(field) })),
     read: (name: keyof typeof storedDetails) => values.get(storedDetails[name])?.trim(),
-    displayedKeys: new Set([modeKey, ...phones.map(({ key }) => key), ...products.map(({ key }) => key), ...Object.values(storedDetails)])
+    displayedKeys: new Set([
+      modeKey, ...phones.map(({ key }) => key), ...products.map(({ key }) => key), ...Object.values(storedDetails),
+      ...ordered.filter(({ key }) => key.startsWith(actionKeyPrefix)).map(({ key }) => key)
+    ])
   };
 }

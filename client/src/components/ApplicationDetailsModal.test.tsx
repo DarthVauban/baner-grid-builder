@@ -242,6 +242,43 @@ describe('ApplicationDetailsModal answer placement', () => {
     expect(sidebar.queryByText('Попередня доплата')).not.toBeInTheDocument();
   });
 
+  it('shows both phone groups and their own amounts in a single mixed application', () => {
+    const mixedApplication: ApplicationRecord = {
+      ...application,
+      source: 'trade_in',
+      values: [
+        ['trade_in_mode', 'Тип заявки', 'mixed'],
+        ['trade_in_phone_1', 'Обмін · iPhone №1', 'iPhone 17 · 512 ГБ · ідеальний стан · фізична SIM · 36 000 ₴'],
+        ['trade_in_phone_action_1', 'Дія для iPhone №1', 'exchange'],
+        ['trade_in_phone_2', 'Викуп · iPhone №2', 'iPhone 18 Pro Max · 2 ТБ · з дефектами · eSIM · 84 500 ₴'],
+        ['trade_in_phone_action_2', 'Дія для iPhone №2', 'sale'],
+        ['trade_in_product_1', 'Товар №1', 'Смартфон · арт. SKU · 1 × 40 000 ₴'],
+        ['trade_in_items_sum', 'Вартість товарів', '40 000 ₴'],
+        ['trade_in_value', 'Оцінка для обміну', '36 000 ₴'],
+        ['trade_in_surcharge', 'Попередня доплата', '4 000 ₴'],
+        ['trade_in_payout', 'Попередня сума викупу', '84 500 ₴']
+      ].map(([key, label, value], sortOrder) => ({
+        id: key, fieldId: null, key, label, value, sortOrder, systemFieldType: null, type: 'text',
+        showInSummary: true, optionLabel: ''
+      }))
+    };
+    render(<ToastProvider>
+      <ApplicationDetailsModal application={mixedApplication} onClose={vi.fn()} onShare={vi.fn()}
+        onStatus={vi.fn()} onClaim={vi.fn()} onComment={vi.fn()} />
+    </ToastProvider>);
+    expect(screen.getByText('Обмін і викуп iPhone')).toBeVisible();
+    const exchange = within(screen.getByRole('region', { name: 'Телефони в обмін' }));
+    const buyback = within(screen.getByRole('region', { name: 'Телефони на викуп' }));
+    expect(exchange.getByText('iPhone 17')).toBeVisible();
+    expect(exchange.queryByText('iPhone 18 Pro Max')).not.toBeInTheDocument();
+    expect(buyback.getByText('iPhone 18 Pro Max')).toBeVisible();
+    expect(buyback.queryByText('iPhone 17')).not.toBeInTheDocument();
+    const sidebar = within(screen.getByRole('complementary', { name: 'Розрахунок і контакти' }));
+    expect(sidebar.getByText('36 000 ₴')).toBeVisible();
+    expect(sidebar.getByText('4 000 ₴')).toBeVisible();
+    expect(sidebar.getByText('84 500 ₴')).toBeVisible();
+  });
+
   it('does not duplicate system fields in the primary information grid', () => {
     const systemFieldApplication: ApplicationRecord = {
       ...application,
