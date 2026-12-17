@@ -34,6 +34,8 @@ test('publishes the repair draft for its text page and sends requests to workspa
   const repair = list.pages.find(({ draft }) => draft.template === 'repair');
   assert.ok(list.forms.some(({ id, status }) => id === repair.draft.formId && status === 'draft'));
   const preview = await admin.get(`${adminBase}/${repair.id}/preview`).expect(200);
+  assert.equal(preview.headers['x-frame-options'], 'SAMEORIGIN');
+  assert.match(preview.headers['content-security-policy'], /frame-ancestors 'self'$/u);
   assert.match(preview.text, /Ремонт смартфонів/u);
   assert.match(preview.text, /\+380 63 959 21 26/u);
   assert.doesNotMatch(preview.text, /class="(?:site-header|breadcrumbs)"/u);
