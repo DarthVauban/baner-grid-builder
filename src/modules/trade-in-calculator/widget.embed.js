@@ -1,12 +1,6 @@
-const desktopLayout = '.layout:has(> .layout-main > .layout-main-inner > section.page [data-mt-trade-in-calculator] > iframe[data-mt-trade-in-frame])';
-export const tradeInDesktopLayoutStyles = `
-${desktopLayout} > aside.layout-aside:has(nav.sideMenu) {
-  display: none !important;
-}
-${desktopLayout}:has(> aside.layout-aside nav.sideMenu) > .layout-main > .layout-main-inner {
-  padding-left: 0 !important;
-}
-`;
+import { horoshopDesktopTextPageLayoutStyles } from '../../lib/horoshop-text-page-layout.js';
+
+export const tradeInDesktopLayoutStyles = horoshopDesktopTextPageLayoutStyles('[data-mt-trade-in-calculator] > iframe[data-mt-trade-in-frame]');
 
 export function mountTradeInFrame(target, container, publicId, workspace, desktopLayoutStyles) {
   const { document } = target;

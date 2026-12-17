@@ -49,6 +49,7 @@ test('publishes the repair page with phone links independently of its former for
   const published = (await publish(edit.revision).expect(200)).body.data;
   await admin.patch(`/api/forms/${repair.draft.formId}/publish`).expect(200);
   const publicPage = (await placement().expect(200)).body.data;
+  assert.equal(publicPage.template, 'repair');
   assert.equal(publicPage.formPublicId, null);
   assert.equal((await placement('https://another-store.test').expect(200)).body.data, null);
   const frame = await request(app).get(`${publicBase}/${publicPage.publicId}/frame`).query({ parentOrigin: storefront }).expect(200);
@@ -79,6 +80,7 @@ test('renders supported article markup and serves an article’s published appli
   const edited = (await admin.put(`${adminBase}/${saved.id}`).send({ revision: saved.revision, draft: { ...saved.draft, formId } }).expect(200)).body.data;
   await publish(edited.revision).expect(200);
   const placement = (await request(app).get(`${publicBase}/placement`).query({ pathname: '/service-info/' }).set('Origin', storefront).expect(200)).body.data;
+  assert.equal(placement.template, 'article');
   assert.equal(placement.formPublicId, form.publicId);
   const frame = await request(app).get(`${publicBase}/${placement.publicId}/frame`).query({ parentOrigin: storefront }).expect(200);
   assert.match(frame.text, /data-application-trigger>Залишити заявку/u);

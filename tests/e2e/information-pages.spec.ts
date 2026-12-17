@@ -20,16 +20,16 @@ for (const mobile of [false, true]) {
     const device = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
     test.use({ viewport: device.viewport, userAgent: device.userAgent, isMobile: mobile, hasTouch: mobile });
 
-    test('embeds the repair phone links and keeps the application flow for articles', async ({ page }) => {
+    test('uses the repair landing layout and keeps the standard article layout and form', async ({ page }) => {
       await page.route(`${storefront}/**`, (route) => {
         expect(/Android|Mobile/u.test(route.request().headers()['user-agent'])).toBe(mobile);
         // The desktop page has its own text container. The equivalent mobile page has no description yet.
         const body = mobile
           ? '<main class="main"><section class="blog wrapper"><div class="blog__inner"><h1>Сервіс магазину</h1></div></section></main>'
-          : '<div class="layout"><aside class="layout-aside">Меню магазину</aside><div class="layout-main"><div class="layout-main-inner"><section class="page"><nav class="breadcrumbs">Головна</nav><h1>Сервіс магазину</h1><div class="page-content"><div class="article-text text"><p>Опис магазину</p></div></div></section></div></div></div>';
+          : '<div class="layout"><aside class="layout-aside"><nav class="sideMenu">Меню магазину</nav></aside><div class="layout-main"><div class="layout-main-inner"><section class="page"><nav class="breadcrumbs">Головна</nav><h1>Сервіс магазину</h1><div class="page-content"><div class="article-text text"><p>Опис магазину</p></div></div></section></div></div></div>';
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
           <style>body{margin:0}.blog__inner{margin:0 16px}.layout{display:flex}.layout-aside{flex:0 0 220px}.layout-main{min-width:0;flex:1}.layout-main-inner{padding:0 20px}</style>
-          <script async src="${workspace}${horoshopWidgetEmbedPath}"></script>${body}` });
+          <script async src="${workspace}${horoshopWidgetEmbedPath}"></script><header><nav>Навігація вітрини</nav></header>${body}` });
       });
       await page.route(workspace + horoshopWidgetEmbedPath, (route) => route.fulfill({
         contentType: 'application/javascript', body: horoshopWidgetLoaderScript({
@@ -41,8 +41,8 @@ for (const mobile of [false, true]) {
       await page.route(`${base}/placement?**`, (route) => {
         const pathname = new URL(route.request().url()).searchParams.get('pathname');
         const pages = {
-          '/remont/': { publicId, name: 'Ремонт смартфонів', formPublicId: null, storeOrigins: [storefront] },
-          '/delivery/': { publicId: articlePublicId, name: 'Доставка', formPublicId, storeOrigins: [storefront] }
+          '/remont/': { publicId, name: 'Ремонт смартфонів', template: 'repair', formPublicId: null, storeOrigins: [storefront] },
+          '/delivery/': { publicId: articlePublicId, name: 'Доставка', template: 'article', formPublicId, storeOrigins: [storefront] }
         };
         return route.fulfill({ headers: cors, json: { data: pathname === '/remont/' || pathname === '/delivery/' ? pages[pathname] : null } });
       });
@@ -72,21 +72,31 @@ for (const mobile of [false, true]) {
       await page.goto(`${storefront}/other/`);
       await unmatched;
       await expect(page.locator('iframe')).toHaveCount(0);
+      const sidebar = page.locator('aside.layout-aside');
+      const desktopContent = page.locator('.layout-main-inner');
+      if (!mobile) {
+        await expect(sidebar).toBeVisible();
+        await expect(desktopContent).toHaveCSS('padding-left', '20px');
+      }
       await page.goto(`${storefront}/remont/?utm_source=test`);
       const host = page.locator(mobile ? '.blog__inner > .text' : '.page-content > .article-text');
       const iframe = host.locator('iframe[data-mt-information-page]');
       const frame = host.frameLocator('iframe');
       await expect(iframe).toBeVisible();
+      await expect(page.getByText('Навігація вітрини')).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Сервіс магазину' })).toBeVisible();
       await expect(frame.getByRole('heading', { level: 1 })).toContainText('Ремонт смартфонів');
       await expect(frame.locator('header, .breadcrumbs')).toHaveCount(0);
       expect((await iframe.boundingBox())?.width).toEqual((await host.boundingBox())?.width);
       await expect.poll(() => frame.locator('html').evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
       if (!mobile) {
-        await expect(page.getByText('Меню магазину')).toBeVisible();
+        await expect(sidebar).toHaveCSS('display', 'none');
+        await expect(desktopContent).toHaveCSS('padding-left', '0px');
+        await expect(desktopContent).toHaveCSS('padding-right', '20px');
         await expect(host.getByText('Опис магазину')).toBeVisible();
         await frame.locator('.service-choice').filter({ hasText: 'Діагностика' }).click();
       } else {
+        await expect(page.locator('[data-mt-information-page-repair]')).toHaveCount(0);
         await frame.locator('.service-select select').selectOption('diagnostics');
       }
       await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -132,6 +142,10 @@ for (const mobile of [false, true]) {
 
       await page.goto(`${storefront}/delivery/`);
       await frame.getByRole('button', { name: 'Залишити заявку' }).click();
+      if (!mobile) {
+        await expect(sidebar).toBeVisible();
+        await expect(desktopContent).toHaveCSS('padding-left', '20px');
+      }
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('textbox', { name: 'Запитання' }).fill('Коли доставите?');
       await dialog.getByRole('button', { name: 'Надіслати' }).click();

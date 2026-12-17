@@ -1,7 +1,10 @@
+import { horoshopDesktopTextPageLayoutStyles } from '../../lib/horoshop-text-page-layout.js';
+
 const base = '/api/public/information-pages';
+const desktopLayoutStyles = horoshopDesktopTextPageLayoutStyles('iframe[data-mt-information-page-repair]');
 export const informationPagesEmbedPath = `${base}/storefront.js`;
 
-export function installInformationPages(target, apiBase) {
+export function installInformationPages(target, apiBase, repairDesktopStyles) {
   const { document, location } = target;
   const script = document.currentScript;
   if (!script) return;
@@ -62,6 +65,12 @@ export function installInformationPages(target, apiBase) {
     frame.dataset.mtInformationPage = page.publicId;
     frame.src = frameUrl.href;
     frame.style.cssText = 'display:block;width:100%;max-width:100%;height:640px;border:0';
+    if (desktop && page.template === 'repair') {
+      frame.setAttribute('data-mt-information-page-repair', '');
+      const style = document.createElement('style');
+      style.textContent = repairDesktopStyles;
+      document.head.appendChild(style);
+    }
     let openingForm = false;
 
     target.addEventListener('message', async (event) => {
@@ -95,5 +104,5 @@ export function installInformationPages(target, apiBase) {
 }
 
 export function informationPagesEmbedScript() {
-  return `(${installInformationPages.toString()})(window,${JSON.stringify(base)});`;
+  return `(${installInformationPages.toString()})(window,${JSON.stringify(base)},${JSON.stringify(desktopLayoutStyles)});`;
 }
