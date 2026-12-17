@@ -2,6 +2,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect, devices } from '@playwright/test';
 import sharp from 'sharp';
+import { horoshopWidgetEmbedPath, horoshopWidgetLoaderScript } from '../../src/modules/horoshop-widgets/widget.service.js';
+import {
+  tradeInStorefrontConfigPath, tradeInStorefrontEmbedPath, tradeInStorefrontEmbedScript
+} from '../../src/modules/trade-in-calculator/storefront.embed.js';
 import { tradeInCalculatorEmbed } from '../../src/modules/trade-in-calculator/widget.embed.js';
 
 const storefront = 'https://trade-in-store.test';
@@ -54,10 +58,10 @@ for (const mobile of [false, true]) {
     const deviceSettings = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
     test.use({ viewport: deviceSettings.viewport, userAgent: deviceSettings.userAgent, isMobile: mobile, hasTouch: mobile });
 
-    test('mounts inside the snippet and submits an exchange and a sale of one selected phone', async ({ page }) => {
+    test('mounts through the shared script and submits an exchange and a sale of one selected phone', async ({ page }) => {
       let showModelListPhotos = true;
-      const expectedSnippet = `<div data-mt-trade-in-calculator="${publicId}"></div>
-        <script async src="${api}/embed.js"></script><script async src="${api}/embed.js"></script>`;
+      const expectedSnippet = `<div data-mt-trade-in-calculator="${publicId}"></div>`;
+      const sharedScript = workspace + horoshopWidgetEmbedPath;
       await page.route(storefront + '/trade-in', async (route) => {
         const requestMobile = /Android|Mobile/u.test(route.request().headers()['user-agent']);
         expect(requestMobile).toBe(mobile);
@@ -84,9 +88,23 @@ for (const mobile of [false, true]) {
             .layout { display: flex } .layout-main { order: 1; flex-grow: 1; min-width: 0 }
             .layout-main-inner { padding-left: 20px } .layout-aside { flex: 0 0 220px }
           </style>
+          <script async src="${sharedScript}"></script>
           <header><nav aria-label="Головне меню"><a href="/catalog">Каталог магазину</a></nav></header>
           <main>${content}<section class="text">Сусідній блок</section></main>` });
       });
+      await page.route(sharedScript, (route) => route.fulfill({
+        contentType: 'application/javascript', body: horoshopWidgetLoaderScript({
+          storeDomain: new URL(storefront).hostname,
+          widgets: [{ id: 'trade-in-calculator', path: tradeInStorefrontEmbedPath }]
+        }, workspace)
+      }));
+      await page.route(workspace + tradeInStorefrontEmbedPath, (route) => route.fulfill({
+        contentType: 'application/javascript; charset=utf-8', body: tradeInStorefrontEmbedScript()
+      }));
+      await page.route(workspace + tradeInStorefrontConfigPath, (route) => route.fulfill({
+        headers: { 'access-control-allow-origin': '*' },
+        json: { data: { storeOrigins: [storefront], headerLinkUrl: null, publicIds: [publicId] } }
+      }));
       await page.route(api + '/embed.js', (route) => route.fulfill({
         contentType: 'application/javascript; charset=utf-8', body: tradeInCalculatorEmbed(publicId, [storefront])
       }));
@@ -139,6 +157,8 @@ for (const mobile of [false, true]) {
       await page.goto(storefront + '/trade-in');
       const container = page.locator(`[data-mt-trade-in-calculator="${publicId}"]`);
       const element = container.locator('iframe');
+      await expect(element).toHaveCount(1);
+      await page.addScriptTag({ url: api + '/embed.js' });
       await expect(element).toHaveCount(1);
       await expect(page.getByRole('heading', { name: 'Trade-in магазину' })).toBeVisible();
       await expect(page.getByRole('navigation', { name: 'Головне меню' })).toBeVisible();

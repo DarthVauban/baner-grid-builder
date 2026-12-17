@@ -62,25 +62,26 @@ test('one installed script loads only enabled, published widgets for the connect
     'popup-banners/embed.js', 'horoshop-title-labels/embed.js',
     'horoshop-cart-theme/embed.js', 'horoshop-catalog-menu/embed.js',
     'horoshop-checkout-telegram/embed.js', 'support-chat/embed.js',
-    'product-selections/promo-loader.js'
+    'product-selections/promo-loader.js', 'trade-in-calculators/storefront.js'
   ]) assert.match(response.text, new RegExp(path.replace('.', '\\.')));
   assert.doesNotMatch(response.text, /encrypted-test-credentials/u);
   assert.doesNotMatch(response.text, /store-map\/embed\.js|application-form-campaigns\/embed\.js/u);
 
   const dom = browser('https://shop.example.com/product/', response.text);
   const scripts = [...dom.window.document.querySelectorAll('script[src]')];
-  assert.equal(scripts.length, 6);
+  assert.equal(scripts.length, 7);
   assert.ok(scripts.every((script) => script.src.startsWith('https://mt-panel.example.com/api/public/')));
   assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'support-chat' && script.dataset.site));
+  assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'trade-in-calculator'));
   assert.equal(scripts.some((script) => script.dataset.mtHoroshopWidget === 'product-promo'), false);
   dom.window.eval(response.text);
-  assert.equal(dom.window.document.querySelectorAll('script[src]').length, 6);
+  assert.equal(dom.window.document.querySelectorAll('script[src]').length, 7);
   dom.window.close();
 
   const mobile = browser('https://shop.example.com/product/', response.text, true);
   assert.match(mobile.window.navigator.userAgent, /Mobile/u);
   assert.equal(mobile.window.innerWidth, 390);
-  assert.equal(mobile.window.document.querySelectorAll('script[src]').length, 6);
+  assert.equal(mobile.window.document.querySelectorAll('script[src]').length, 7);
   mobile.window.close();
 
   const promo = browser('https://shop.example.com/phone/?mt_promo=11111111-1111-4111-8111-111111111111', response.text);
@@ -182,6 +183,7 @@ test('only an authenticated admin with 2FA can publish immutable assets and retr
     const dom = browser('https://shop.example.com/product/', loader.text, mobile);
     const scripts = [...dom.window.document.querySelectorAll('script[data-mt-horoshop-widget]')];
     assert.ok(scripts.length > 1);
+    assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'trade-in-calculator'));
     for (const script of scripts) {
       assert.match(script.src, /\/horoshop-widgets\/assets\/[a-f0-9]{96}\.js$/u);
       assert.equal(script.crossOrigin, 'anonymous');
@@ -189,6 +191,7 @@ test('only an authenticated admin with 2FA can publish immutable assets and retr
       assert.equal(script.integrity, integrity(asset.text));
       if (script.dataset.mtHoroshopWidget === 'cart-theme') cart = asset.text;
       if (script.dataset.mtHoroshopWidget === 'form-buttons') campaign = asset.text;
+      if (script.dataset.mtHoroshopWidget === 'trade-in-calculator') assert.match(asset.text, /\/api\/public\/trade-in-calculators\/storefront-config/u);
     }
     dom.window.close();
   }

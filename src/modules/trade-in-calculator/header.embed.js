@@ -1,4 +1,4 @@
-const headerStyles = `
+export const tradeInHeaderStyles = `
 .mt-trade-in-header-button {
   display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px;
   min-height: 36px; padding: 0 11px; border-radius: 9px;
@@ -43,8 +43,7 @@ const headerStyles = `
 }
 `;
 
-function installTradeInHeader({ document, location }, { destination, storeOrigins, css }) {
-  if (!storeOrigins.includes(location.origin)) return;
+export function installTradeInHeader({ document, location }, destination, css) {
   const url = new URL(destination, location.origin);
   if (!['https:', 'http:'].includes(url.protocol)) return;
 
@@ -111,9 +110,4 @@ function installTradeInHeader({ document, location }, { destination, storeOrigin
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true });
   else mount();
-}
-
-export function tradeInHeaderScript(destination, storeOrigins) {
-  const config = JSON.stringify({ destination, storeOrigins, css: headerStyles }).replaceAll('<', '\\u003c');
-  return `(${installTradeInHeader.toString()})(window,${config});`;
 }

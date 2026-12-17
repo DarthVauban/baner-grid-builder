@@ -1,6 +1,7 @@
 import { query } from '../../db/pool.js';
 import { siteThemeEmbedPath } from '../site-themes/site-theme.embed.js';
 import { getPublishedSiteThemeAppearance } from '../site-themes/site-theme.service.js';
+import { tradeInStorefrontEmbedPath } from '../trade-in-calculator/storefront.embed.js';
 
 export const horoshopWidgetEmbedPath = '/api/public/horoshop-widgets/embed.js';
 
@@ -58,6 +59,7 @@ export async function loadHoroshopWidgetManifest(db = { query }) {
   ]);
   const widgets = [
     { id: 'popup-banners', path: '/api/public/popup-banners/embed.js' },
+    { id: 'trade-in-calculator', path: tradeInStorefrontEmbedPath },
     { id: 'product-promo', path: '/api/public/product-selections/promo-loader.js', when: 'promo-token' }
   ];
   if (siteThemeAppearance) widgets.push({ id: 'site-themes', path: siteThemeEmbedPath });
