@@ -1,7 +1,7 @@
 import { jsonBody, request } from './api-client';
 import type {
-  TradeInCalculatorApplication, TradeInCalculatorData, TradeInIntakePhoto, TradeInIntakePhotoAsset, TradeInIntakeSettings,
-  TradeInProductGroup, TradeInQuote, TradeInSelection
+  TradeInCalculatorApplication, TradeInCalculatorCatalog, TradeInCalculatorIntake, TradeInIntakePhoto, TradeInIntakePhotoAsset,
+  TradeInIntakeSettings, TradeInProductGroup, TradeInQuote, TradeInSelection, TradeInStore
 } from '../types/trade-in-calculator';
 
 const adminBase = '/api/trade-in-calculators';
@@ -54,7 +54,9 @@ export function tradeInCalculatorApi(widgetId: string, preview: boolean) {
   const id = encodeURIComponent(widgetId);
   const base = preview ? `${adminBase}/${id}/preview` : `${publicBase}/${id}`;
   return {
-    data: (signal?: AbortSignal) => request<TradeInCalculatorData>(base, { signal }),
+    intake: (signal?: AbortSignal) => request<TradeInCalculatorIntake>(`${base}/intake`, { signal }),
+    catalog: (signal?: AbortSignal) => request<TradeInCalculatorCatalog>(`${base}/catalog`, { signal }),
+    stores: (signal?: AbortSignal) => request<TradeInStore[]>(`${base}/stores`, { signal }),
     accessories: (productId: string, signal?: AbortSignal) =>
       request<TradeInProductGroup[]>(`${base}/accessories/${encodeURIComponent(productId)}`, { signal }),
     quote: (input: TradeInSelection) =>

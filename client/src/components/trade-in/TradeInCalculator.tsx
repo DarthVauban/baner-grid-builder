@@ -4,7 +4,7 @@ import { ApiError } from '../../lib/api-client';
 import { tradeInCalculatorApi } from '../../lib/api-trade-in-calculator';
 import { newestIPhoneFirst } from '../../lib/trade-in-model-order';
 import type {
-  TradeInCalculatorData, TradeInCartLine, TradeInConditionChoice, TradeInContact, TradeInDeviceAction,
+  TradeInCalculatorIntake, TradeInCartLine, TradeInConditionChoice, TradeInContact, TradeInDeviceAction,
   TradeInDeviceSelection, TradeInEstimatedDevice, TradeInOffer, TradeInQuote, TradeInSelection, TradeInSim, TradeInStore
 } from '../../types/trade-in-calculator';
 import { Icon } from '../Icon';
@@ -186,7 +186,7 @@ interface CalculatorProps {
 export function TradeInCalculator({ widgetId, preview, embedded = false, onStepChange }: CalculatorProps) {
   const api = tradeInCalculatorApi(widgetId, preview);
   const data = useQuery({
-    queryKey: ['trade-in-calculator', widgetId, preview], queryFn: ({ signal }) => api.data(signal), retry: false, staleTime: 60_000
+    queryKey: ['trade-in-calculator-intake', widgetId, preview], queryFn: ({ signal }) => api.intake(signal), retry: false, staleTime: 60_000
   });
   if (!data.data) return <main className="tic tic--loading">
     <h1>{data.error ? 'Калькулятор тимчасово недоступний' : 'Завантажуємо Trade-in'}</h1>
@@ -195,7 +195,15 @@ export function TradeInCalculator({ widgetId, preview, embedded = false, onStepC
   return <CalculatorFlow data={data.data} widgetId={widgetId} preview={preview} embedded={embedded} onStepChange={onStepChange} />;
 }
 
-function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: CalculatorProps & { data: TradeInCalculatorData }) {
+function StepDataStatus({ failed, loading, failure, retry }: { failed: boolean; loading: string; failure: string; retry: () => void }) {
+  if (!failed) return <p role="status">{loading}</p>;
+  return <div className="tic-panel">
+    <p role="alert">{failure}</p>
+    <button className="tic-button" type="button" onClick={retry}>Спробувати ще раз</button>
+  </div>;
+}
+
+function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: CalculatorProps & { data: TradeInCalculatorIntake }) {
   const api = tradeInCalculatorApi(widgetId, preview);
   const [step, setStep] = useState<Step>('device');
   const [reachedStage, setReachedStage] = useState(0);
@@ -216,6 +224,16 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
   const idempotency = useRef('');
   const heading = useRef<HTMLHeadingElement>(null);
   const priorStep = useRef<Step>('device');
+  const hasExchange = devices.some(({ action }) => action === 'exchange');
+
+  const catalog = useQuery({
+    queryKey: ['trade-in-calculator-catalog', widgetId, preview], queryFn: ({ signal }) => api.catalog(signal),
+    enabled: hasExchange, retry: false, staleTime: 60_000
+  });
+  const stores = useQuery({
+    queryKey: ['trade-in-calculator-stores', widgetId, preview], queryFn: ({ signal }) => api.stores(signal),
+    enabled: step === 'review' || step === 'checkout' || step === 'success', retry: false, staleTime: 60_000
+  });
 
   const accessories = useQuery({
     queryKey: ['trade-in-accessories', widgetId, preview, accessoryPhoneId],
@@ -251,7 +269,6 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
   const shownDevices = quote?.devices ?? estimates.map(({ device }) => device);
   const exchangeDevices = shownDevices.filter(({ action }) => action === 'exchange');
   const saleDevices = shownDevices.filter(({ action }) => action === 'sale');
-  const hasExchange = devices.some(({ action }) => action === 'exchange');
   const hasSale = devices.some(({ action }) => action === 'sale');
   const exchangeTotal = quote?.exchangeTotal ?? exchangeDevices.reduce((sum, device) => sum + device.amount, 0);
   const payout = quote?.payout ?? saleDevices.reduce((sum, device) => sum + device.amount, 0);
@@ -274,7 +291,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
     items: shownCart.map(({ offer, quantity, forProductId }) => ({ productId: offer.productId, offerId: offer.id, quantity, forProductId }))
   };
   const devicesReady = devices.length > 0 && selection.devices.length === devices.length;
-  const chosenStore = data.stores.find((store) => store.id === contact.storeId);
+  const chosenStore = stores.data?.find((store) => store.id === contact.storeId);
   const stage = stageFor[step];
   const stages = ['Ваші iPhone', 'Оцінка стану', hasSale && !hasExchange ? 'Викуп' : 'Покупка', 'Заявка'];
   const availableStages = [true, devices.length > 0 || deviceReady, devicesReady, Boolean(quote) && (!hasExchange || anyPhone) && devicesReady];
@@ -571,17 +588,17 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       action = next(() => go(hasExchange ? 'catalog' : 'review'), !devicesReady);
       break;
     case 'catalog':
-      content = <TradeInCatalog products={data.products} filters={filters} setFilters={setFilters} credit={credit}
-        onAdd={(offer) => addOffer(offer, null)} ready={data.catalogReady} onPageChange={onStepChange} />;
+      content = catalog.data
+        ? <TradeInCatalog products={catalog.data.products} filters={filters} setFilters={setFilters} credit={credit}
+          onAdd={(offer) => addOffer(offer, null)} ready={catalog.data.catalogReady} onPageChange={onStepChange} />
+        : <StepDataStatus failed={catalog.isError} loading="Завантажуємо смартфони…" failure="Каталог смартфонів тимчасово недоступний."
+          retry={() => void catalog.refetch()} />;
       action = next(() => go('review'), !anyPhone || !devicesReady);
       break;
     case 'accessories':
       content = <>
-        {accessories.isPending && <p role="status">Завантажуємо аксесуари…</p>}
-        {accessories.error && <div className="tic-panel">
-          <p role="alert">Аксесуари тимчасово недоступні.</p>
-          <button className="tic-button" type="button" onClick={() => void accessories.refetch()}>Спробувати ще раз</button>
-        </div>}
+        {!accessories.data && <StepDataStatus failed={accessories.isError} loading="Завантажуємо аксесуари…"
+          failure="Аксесуари тимчасово недоступні." retry={() => void accessories.refetch()} />}
         {accessories.data?.length === 0 && <p>Наразі немає доступних аксесуарів.</p>}
         {accessories.data && accessories.data.length > 0 && <TradeInProductPages key={accessoryPhoneId}
           products={accessories.data} accessory credit={credit} onPageChange={onStepChange}
@@ -633,9 +650,12 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
       action = next(() => void verifySelection(), (hasExchange && !anyPhone) || !devicesReady);
       break;
     case 'checkout':
-      content = <Checkout stores={data.stores} contact={contact} change={setContact} submit={(event) => void sendApplication(event)}
-        busy={busy} error={error} />;
-      action = <button className="tic-button tic-button--primary" type="submit" form="tic-application" disabled={busy || !data.stores.length}>
+      content = stores.data
+        ? <Checkout stores={stores.data} contact={contact} change={setContact} submit={(event) => void sendApplication(event)}
+          busy={busy} error={error} />
+        : <StepDataStatus failed={stores.isError} loading="Завантажуємо магазини…" failure="Список магазинів тимчасово недоступний."
+          retry={() => void stores.refetch()} />;
+      action = <button className="tic-button tic-button--primary" type="submit" form="tic-application" disabled={busy || !stores.data?.length}>
         {busy ? 'Надсилаємо…' : 'Надіслати заявку'}
       </button>;
       break;

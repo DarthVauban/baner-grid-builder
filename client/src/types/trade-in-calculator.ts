@@ -99,13 +99,15 @@ export interface TradeInStore {
   hoursText: string;
 }
 
-export interface TradeInCalculatorData {
+export interface TradeInCalculatorIntake {
   devices: TradeInRate[];
   models?: Array<{ id: string; name: string; imageUrl: string; colors: TradeInIntakeColor[] }>;
   showModelListPhotos?: boolean;
-  products: TradeInProductGroup[];
-  stores: TradeInStore[];
   storeUrl: string;
+}
+
+export interface TradeInCalculatorCatalog {
+  products: TradeInProductGroup[];
   catalogReady: boolean;
 }
 
