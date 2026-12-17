@@ -1,0 +1,22 @@
+.information-pages-tool .page-heading > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin-bottom: 12px;
+  color: var(--text-muted);
+}
+
+.information-pages-tool .campaign-library__item small {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+  opacity: .75;
+}
+
+.information-pages-tool textarea {
+  width: 100%;
+  padding: 10px 12px;
+  resize: vertical;
+  font-family: ui-monospace, Consolas, monospace;
+}

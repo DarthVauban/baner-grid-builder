@@ -290,7 +290,14 @@ export function loaderScript() {
       head.appendChild(titleWrap); head.appendChild(closeButton); modal.appendChild(head);
       var body = el("form", "mtf-form");
       var error = el("div", "mtf-error"); error.hidden = true; body.appendChild(error);
-      (form.fields || []).forEach(function(field){ body.appendChild(fieldControl(field)); });
+      (form.fields || []).forEach(function(field){
+        var initialValue = options.initialSelectValues && typeof options.initialSelectValues[field.key] === "string"
+          ? options.initialSelectValues[field.key] : "";
+        if (field.type === "select" && (field.options || []).some(function(option){ return option.value === initialValue; })) {
+          field = Object.assign({}, field, { defaultValue: initialValue });
+        }
+        body.appendChild(fieldControl(field));
+      });
       var trap = document.createElement("input"); trap.type = "text"; trap.tabIndex = -1; trap.readOnly = true; trap.autocomplete = "off"; trap.setAttribute("aria-hidden", "true"); trap.setAttribute("data-lpignore", "true"); trap.setAttribute("data-1p-ignore", "true"); trap.setAttribute("data-bwignore", "true"); trap.style.cssText = "display:none!important"; body.appendChild(trap);
       var actions = el("div", "mtf-actions"); var submit = el("button", "mtf-submit"); submit.type = "submit"; submit.textContent = form.buttonText || "Надіслати"; actions.appendChild(submit); body.appendChild(actions);
       body.addEventListener("submit", async function(event){

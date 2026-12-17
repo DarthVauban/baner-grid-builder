@@ -63,27 +63,28 @@ test('one installed script loads only enabled, published widgets for the connect
     'popup-banners/embed.js', 'horoshop-title-labels/embed.js',
     'horoshop-cart-theme/embed.js', 'horoshop-catalog-menu/embed.js',
     'horoshop-checkout-telegram/embed.js', 'support-chat/embed.js',
-    'product-selections/promo-loader.js', 'utm-qr/embed.js', 'trade-in-calculators/storefront.js'
+    'product-selections/promo-loader.js', 'utm-qr/embed.js', 'trade-in-calculators/storefront.js', 'information-pages/storefront.js'
   ]) assert.match(response.text, new RegExp(path.replace('.', '\\.')));
   assert.doesNotMatch(response.text, /encrypted-test-credentials/u);
   assert.doesNotMatch(response.text, /store-map\/embed\.js|application-form-campaigns\/embed\.js/u);
 
   const dom = browser('https://shop.example.com/product/', response.text);
   const scripts = [...dom.window.document.querySelectorAll('script[src]')];
-  assert.equal(scripts.length, 7);
+  assert.equal(scripts.length, 8);
   assert.ok(scripts.every((script) => script.src.startsWith('https://mt-panel.example.com/api/public/')));
   assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'support-chat' && script.dataset.site));
   assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'trade-in-calculator'));
+  assert.ok(scripts.some((script) => script.dataset.mtHoroshopWidget === 'information-pages'));
   assert.equal(scripts.some((script) => script.dataset.mtHoroshopWidget === 'product-promo'), false);
   assert.equal(scripts.some((script) => script.dataset.mtHoroshopWidget === 'utm-qr'), false);
   dom.window.eval(response.text);
-  assert.equal(dom.window.document.querySelectorAll('script[src]').length, 7);
+  assert.equal(dom.window.document.querySelectorAll('script[src]').length, 8);
   dom.window.close();
 
   const mobile = browser('https://shop.example.com/product/', response.text, true);
   assert.match(mobile.window.navigator.userAgent, /Mobile/u);
   assert.equal(mobile.window.innerWidth, 390);
-  assert.equal(mobile.window.document.querySelectorAll('script[src]').length, 7);
+  assert.equal(mobile.window.document.querySelectorAll('script[src]').length, 8);
   mobile.window.close();
 
   const promo = browser('https://shop.example.com/phone/?mt_promo=11111111-1111-4111-8111-111111111111', response.text);

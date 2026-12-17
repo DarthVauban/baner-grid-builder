@@ -1,0 +1,100 @@
+import { resolve } from 'node:path';
+import { test, expect, devices } from '@playwright/test';
+import { loaderScript } from '../../src/modules/applications/public.routes.js';
+import { horoshopWidgetEmbedPath, horoshopWidgetLoaderScript } from '../../src/modules/horoshop-widgets/widget.service.js';
+import { informationPagesEmbedPath, informationPagesEmbedScript } from '../../src/modules/information-pages/information-page.embed.js';
+import { informationPageFrameScript } from '../../src/modules/information-pages/information-page.frame.js';
+import { informationPageHtml } from '../../src/modules/information-pages/information-page.html.js';
+
+const storefront = 'https://information-store.test';
+const workspace = 'https://information-workspace.test';
+const base = `${workspace}/api/public/information-pages`;
+const forms = `${workspace}/api/public/application-forms`;
+const publicId = '6327e239-a7c3-4d96-bb02-f46f85531198';
+const formPublicId = '4667d6ca-9dbc-44ec-ade7-4396bb5a6307';
+const cors = { 'access-control-allow-origin': storefront, 'access-control-allow-headers': 'Content-Type' };
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'Мобільний Хорошоп' : 'Десктопний Хорошоп', () => {
+    const device = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
+    test.use({ viewport: device.viewport, userAgent: device.userAgent, isMobile: mobile, hasTouch: mobile });
+
+    test('embeds repair in the text container and opens the application in the storefront viewport', async ({ page }) => {
+      await page.route(`${storefront}/**`, (route) => {
+        expect(/Android|Mobile/u.test(route.request().headers()['user-agent'])).toBe(mobile);
+        // The desktop page has its own text container. The equivalent mobile page has no description yet.
+        const body = mobile
+          ? '<main class="main"><section class="blog wrapper"><div class="blog__inner"><h1>Сервіс магазину</h1></div></section></main>'
+          : '<div class="layout"><aside class="layout-aside">Меню магазину</aside><div class="layout-main"><div class="layout-main-inner"><section class="page"><nav class="breadcrumbs">Головна</nav><h1>Сервіс магазину</h1><div class="page-content"><div class="article-text text"><p>Опис магазину</p></div></div></section></div></div></div>';
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>body{margin:0}.blog__inner{margin:0 16px}.layout{display:flex}.layout-aside{flex:0 0 220px}.layout-main{min-width:0;flex:1}.layout-main-inner{padding:0 20px}</style>
+          <script async src="${workspace}${horoshopWidgetEmbedPath}"></script>${body}` });
+      });
+      await page.route(workspace + horoshopWidgetEmbedPath, (route) => route.fulfill({
+        contentType: 'application/javascript', body: horoshopWidgetLoaderScript({
+          storeDomain: new URL(storefront).hostname,
+          widgets: [{ id: 'information-pages', path: informationPagesEmbedPath }]
+        }, workspace)
+      }));
+      await page.route(workspace + informationPagesEmbedPath, (route) => route.fulfill({ contentType: 'application/javascript', body: informationPagesEmbedScript() }));
+      await page.route(`${base}/placement?**`, (route) => route.fulfill({ headers: cors, json: { data:
+        new URL(route.request().url()).searchParams.get('pathname') === '/remont/'
+          ? { publicId, name: 'Ремонт смартфонів', formPublicId, storeOrigins: [storefront] }
+          : null
+      } }));
+      await page.route(`${base}/${publicId}/frame?**`, (route) => route.fulfill({
+        contentType: 'text/html; charset=utf-8', headers: { 'content-security-policy': `frame-ancestors ${storefront}` },
+        body: informationPageHtml({ content: { template: 'repair', name: 'Ремонт смартфонів' }, publicId, parentOrigin: storefront, acceptsApplications: true })
+      }));
+      await page.route(`${base}/frame.js`, (route) => route.fulfill({ contentType: 'application/javascript', body: informationPageFrameScript() }));
+      await page.route(`${base}/assets/*`, (route) => route.fulfill({
+        path: resolve('src/modules/information-pages/assets', new URL(route.request().url()).pathname.split('/').at(-1)!)
+      }));
+      await page.route(`${forms}/loader.js`, (route) => route.fulfill({ contentType: 'application/javascript', body: loaderScript() }));
+      await page.route(`${forms}/${formPublicId}`, (route) => route.fulfill({ headers: cors, json: { data: {
+        title: 'Заявка на ремонт смартфона', buttonText: 'Надіслати', fields: [
+          { type: 'select', key: 'service', label: 'Послуга', options: [{ value: 'diagnostics', label: 'Діагностика' }, { value: 'screen', label: 'Екран і скло' }] }
+        ]
+      } } }));
+      await page.route(`${forms}/${formPublicId}/applications`, (route) => {
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+        expect(route.request().postDataJSON()).toMatchObject({ values: { service: 'diagnostics' }, context: { sourceUrl: `${storefront}/remont/` } });
+        return route.fulfill({ status: 201, headers: cors, json: { data: { number: '12345' } } });
+      });
+
+      const unmatched = page.waitForResponse((response) => response.url().startsWith(`${base}/placement?`));
+      await page.goto(`${storefront}/other/`);
+      await unmatched;
+      await expect(page.locator('iframe')).toHaveCount(0);
+      await page.goto(`${storefront}/remont/?utm_source=test`);
+      const host = page.locator(mobile ? '.blog__inner > .text' : '.page-content > .article-text');
+      const iframe = host.locator('iframe[data-mt-information-page]');
+      const frame = host.frameLocator('iframe');
+      await expect(iframe).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Сервіс магазину' })).toBeVisible();
+      await expect(frame.getByRole('heading', { level: 1 })).toContainText('Ремонт смартфонів');
+      await expect(frame.locator('header, .breadcrumbs')).toHaveCount(0);
+      expect((await iframe.boundingBox())?.width).toEqual((await host.boundingBox())?.width);
+      await expect.poll(() => frame.locator('html').evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+      if (!mobile) {
+        await expect(page.getByText('Меню магазину')).toBeVisible();
+        await expect(host.getByText('Опис магазину')).toBeVisible();
+        await frame.locator('.service-choice').filter({ hasText: 'Діагностика' }).click();
+      } else {
+        await frame.locator('.service-select select').selectOption('diagnostics');
+      }
+      await frame.locator('.question summary').nth(1).click();
+      await expect(frame.locator('.question[open]')).toHaveCount(1);
+      await expect.poll(async () => {
+        const content = await frame.locator('main').boundingBox();
+        const bounds = await iframe.boundingBox();
+        return Math.abs((content?.height ?? 0) - (bounds?.height ?? -100));
+      }).toBeLessThanOrEqual(1);
+      await frame.getByRole('link', { name: 'Запитати про ремонт' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('combobox')).toHaveValue('diagnostics');
+      await dialog.getByRole('button', { name: 'Надіслати' }).click();
+      await expect(dialog.getByText('12345', { exact: true })).toBeVisible();
+    });
+  });
+}

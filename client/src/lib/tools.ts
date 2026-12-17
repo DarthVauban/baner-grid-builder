@@ -48,6 +48,14 @@ export const toolCategories: ToolCategoryDefinition[] = [
 
 export const tools: ToolDefinition[] = [
   {
+    id: 'information_pages',
+    name: 'Інформаційні сторінки',
+    description: 'Сторінки для Хорошопа з формами заявок робочого простору.',
+    path: '/tools/information-pages',
+    icon: 'productPage',
+    category: 'horoshop_widgets'
+  },
+  {
     id: 'trade_in_calculator',
     name: 'Калькулятор Trade-in',
     description: 'Оцінка iPhone, вибір товарів і заявки на обмін. Код вставки для окремої сторінки Хорошопа.',

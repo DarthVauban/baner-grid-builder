@@ -32,12 +32,13 @@ describe('HoroshopWidgetsPage', () => {
   it('shows one copyable global script and only storefront widget tools', async () => {
     renderPage([
       'popup_banners', 'horoshop_title_labels', 'horoshop_cart_theme', 'horoshop_catalog_menu',
-      'horoshop_checkout_telegram', 'online_support', 'form_builder', 'product_selection'
+      'horoshop_checkout_telegram', 'online_support', 'form_builder', 'product_selection', 'information_pages'
     ]);
 
     const code = await screen.findByText((value) => value.includes('/api/public/horoshop-widgets/embed.js'));
     expect(code).toHaveTextContent(`<script async src="${window.location.origin}/api/public/horoshop-widgets/embed.js"></script>`);
-    expect(screen.getByText('8 у переліку')).toBeInTheDocument();
+    expect(screen.getByText('9 у переліку')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Інформаційні сторінки/u })).toHaveAttribute('href', '/tools/information-pages');
     expect(screen.getByRole('link', { name: /Кнопки форм/u })).toHaveAttribute('href', '/tools/form-buttons');
     expect(screen.getByRole('link', { name: /Telegram після замовлення/u })).toHaveAttribute('href', '/tools/horoshop-checkout-telegram');
     expect(screen.getByRole('link', { name: /Промооформлення добірок/u })).toHaveAttribute('href', '/tools/product-selection');

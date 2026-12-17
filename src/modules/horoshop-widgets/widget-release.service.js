@@ -12,6 +12,7 @@ import { checkoutTelegramEmbedScript } from '../horoshop-checkout-telegram/check
 import { loadPublishedCheckoutTelegram } from '../horoshop-checkout-telegram/checkout-telegram.service.js';
 import { titleLabelsEmbedScript } from '../horoshop-title-labels/title-labels.embed.js';
 import { loadPublishedTitleLabels } from '../horoshop-title-labels/title-labels.service.js';
+import { informationPagesEmbedScript } from '../information-pages/information-page.embed.js';
 import { popupEmbedScript } from '../popup-banners/popup-banner.service.js';
 import { zeroRuntimeScript } from '../popup-banners/zero-block/assets.js';
 import { productPromoLoaderScript } from '../product-selections/product-selection.embed.js';
@@ -67,6 +68,8 @@ async function renderWidget(widget, origin, db, saveAsset) {
       return productPromoLoaderScript(origin);
     case 'trade-in-calculator':
       return tradeInStorefrontEmbedScript();
+    case 'information-pages':
+      return informationPagesEmbedScript();
     case 'utm-qr':
       return utmQrEmbedScript();
     case 'site-themes':
