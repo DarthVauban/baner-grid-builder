@@ -44,13 +44,15 @@ const device = {
   rateId: 'iphone-14-pro-128', model: 'iPhone 14 Pro', storageGb: 128, condition: 'ideal', sim: 'physical',
   amount: 1800000, colorId: 'space-black', color: 'Space Black'
 };
-const deviceSelection = { rateId: device.rateId, condition: device.condition, sim: device.sim, colorId: device.colorId };
+const deviceSelection = { rateId: device.rateId, condition: device.condition, sim: device.sim, colorId: device.colorId, action: 'exchange' };
 const pinnedPhoto = '/media/catalog/library/pinned-iphone.webp';
 const deviceRate = { id: device.rateId, model: device.model, storageGb: 128, prices: { physical: 1800000, esim: 1650000, defects: 1550000 }, imageUrl: '' };
 const otherRates = [
   ...Array.from({ length: 14 }, (_, index) => `iPhone ${index + 4}`),
   'iPhone Duo', 'iPhone 17e', 'iPhone Air', 'iPhone SE (2022)'
 ].map((model, index) => ({ ...deviceRate, id: `iphone-model-${index}-128`, model }));
+const secondRate = otherRates.find(({ model }) => model === 'iPhone 13')!;
+const secondSelection = { rateId: secondRate.id, condition: 'defects', sim: 'esim', action: 'sale' };
 const store = { id: 'store', name: 'Mobile Trend', city: 'Київ', address: 'вул. Прикладна, 5', hoursText: '10:00–19:00' };
 
 for (const mobile of [false, true]) {
@@ -58,7 +60,7 @@ for (const mobile of [false, true]) {
     const deviceSettings = devices[mobile ? 'Pixel 7' : 'Desktop Chrome'];
     test.use({ viewport: deviceSettings.viewport, userAgent: deviceSettings.userAgent, isMobile: mobile, hasTouch: mobile });
 
-    test('mounts through the shared script and submits an exchange and a sale of one selected phone', async ({ page }) => {
+    test('mounts through the shared script and submits exchange and mixed applications', async ({ page }) => {
       let showModelListPhotos = true;
       const expectedSnippet = `<div data-mt-trade-in-calculator="${publicId}"></div>`;
       const sharedScript = workspace + horoshopWidgetEmbedPath;
@@ -130,28 +132,28 @@ for (const mobile of [false, true]) {
         stores: [store], storeUrl: storefront, catalogReady: true
       } } }));
       await page.route(api + '/accessories/smartphone', (route) => route.fulfill({ json: { data: accessories } }));
+      const purchase = [{ productId: offer.productId, offerId: offer.id, quantity: 1, forProductId: null }];
       await page.route(api + '/quote', (route) => {
         const selection = route.request().postDataJSON();
-        const sale = selection.mode === 'sale';
-        expect(selection.devices).toEqual([deviceSelection]);
-        expect(selection.items).toEqual(sale ? [] : [
-          { productId: offer.productId, offerId: offer.id, quantity: 1, forProductId: null }
-        ]);
+        const mixed = selection.devices.length === 2;
+        expect(selection.devices).toEqual(mixed ? [deviceSelection, secondSelection] : [deviceSelection]);
+        expect(selection.items).toEqual(purchase);
+        const exchanged = { ...device, action: 'exchange' };
+        const sold = { ...secondSelection, model: secondRate.model, storageGb: 128, amount: secondRate.prices.defects };
         return route.fulfill({ json: { data: {
-          mode: selection.mode, devices: [device], items: sale ? [] : [{ offer, quantity: 1, forProductId: null }],
-          deviceTotal: 1800000, itemTotal: sale ? 0 : 2299900, due: sale ? 0 : 499900, remaining: 0,
-          payout: sale ? 1800000 : 0, token: sale ? 'sale-reviewed' : 'reviewed'
+          mode: mixed ? 'mixed' : 'exchange', devices: mixed ? [exchanged, sold] : [exchanged],
+          items: [{ offer, quantity: 1, forProductId: null }], deviceTotal: mixed ? 3350000 : 1800000,
+          exchangeTotal: 1800000, itemTotal: 2299900, due: 499900, remaining: 0,
+          payout: mixed ? sold.amount : 0, token: mixed ? 'mixed-reviewed' : 'reviewed'
         } } });
       });
       await page.route(api + '/applications', async (route) => {
         const input = route.request().postDataJSON();
-        const sale = input.mode === 'sale';
-        expect(input).toMatchObject({ storeId: 'store', quoteToken: sale ? 'sale-reviewed' : 'reviewed', name: 'Олена' });
-        if (sale) {
-          expect(input.items).toEqual([]);
-          expect(input.devices).toEqual([deviceSelection]);
-        }
-        await route.fulfill({ status: 201, json: { data: { id: 'application', number: sale ? '10429' : '10428' } } });
+        const mixed = input.quoteToken === 'mixed-reviewed';
+        expect(input).toMatchObject({ storeId: 'store', quoteToken: mixed ? 'mixed-reviewed' : 'reviewed', name: 'Олена' });
+        expect(input.items).toEqual(purchase);
+        expect(input.devices).toEqual(mixed ? [deviceSelection, secondSelection] : [deviceSelection]);
+        await route.fulfill({ status: 201, json: { data: { id: 'application', number: mixed ? '10429' : '10428' } } });
       });
 
       await page.goto(storefront + '/trade-in');
@@ -181,18 +183,23 @@ for (const mobile of [false, true]) {
       const root = frame.locator('#trade-in-calculator-root');
       const sidebar = frame.getByRole('complementary', { name: 'Ваш обмін' });
       const work = root.locator('.tic-work');
+      const firstActions = work.getByRole('group', { name: /Дія для iPhone 14 Pro ·/ });
+      const exchangeFirst = firstActions.getByRole('radio', { name: 'Обміняти' });
       const amount = sidebar.locator('.tic-summary__amount strong');
       const steps = frame.getByRole('list', { name: 'Кроки обміну' });
       const pageSize = mobile ? 10 : 20;
       async function expectExchangeLayout(title: string) {
         await expect(work.getByRole('heading', { name: title, exact: true })).toBeVisible();
         await expect(sidebar).toBeVisible();
-        const [summaryBox, workBox] = await Promise.all([sidebar.boundingBox(), work.boundingBox()]);
+        await expect.poll(async () => {
+          const [summaryBox, workBox] = await Promise.all([sidebar.boundingBox(), work.boundingBox()]);
+          if (!summaryBox || !workBox) return 0;
+          return mobile ? workBox.y - (summaryBox.y + summaryBox.height)
+            : summaryBox.x - (workBox.x + workBox.width);
+        }).toBeGreaterThan(0);
         if (mobile) {
-          expect(summaryBox!.y + summaryBox!.height).toBeLessThan(workBox!.y);
+          const [summaryBox, workBox] = await Promise.all([sidebar.boundingBox(), work.boundingBox()]);
           expect(summaryBox!.width).toBeCloseTo(workBox!.width, 0);
-        } else {
-          expect(workBox!.x + workBox!.width).toBeLessThan(summaryBox!.x);
         }
       }
 
@@ -269,6 +276,7 @@ for (const mobile of [false, true]) {
       await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
       await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await expectExchangeLayout('Ваші iPhone оцінено');
+      await exchangeFirst.check();
       const addTradeInPhone = sidebar.getByRole('button', { name: 'Здати ще один телефон' });
       await expect(addTradeInPhone).toBeVisible();
       if (mobile) await expect(sidebar.getByRole('button', { name: 'Деталі' })).toHaveAttribute('aria-expanded', 'false');
@@ -460,7 +468,10 @@ for (const mobile of [false, true]) {
       await frame.getByRole('radio', { name: 'Ідеальний стан' }).check();
       await frame.getByRole('radio', { name: 'Є фізична SIM (з eSIM або без)' }).check();
       await work.getByRole('button', { name: 'Далі', exact: true }).click();
-      await work.getByRole('button', { name: 'Додати iPhone' }).click();
+      await exchangeFirst.check();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
+      await expectExchangeLayout('Оберіть смартфон');
+      await addTradeInPhone.click();
       await modelField.click();
       await modelSearch.fill('iPhone 13');
       await frame.getByRole('option', { name: 'iPhone 13', exact: true }).click();
@@ -471,21 +482,24 @@ for (const mobile of [false, true]) {
       await frame.getByRole('radio', { name: 'Лише eSIM' }).check();
       await work.getByRole('button', { name: 'Далі', exact: true }).click();
 
-      await frame.getByRole('radio', { name: /Продати як б\/в/ }).check();
-      const firstPhone = work.getByRole('checkbox', { name: /iPhone 14 Pro/ });
-      const secondPhone = work.getByRole('checkbox', { name: /iPhone 13/ });
-      await expect(firstPhone).not.toBeChecked();
-      await expect(secondPhone).not.toBeChecked();
+      const sellSecond = work.getByRole('group', { name: /Дія для iPhone 13 ·/ }).getByRole('radio', { name: /Продати як б\/в/ });
+      await expect(exchangeFirst).toBeChecked();
+      await expect(sellSecond).not.toBeChecked();
       await expect(work.getByRole('button', { name: 'Далі', exact: true })).toBeDisabled();
-      await firstPhone.check();
+      await sellSecond.check();
+      await expect(exchangeFirst).toBeChecked();
       await work.getByRole('button', { name: 'Далі', exact: true }).click();
-      await expect(work.getByRole('heading', { name: 'Перевірте заявку на викуп' })).toBeVisible();
-      await expect(work.getByRole('heading', { name: 'Здаєте 1 iPhone' })).toBeVisible();
-      await expect(work.getByText(/iPhone 13/)).toHaveCount(0);
-      const buyback = frame.getByRole('complementary', { name: 'Ваш викуп' });
-      await expect(buyback.getByText('Попередня сума викупу')).toBeVisible();
-      await expect(buyback.locator('.tic-summary__amount strong')).toHaveText(/18\s000 ₴/);
-      await buyback.getByRole('button', { name: 'Далі', exact: true }).click();
+      await expect(work.getByText(/Доступно для зарахування 18\s000 ₴/)).toBeVisible();
+      await black.click();
+      await smaller.click();
+      await addButton.click();
+      await work.getByRole('button', { name: 'Далі', exact: true }).click();
+      await expect(work.getByRole('heading', { name: 'Перевірте обмін і викуп' })).toBeVisible();
+      await expect(work.getByRole('region', { name: 'В обмін', exact: true }).getByText(/iPhone 14 Pro/)).toBeVisible();
+      await expect(work.getByRole('region', { name: 'На викуп', exact: true }).getByText(/iPhone 13/)).toBeVisible();
+      const mixedSummary = frame.getByRole('complementary', { name: 'Ваш обмін і викуп' });
+      await expect(mixedSummary.locator('.tic-summary__amount strong')).toHaveText([/4\s999 ₴/, /15\s500 ₴/]);
+      await mixedSummary.getByRole('button', { name: 'Далі', exact: true }).click();
       await submitApplication('10429');
       await expect(work.getByText('Попередня сума викупу')).toBeVisible();
     });

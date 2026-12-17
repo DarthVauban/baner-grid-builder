@@ -283,6 +283,61 @@ test('shares published calculator placements and the last configured header addr
   await client.get(`/api/public/trade-in-calculators/${widget.publicId}/header.js`).expect(204);
 });
 
+test('quotes one mixed application with separate exchange credit and payout', async () => {
+  const client = request(app);
+  const admin = request.agent(app);
+  await admin.post('/api/auth/login').send({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }).expect(200);
+  const widget = (await admin.post(adminBase).send({ name: 'Обмін і викуп' }).expect(201)).body.data;
+  await admin.put(`${adminBase}/${widget.id}`).send({ revision: widget.revision, published: true }).expect(200);
+  const base = `/api/public/trade-in-calculators/${widget.publicId}`;
+  const selection = {
+    devices: [
+      { rateId: 'iphone-14-pro-128', condition: 'ideal', sim: 'physical', action: 'exchange' },
+      { rateId: 'iphone-13-128', condition: 'defects', sim: 'esim', action: 'sale' }
+    ],
+    items: [
+      { productId: parent, offerId: phone, quantity: 1 },
+      { productId: accessory, offerId: accessory, quantity: 1, forProductId: parent }
+    ]
+  };
+  await client.post(`${base}/quote`).send({ ...selection, items: [] }).expect(422);
+  await client.post(`${base}/quote`).send({
+    ...selection, devices: [selection.devices[0], { ...selection.devices[1], action: undefined }]
+  }).expect(422);
+  await client.post(`${base}/quote`).send({
+    ...selection, devices: selection.devices.map((device) => ({ ...device, action: 'sale' }))
+  }).expect(422);
+
+  const quote = (await client.post(`${base}/quote`).send(selection).expect(200)).body.data;
+  assert.equal(quote.mode, 'mixed');
+  assert.deepEqual(quote.devices.map(({ action }) => action), ['exchange', 'sale']);
+  assert.equal(quote.deviceTotal, 2750000);
+  assert.equal(quote.exchangeTotal, 1800000);
+  assert.equal(quote.payout, 950000);
+  assert.equal(quote.itemTotal, 2669940);
+  assert.equal(quote.due, 869940);
+  assert.equal(quote.remaining, 0);
+
+  const input = { ...selection, quoteToken: quote.token, storeId: store, name: 'Олена', phone: '0501112233',
+    idempotencyKey: 'ed64a50f-92c1-4ab4-b18b-c41766cd2580' };
+  const swapped = selection.devices.map((device) => ({ ...device, action: device.action === 'sale' ? 'exchange' : 'sale' }));
+  const stale = await client.post(`${base}/applications`).send({ ...input, devices: swapped }).expect(409);
+  assert.equal(stale.body.error.code, 'TRADE_IN_QUOTE_CHANGED');
+  const created = (await client.post(`${base}/applications`).send(input).expect(201)).body.data;
+  const retry = (await client.post(`${base}/applications`).send(input).expect(200)).body.data;
+  assert.equal(retry.number, created.number);
+  const application = (await admin.get(`/api/applications/${created.id}`).expect(200)).body.data;
+  const values = new Map(application.values.map((field) => [field.key, field]));
+  assert.equal(values.get('trade_in_mode').optionLabel, 'Обмін і викуп iPhone');
+  assert.equal(values.get('trade_in_phone_action_1').value, 'exchange');
+  assert.equal(values.get('trade_in_phone_action_2').value, 'sale');
+  assert.match(values.get('trade_in_phone_1').value, /^iPhone 14 Pro ·/u);
+  assert.match(values.get('trade_in_phone_2').value, /^iPhone 13 ·/u);
+  assert.match(values.get('trade_in_value').value, /18\s000/u);
+  assert.match(values.get('trade_in_payout').value, /9\s500/u);
+  assert.match(values.get('trade_in_surcharge').value, /8\s699,4/u);
+});
+
 test('calculator uses the workbook rates, imported modifications and accessories to create a single workspace application', async () => {
   const client = request(app);
   const admin = request.agent(app);

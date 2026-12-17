@@ -7,7 +7,7 @@ import { parseInput } from '../../lib/validation.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
 import { createMediaAsset } from '../media/media.service.js';
-import { accessoryOptions, calculatorData, calculatorQuote, submitCalculatorApplication } from './calculator.service.js';
+import { accessoryOptions, calculatorData, calculatorDeviceActions, calculatorQuote, submitCalculatorApplication } from './calculator.service.js';
 import { intakeForEditor, intakeInput, searchIntakePhotos } from './intake.js';
 import { pool } from '../../db/pool.js';
 import { tradeInCalculatorEmbed } from './widget.embed.js';
@@ -23,19 +23,27 @@ const itemSchema = z.object({
   quantity: z.number().int().min(1).max(10),
   forProductId: z.uuid().nullable().optional()
 });
+const deviceAction = z.enum(['exchange', 'sale']);
 const selectionFields = {
-  mode: z.enum(['exchange', 'sale']).default('exchange'),
+  mode: deviceAction.optional(),
   devices: z.array(z.object({
     rateId: z.string().trim().min(1).max(80),
     condition: z.enum(['ideal', 'defects']),
     sim: z.enum(['physical', 'esim']),
-    colorId: z.string().trim().min(1).max(80).optional()
+    colorId: z.string().trim().min(1).max(80).optional(),
+    action: deviceAction.optional()
   })).min(1).max(10),
   items: z.array(itemSchema).max(30)
 };
 
-function validCart({ mode, items }, context) {
-  if (mode === 'sale') {
+function validCart(selection, context) {
+  const { devices, items, mode } = selection;
+  if (devices.some(({ action }) => action !== undefined)
+    && devices.some(({ action }) => !action || (mode && action !== mode))) {
+    context.addIssue({ code: 'custom', path: ['devices'], message: 'Оберіть дію для кожного iPhone.' });
+    return;
+  }
+  if (!calculatorDeviceActions(selection).includes('exchange')) {
     if (items.length) context.addIssue({ code: 'custom', path: ['items'], message: 'Заявка на викуп містить лише телефони, які ви продаєте.' });
     return;
   }
