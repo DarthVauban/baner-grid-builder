@@ -13,8 +13,18 @@ export const tradeInHeaderStyles = `
   outline: 2px solid #000000; outline-offset: 2px;
 }
 .mt-trade-in-header-button__icon { font-family: system-ui, sans-serif; font-size: 18px; }
-.header__top .site-menu__link.mt-trade-in-header-nav {
-  color: #fbdd13; font-weight: 700; text-decoration: underline; text-underline-offset: 3px;
+.header__top .site-menu__link.mt-trade-in-header-nav,
+#menu .main-nav__link.mt-trade-in-header-nav { text-decoration: none; }
+.mt-trade-in-header-nav__badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+  border-radius: 999px; background: #fbdd13; color: #000000;
+  box-shadow: inset 0 0 0 1px #fbdd13;
+  font-weight: 700; line-height: 1.15; white-space: nowrap; vertical-align: middle;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.mt-trade-in-header-nav__icon { font-family: system-ui, sans-serif; font-size: 1.1em; line-height: 1; }
+.mt-trade-in-header-nav:hover .mt-trade-in-header-nav__badge {
+  background: #000000; color: #fbdd13;
 }
 .header__top .site-menu__link.mt-trade-in-header-nav:focus-visible {
   outline: 2px solid #fbdd13; outline-offset: 2px;
@@ -32,14 +42,11 @@ export const tradeInHeaderStyles = `
   background: #000000; color: #fbdd13;
 }
 #header .mt-trade-in-header-button__label { display: none; }
-#menu .main-nav__link.mt-trade-in-header-nav {
-  color: #000000; font-weight: 700; box-shadow: inset 4px 0 #fbdd13;
-}
 @media (max-width: 1100px) {
   .mt-trade-in-header-button__label { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mt-trade-in-header-button { transition: none; }
+  .mt-trade-in-header-button, .mt-trade-in-header-nav__badge { transition: none; }
 }
 `;
 
@@ -47,19 +54,23 @@ export function installTradeInHeader({ document, location }, destination, css) {
   const url = new URL(destination, location.origin);
   if (!['https:', 'http:'].includes(url.protocol)) return;
 
+  function exchangeIcon(className) {
+    const icon = document.createElement('span');
+    icon.className = className;
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '⇄';
+    return icon;
+  }
+
   function searchButton() {
     const link = document.createElement('a');
     link.className = 'mt-trade-in-header-button';
     link.href = url.href;
     link.setAttribute('aria-label', 'Trade-in');
-    const icon = document.createElement('span');
-    icon.className = 'mt-trade-in-header-button__icon';
-    icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = '⇄';
     const label = document.createElement('span');
     label.className = 'mt-trade-in-header-button__label';
     label.textContent = 'Trade-in';
-    link.append(icon, label);
+    link.append(exchangeIcon('mt-trade-in-header-button__icon'), label);
     return link;
   }
 
@@ -67,19 +78,22 @@ export function installTradeInHeader({ document, location }, destination, css) {
     if (!menu) return;
     let link = Array.from(menu.querySelectorAll('a.' + linkClass)).find((anchor) =>
       anchor.classList.contains('mt-trade-in-header-nav')
-      || /^(?:trade[\s\p{Pd}]*in|трейд[\s\p{Pd}]*ін)$/iu.test(anchor.textContent.trim())
+      || /^(?:trade[\s\p{Pd}]*in|трейд[\s\p{Pd}]*[іи]н)$/iu.test(anchor.textContent.trim())
     );
+    const item = link?.closest('.' + itemClass) || document.createElement(itemTag);
+    item.classList.add(itemClass);
     if (!link) {
-      const item = document.createElement(itemTag);
-      item.className = itemClass;
       link = document.createElement('a');
       link.className = linkClass;
-      item.append(link);
-      menu.prepend(item);
     }
     link.classList.add('mt-trade-in-header-nav');
     link.href = url.href;
-    link.textContent = 'Trade-in';
+    const badge = document.createElement('span');
+    badge.className = 'mt-trade-in-header-nav__badge';
+    badge.append(exchangeIcon('mt-trade-in-header-nav__icon'), 'Trade-in');
+    link.replaceChildren(badge);
+    if (!item.contains(link)) item.append(link);
+    if (menu.firstElementChild !== item) menu.prepend(item);
   }
 
   function mount() {
