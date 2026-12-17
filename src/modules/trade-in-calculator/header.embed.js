@@ -12,7 +12,23 @@ export const tradeInHeaderStyles = `
 .mt-trade-in-header-button:focus-visible {
   outline: 2px solid #000000; outline-offset: 2px;
 }
-.mt-trade-in-header-button__icon { font-family: system-ui, sans-serif; font-size: 18px; }
+.mt-trade-in-header-button__icon, .mt-trade-in-header-nav__icon {
+  display: inline-grid; flex: none; place-items: center;
+}
+.mt-trade-in-header-arrows { position: relative; display: block; width: 14px; height: 14px; }
+.mt-trade-in-header-arrows::before, .mt-trade-in-header-arrows::after {
+  content: ""; position: absolute; inset-inline: 0; height: 42%; background: currentColor;
+  clip-path: polygon(0 39%, 70% 39%, 52% 13%, 64% 0, 100% 50%, 64% 100%, 52% 87%, 70% 61%, 0 61%);
+}
+.mt-trade-in-header-arrows::before { top: 3%; }
+.mt-trade-in-header-arrows::after { bottom: 3%; transform: rotate(180deg); }
+.mt-trade-in-header-nav__icon .mt-trade-in-header-arrows { width: 11px; height: 11px; }
+.mt-trade-in-header-button__label, .mt-trade-in-header-nav__label {
+  display: block; line-height: 1; text-box: trim-both cap alphabetic;
+}
+@supports not (text-box: trim-both cap alphabetic) {
+  .mt-trade-in-header-button__label, .mt-trade-in-header-nav__label { transform: translateY(1px); }
+}
 :is(.header__top, #menu) :is(.mt-trade-in-header-nav-item, .mt-trade-in-header-nav) {
   /* Horoshop can dim the current page's menu item or its link. */
   opacity: 1 !important;
@@ -20,13 +36,13 @@ export const tradeInHeaderStyles = `
 .header__top .site-menu__link.mt-trade-in-header-nav,
 #menu .main-nav__link.mt-trade-in-header-nav { text-decoration: none; }
 .mt-trade-in-header-nav__badge {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  box-sizing: border-box; min-height: 18px; padding: 2px 8px;
   border-radius: 999px; background: #fbdd13; color: #000000;
   box-shadow: inset 0 0 0 1px #fbdd13;
-  font-weight: 700; line-height: 1.15; white-space: nowrap; vertical-align: middle;
+  font-weight: 700; white-space: nowrap; vertical-align: middle;
   transition: background-color 160ms ease, color 160ms ease;
 }
-.mt-trade-in-header-nav__icon { font-family: system-ui, sans-serif; font-size: 1.1em; line-height: 1; }
 .mt-trade-in-header-nav:hover .mt-trade-in-header-nav__badge {
   background: #000000; color: #fbdd13;
 }
@@ -62,7 +78,9 @@ export function installTradeInHeader({ document, location }, destination, css) {
     const icon = document.createElement('span');
     icon.className = className;
     icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = '⇄';
+    const arrows = document.createElement('span');
+    arrows.className = 'mt-trade-in-header-arrows';
+    icon.append(arrows);
     return icon;
   }
 
@@ -94,7 +112,10 @@ export function installTradeInHeader({ document, location }, destination, css) {
     link.href = url.href;
     const badge = document.createElement('span');
     badge.className = 'mt-trade-in-header-nav__badge';
-    badge.append(exchangeIcon('mt-trade-in-header-nav__icon'), 'Trade-in');
+    const label = document.createElement('span');
+    label.className = 'mt-trade-in-header-nav__label';
+    label.textContent = 'Trade-in';
+    badge.append(exchangeIcon('mt-trade-in-header-nav__icon'), label);
     link.replaceChildren(badge);
     if (!item.contains(link)) item.append(link);
     if (menu.firstElementChild !== item) menu.prepend(item);
