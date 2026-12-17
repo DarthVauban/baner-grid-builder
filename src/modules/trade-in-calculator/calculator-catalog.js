@@ -164,15 +164,18 @@ const visibleProductsScope = `
   FROM search_horoshop_products AS product
   WHERE product.connection_id = $1 AND product.generation = $2 AND product.active = TRUE AND product.visible = TRUE`;
 
-const productsSql = `
-  SELECT product.id AS product_id, product.external_id AS product_external_id, product.sku AS product_sku,
-         product.titles AS product_titles, product.price AS product_price, product.old_price AS product_old_price,
+const phoneClassificationColumns = 'product.id AS product_id, product.titles AS product_titles, product.category_external_id';
+const productOfferColumns = `
+         ${phoneClassificationColumns}, product.external_id AS product_external_id, product.sku AS product_sku,
+         product.price AS product_price, product.old_price AS product_old_price,
          product.currency AS product_currency, product.availability AS product_availability,
          product.visible AS product_visible, product.primary_image_url, product.canonical_url,
-         product.category_external_id, product.brand, product.popularity, product.horoshop_created_at,
+         product.brand, product.popularity, product.horoshop_created_at,
          product.characteristics AS product_characteristics, product.source_data -> 'color' AS product_color,
          product.source_data -> 'color_hex' AS product_color_hex,
-         product.condition_label, product.source_data -> 'accessories' AS imported_accessories,
+         product.condition_label`;
+const productsSql = `
+  SELECT ${productOfferColumns}, product.source_data -> 'accessories' AS imported_accessories,
          product.source_data -> 'parent' AS imported_parent, product.source_data -> 'alt_parent' AS imported_alt_parents
   ${visibleProductsScope}`;
 
@@ -290,12 +293,16 @@ export async function calculatorPhotoProducts(db, connection, categories, pinned
 }
 
 export async function calculatorProducts(db, connection, categories, ids = null, searchTerms = []) {
-  if (ids?.length === 0) return [];
   const params = connectionParameters(connection);
+  if (!ids && !searchTerms.length) {
+    const { rows } = await db.query(`SELECT ${phoneClassificationColumns} ${visibleProductsScope}`, params);
+    ids = rows.filter((row) => isTradeInPhone(row, categories)).map(({ product_id }) => product_id);
+  }
+  if (ids?.length === 0) return [];
   const clauses = ids ? [matchesAny('product.id', ids, params)] : [];
   for (const word of searchTerms) addCatalogSearch(clauses, (value) => `$${params.push(value)}`, word);
   const where = clauses.length ? ` AND ${clauses.join(' AND ')}` : '';
-  const { rows } = await db.query(productsSql + where + ' ORDER BY product.id', params);
+  const { rows } = await db.query(`SELECT ${productOfferColumns} ${visibleProductsScope}${where} ORDER BY product.id`, params);
   const phones = rows.filter((row) => isTradeInPhone(row, categories));
   return productOffers(db, connection, categories, phones);
 }

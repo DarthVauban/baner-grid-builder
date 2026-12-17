@@ -228,7 +228,7 @@ function CalculatorFlow({ data, widgetId, preview, embedded, onStepChange }: Cal
 
   const catalog = useQuery({
     queryKey: ['trade-in-calculator-catalog', widgetId, preview], queryFn: ({ signal }) => api.catalog(signal),
-    enabled: hasExchange, retry: false, staleTime: 60_000
+    enabled: reachedStage >= stageFor.condition, retry: false, staleTime: 60_000
   });
   const stores = useQuery({
     queryKey: ['trade-in-calculator-stores', widgetId, preview], queryFn: ({ signal }) => api.stores(signal),

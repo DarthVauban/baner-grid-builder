@@ -310,6 +310,7 @@ for (const mobile of [false, true]) {
       await expect(amount).toHaveText(/до 18\s000 ₴/);
       await work.getByRole('button', { name: 'Далі', exact: true }).click();
       await expectExchangeLayout('У якому стані iPhone?');
+      await expect.poll(() => catalogRequests).toBe(1);
       await frame.getByRole('button', { name: 'Назад', exact: true }).click();
       await expect(preview).toBeVisible();
       await work.getByRole('button', { name: 'Далі', exact: true }).click();

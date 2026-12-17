@@ -130,7 +130,12 @@ test('calculator saves intake models, color assignments, prices and a photo from
   for (const response of [await client.get(`${base}/intake`).expect(200), await admin.get(`${previewBase}/intake`).expect(200)]) {
     assert.deepEqual(response.body.data, intakeData);
   }
-  assert.deepEqual((await client.get(`${base}/catalog`).expect(200)).body.data, { products, catalogReady });
+  const catalogResponse = await client.get(`${base}/catalog`).set('Accept-Encoding', 'identity').expect(200);
+  assert.deepEqual(catalogResponse.body.data, { products, catalogReady });
+  assert.equal(catalogResponse.headers['content-encoding'], undefined);
+  const compressed = await client.get(`${base}/catalog`).set('Accept-Encoding', 'gzip')
+    .expect(200).expect('Content-Encoding', 'gzip').expect('Vary', /Accept-Encoding/iu);
+  assert.deepEqual(compressed.body, catalogResponse.body);
   assert.deepEqual((await client.get(`${base}/stores`).expect(200)).body.data, stores);
   assert.deepEqual((await admin.get(config).expect(200)).body.data.settings, { ...intake, showModelListPhotos: true });
   const updateMode = (revision, showModelListPhotos) => admin.put(`${adminBase}/${widget.id}`).send({
