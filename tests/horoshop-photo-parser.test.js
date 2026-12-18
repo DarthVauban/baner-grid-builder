@@ -21,6 +21,7 @@ const { resolveHoroshopPhotoSelection } = await import('../src/modules/search/ho
 const { HoroshopPhotoService } = await import('../src/modules/search/horoshop/photo.service.js');
 const { HoroshopPhotoDesktopService } = await import('../src/modules/search/horoshop/photo-desktop.service.js');
 const { horoshopPhotoMcpService } = await import('../src/modules/search/horoshop/photo-mcp.service.js');
+const { checkPhotoMcpProductPage } = await import('../src/modules/search/horoshop/photo-mcp-product-page.js');
 const { photoMcpIssuer, photoMcpResource, photoMcpScope } = await import('../src/modules/search/horoshop/photo-mcp-oauth.service.js');
 const { createAccessToken } = await import('../src/lib/jwt.js');
 const { env } = await import('../src/config/env.js');
@@ -122,7 +123,40 @@ function createDesktopHarness() {
   return { photoService, desktopService };
 }
 
-test('Codex authenticates, queues an exact modification, tracks local review and observes a manual transfer', async () => {
+const deletedRozetkaProduct = 'https://rozetka.com.ua/ua/367698396/p367698396/';
+const rozetkaCategory = 'https://rozetka.com.ua/ua/mobile_charger/c146341/';
+
+function mockProductPages(context) {
+  context.mock.method(horoshopPhotoMcpService, 'checkProductPage', (url) => checkPhotoMcpProductPage(url, async (page) =>
+    page.href === deletedRozetkaProduct
+      ? { status: 302, location: rozetkaCategory }
+      : { status: 200, contentType: 'text/html' }));
+}
+
+test('MCP source checks reject non-product routes and live redirects to other products', async () => {
+  const invalid = { code: 'PHOTO_MCP_INVALID_PRODUCT_PAGE' };
+  const neverRequest = async () => assert.fail('A non-product URL must be rejected before an HTTP request');
+  await assert.rejects(() => checkPhotoMcpProductPage(rozetkaCategory, neverRequest), invalid);
+  await assert.rejects(() => checkPhotoMcpProductPage('https://prom.ua/ua/search?search_term=charger', neverRequest), invalid);
+  await assert.rejects(() => checkPhotoMcpProductPage(deletedRozetkaProduct, async () => ({
+    status: 302, location: '/ua/another-model/p987654321/'
+  })), invalid);
+  await assert.rejects(() => checkPhotoMcpProductPage(deletedRozetkaProduct, async () => ({ status: 404 })), invalid);
+  const resolved = [];
+  await checkPhotoMcpProductPage('https://rozetka.com.ua/367698396/p367698396/', async (url) => {
+    resolved.push(url.href);
+    return resolved.length === 1 ? { status: 301, location: '/ua/charger/p367698396/' }
+      : { status: 200, contentType: 'text/html' };
+  });
+  assert.deepEqual(resolved, [
+    'https://rozetka.com.ua/367698396/p367698396/', 'https://rozetka.com.ua/ua/charger/p367698396/'
+  ]);
+  // A server-side bot restriction does not establish whether the card exists.
+  await checkPhotoMcpProductPage(deletedRozetkaProduct, async () => ({ status: 403 }));
+});
+
+test('Codex authenticates, queues an exact modification, tracks local review and observes a manual transfer', async (context) => {
+  mockProductPages(context);
   const { photoService, desktopService } = createDesktopHarness();
   desktopService.ensureTargetFolder = async () => ({ id: null });
   const selection = await photoService.createSelection({ name: 'Codex gallery', entries: ['PHONE-1-BLACK'], userId: ids.admin });
@@ -151,17 +185,20 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     await assert.rejects(() => horoshopPhotoMcpService.selection(randomUUID(), selection.id), { status: 404 });
     const submit = (sourceUrl, input = target) => call('horoshop_photo_submit_sources', { selectionId: selection.id, sources: [{ ...input, sourceUrl }] });
     assert.equal((await submit('https://comfy.ua.example/fake')).error, true);
-    assert.equal((await submit('https://comfy.ua/phone-black', { ...target, modificationId: ids.blue })).error, true);
-    const queued = await submit('https://comfy.ua/phone-black');
+    assert.equal((await submit('https://comfy.ua/phone-black.html', { ...target, modificationId: ids.blue })).error, true);
+    assert.equal((await submit(rozetkaCategory)).data.code, 'PHOTO_MCP_INVALID_PRODUCT_PAGE');
+    assert.equal((await submit(deletedRozetkaProduct)).data.code, 'PHOTO_MCP_INVALID_PRODUCT_PAGE');
+    assert.equal((await read()).data.targets[0].status, 'needs_source');
+    const queued = await submit('https://comfy.ua/phone-black.html');
     assert.equal(queued.data.targets[0].status, 'queued');
     const id = queued.data.targets[0].runId;
-    assert.equal((await submit('https://comfy.ua/phone-black')).data.targets[0].runId, id);
+    assert.equal((await submit('https://comfy.ua/phone-black.html')).data.targets[0].runId, id);
 
     const pairing = await desktopService.createPairing(ids.admin);
     const claimed = await desktopService.claimPairing({ code: pairing.manualCode, deviceName: 'Codex preview test' });
     device = await desktopService.authenticate(claimed.accessToken);
     let job = await desktopService.claimJob(device, id);
-    assert.equal(job.codexSource.sourceUrl, 'https://comfy.ua/phone-black');
+    assert.equal(job.codexSource.sourceUrl, 'https://comfy.ua/phone-black.html');
     assert.equal((await read()).data.targets[0].status, 'parsing');
     await desktopService.heartbeat(device, id, { phase: 'photo_review', current: 2, total: 3 });
     const review = (await read()).data.targets[0];
@@ -172,10 +209,10 @@ test('Codex authenticates, queues an exact modification, tracks local review and
 
     await desktopService.failJob(device, id, { message: 'Wrong colour' });
     assert.equal((await read()).data.targets[0].status, 'needs_attention');
-    assert.deepEqual((await submit('https://comfy.ua/phone-black')).data.updated, []);
-    await submit('https://allo.ua/other-black');
+    assert.deepEqual((await submit('https://comfy.ua/phone-black.html')).data.updated, []);
+    await submit('https://allo.ua/ua/phones/other-black.html');
     job = await desktopService.claimJob(device, id);
-    assert.equal(job.codexSource.sourceUrl, 'https://allo.ua/other-black');
+    assert.equal(job.codexSource.sourceUrl, 'https://allo.ua/ua/phones/other-black.html');
     const buffer = await sharp({ create: { width: 800, height: 800, channels: 3, background: '#ab34ee' } }).webp().toBuffer();
     await desktopService.uploadAsset(device, id, { buffer, sourceUrl: 'https://allo.ua/black.webp', sortOrder: 0, originalName: 'black.webp' });
     await desktopService.completeJob(device, id, { sourceUrl: job.codexSource.sourceUrl, foundCount: 1 });
@@ -324,7 +361,8 @@ test('Codex OAuth discovers the MCP server, consents through Workspace, exchange
   }
 });
 
-test('eight MCP search workers share a durable queue, submit immediately, and retry parser failures', async () => {
+test('eight MCP search workers share a durable queue, submit immediately, and retry parser failures', async (context) => {
+  mockProductPages(context);
   const service = new HoroshopPhotoService({ databasePool: pool });
   const fixture = await createPublicationFixture(service, 10);
   const credential = await horoshopPhotoMcpService.issueToken(ids.admin);
@@ -374,11 +412,14 @@ test('eight MCP search workers share a durable queue, submit immediately, and re
     const result = (worker, task, url, expectError = false) => call('submit_search_result', {
       searchId, worker, claimId: task.claimId, sourceUrl: url, reason: 'Перевірена точна модифікація'
     }, expectError);
-    const source = (task) => `https://allo.ua/product-${task.target.modificationId}`;
+    const source = (task) => `https://allo.ua/ua/phones/product-${task.target.modificationId}.html`;
     assert.equal((await result(1, claims[0], source(claims[0]), true)).code, 'PHOTO_MCP_SEARCH_CLAIM_INVALID');
     assert.equal((await result(8, expired, source(expired), true)).code, 'PHOTO_MCP_SEARCH_CLAIM_INVALID');
     assert.equal((await result(2, reassigned, source(reassigned), true)).code, 'PHOTO_MCP_SEARCH_CLAIM_INVALID');
     assert.equal((await result(1, reassigned, 'https://other.example/product', true)).code, 'PHOTO_MCP_INVALID_SOURCE');
+    assert.equal((await result(1, reassigned, rozetkaCategory, true)).code, 'PHOTO_MCP_INVALID_PRODUCT_PAGE');
+    assert.equal((await result(1, reassigned, deletedRozetkaProduct, true)).code, 'PHOTO_MCP_INVALID_PRODUCT_PAGE');
+    assert.equal((await claim(1)).claimId, reassigned.claimId);
     const accepted = await result(1, reassigned, source(reassigned));
     assert.equal(accepted.accepted, true);
     assert.deepEqual(await result(1, reassigned, source(reassigned)), accepted);
@@ -404,7 +445,7 @@ test('eight MCP search workers share a durable queue, submit immediately, and re
     assert.equal(retry.target.modificationId, failed.modificationId);
     assert.deepEqual(retry.attemptedSources, [source(reassigned)]);
     assert.equal((await result(3, retry, source(reassigned), true)).code, 'PHOTO_MCP_SEARCH_SOURCE_REPEATED');
-    assert.equal((await result(3, retry, `https://comfy.ua/replacement-${retry.target.modificationId}`)).accepted, true);
+    assert.equal((await result(3, retry, `https://comfy.ua/replacement-${retry.target.modificationId}.html`)).accepted, true);
 
     for (const target of (await call('selection', {})).targets.filter((item) => item.searchStatus === 'found')) {
       await pool.query("UPDATE search_horoshop_photo_runs SET status = 'running', lease_expires_at = $2, progress = $3::jsonb WHERE id = $1",

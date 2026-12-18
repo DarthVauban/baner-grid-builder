@@ -292,6 +292,8 @@ describe('HoroshopPhotoParserPage', () => {
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('максимальну доступну кількість субагентів'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_claim_search_target'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_search_result'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('перевір кінцеву адресу після всіх перенаправлень'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Категорії, списки, результати пошуку'));
     expect(await screen.findByRole('progressbar', { name: 'Пошук джерел' })).toHaveAttribute('value', '1');
     expect(screen.getByRole('progressbar', { name: 'Фото підготовлено' })).toHaveAttribute('value', '1');
     expect(screen.getByText('Субагенти активні').parentElement).toHaveTextContent('1 / 8');
