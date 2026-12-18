@@ -225,8 +225,36 @@ canvas { display: block; width: 22px; height: 22px; flex: none; }
 .steps h3 { padding-top: 4px; font-size: 14px; }
 .steps p { margin-top: 7px; font-size: 12px; max-width: 305px; }
 
+.page-contact {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: clamp(24px, 3.2vw, 42px);
+  border-radius: 24px;
+  background: radial-gradient(ellipse at 95% 0%, #393427, #222019 55%, #191817);
+  box-shadow: var(--shadow-large);
+  color: #fff;
+}
+.page-contact::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: min(52%, 520px);
+  background: linear-gradient(153deg, transparent 49%, #ffd50024 49% 65%, transparent 65% 73%, #ffd50024 73% 87%, transparent 87%);
+  pointer-events: none;
+}
+.contact-copy { min-width: 0; max-width: 720px; }
+.page-contact h2 { font-size: clamp(24px, 3vw, 34px); }
+.page-contact p { margin-top: 10px; color: #dfded8; font-size: 13px; }
+.page-contact .button { flex: none; max-width: 100%; font-size: 13px; }
+
 .faq { display: grid; gap: 8px; }
-.question { border-radius: 15px; }
+.question { border-radius: 15px; overflow: clip; }
 .question[open] { background: linear-gradient(105deg, #fff9e1, #fffcf3); }
 .question summary {
   display: flex;
@@ -240,8 +268,9 @@ canvas { display: block; width: 22px; height: 22px; flex: none; }
   line-height: 1.45;
   list-style: none;
   cursor: pointer;
-  border-radius: inherit;
+  border-radius: 15px;
 }
+.question summary:focus-visible { outline-offset: -3px; }
 .question summary::-webkit-details-marker { display: none; }
 .question summary:hover { background: #fff3bd; }
 .question-chevron { width: 35px; height: 35px; border-radius: 9px; background: #eeede8; box-shadow: none; }
@@ -319,11 +348,9 @@ canvas { display: block; width: 22px; height: 22px; flex: none; }
   .glass h2 { font-size: 20px; }
   .columns { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .section { margin-top: 43px; }
+  .page-contact { flex-direction: column; align-items: flex-start; gap: 20px; }
 }
 
-.page-contact { margin-top: 28px; text-align: right; }
-.page-contact a { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; font-weight: 640; color: var(--ink); }
-.page-contact canvas { width: 17px; height: 17px; }
 .information-article { max-width: 900px; margin-inline: auto; padding-block: 18px 34px; overflow-wrap: anywhere; }
 .information-article h2, .information-article h3 { margin-top: 22px; }
 .information-article p, .information-article ul, .information-article ol, .information-article details, .information-article figure { margin-top: 14px; }

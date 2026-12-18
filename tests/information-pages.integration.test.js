@@ -38,6 +38,8 @@ test('publishes the repair page with phone links independently of its former for
   assert.match(preview.headers['content-security-policy'], /frame-ancestors 'self'$/u);
   assert.match(preview.text, /Ремонт смартфонів/u);
   assert.match(preview.text, /\+380 63 959 21 26/u);
+  assert.match(preview.text, /Чому обирають наш сервіс/u);
+  assert.doesNotMatch(preview.text, /Mobile\s+Trend/iu);
   assert.doesNotMatch(preview.text, /class="(?:site-header|breadcrumbs)"/u);
   assert.doesNotMatch(preview.text, /data-application-trigger/u);
 
@@ -56,6 +58,8 @@ test('publishes the repair page with phone links independently of its former for
   assert.match(frame.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/mobiletrend\.com\.ua/u);
   assert.match(frame.text, /data-accepts-applications="false"/u);
   assert.match(frame.text, /href="tel:\+380639592126">Запитати про ремонт/u);
+  assert.match(frame.text, /class="section page-contact"[\s\S]+href="tel:\+380639592126">\+380 63 959 21 26[\s\S]+aria-labelledby="faq"/u);
+  assert.doesNotMatch(frame.text, /Mobile\s+Trend/iu);
   assert.doesNotMatch(frame.text, /data-application-trigger/u);
 
   const changed = (await admin.put(`${adminBase}/${repair.id}`).send({ revision: published.revision, draft: { ...published.draft, name: 'Нова назва чернетки' } }).expect(200)).body.data;
