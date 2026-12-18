@@ -51,6 +51,7 @@ canvas { display: block; width: 22px; height: 22px; flex: none; }
 }
 .button canvas { width: 16px; height: 16px; }
 .button-small { min-height: 43px; border-radius: 10px; box-shadow: 0 2px 0 #d6b300, 0 7px 14px -5px #dcb80059; }
+.phone-action { display: none; }
 
 .hero {
   position: relative;
@@ -252,7 +253,16 @@ canvas { display: block; width: 22px; height: 22px; flex: none; }
 .contact-copy { min-width: 0; max-width: 720px; }
 .page-contact h2 { font-size: clamp(24px, 3vw, 34px); }
 .page-contact p { margin-top: 10px; color: #dfded8; font-size: 13px; }
-.page-contact .button { flex: none; max-width: 100%; font-size: 13px; }
+.page-contact .button {
+  flex: none;
+  min-width: min(100%, 290px);
+  max-width: 100%;
+  min-height: 66px;
+  padding-inline: 26px;
+  border-radius: 15px;
+  font-size: 17px;
+}
+.page-contact .button canvas { width: 20px; height: 20px; }
 
 .faq { display: grid; gap: 8px; }
 .question { border-radius: 15px; overflow: clip; }
@@ -350,6 +360,17 @@ canvas { display: block; width: 22px; height: 22px; flex: none; }
   .columns { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .section { margin-top: 43px; }
   .page-contact { flex-direction: column; align-items: flex-start; gap: 20px; }
+  .page-contact .button { width: 100%; min-width: 0; padding-inline: 16px; gap: 12px; }
+}
+
+@media (max-width: 360px) {
+  .page-contact .button { font-size: 15px; }
+}
+
+@media (max-width: 620px), (hover: none) and (pointer: coarse) {
+  .button[href^="tel:"] { max-width: 100%; }
+  .phone-number { display: none; }
+  .phone-action { display: inline; white-space: normal; text-align: center; }
 }
 
 .information-article { max-width: 900px; margin-inline: auto; padding-block: 18px 34px; overflow-wrap: anywhere; }
