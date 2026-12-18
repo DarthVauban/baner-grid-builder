@@ -198,6 +198,11 @@ describe('HoroshopPhotoParserPage', () => {
   it('keeps MCP credentials in their own tab and preserves the selection form when switching back', async () => {
     vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([]);
     const credentials = vi.spyOn(api.horoshopPhotos, 'codexToken').mockResolvedValue({ expiresAt: null });
+    const connections = vi.spyOn(api.horoshopPhotos, 'mcpOAuthConnections').mockResolvedValueOnce([{
+      id: 'grant-1', clientName: 'Codex', redirectUri: 'http://127.0.0.1:4444/callback',
+      createdAt: '2026-08-20T08:00:00Z', expiresAt: '2026-09-20T08:00:00Z'
+    }]).mockResolvedValue([]);
+    const revokeOAuth = vi.spyOn(api.horoshopPhotos, 'revokeMcpOAuthConnection').mockResolvedValue(undefined);
     const issue = vi.spyOn(api.horoshopPhotos, 'issueCodexToken').mockResolvedValue({ token: 'test-copy-token', expiresAt: '2027-01-14T10:00:00Z' });
     const revoke = vi.spyOn(api.horoshopPhotos, 'revokeCodexToken').mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -207,6 +212,7 @@ describe('HoroshopPhotoParserPage', () => {
     expect(screen.getByRole('tab', { name: 'Вибірки', selected: true })).toBeVisible();
     expect(screen.queryByLabelText('Адреса MCP')).not.toBeInTheDocument();
     expect(credentials).not.toHaveBeenCalled();
+    expect(connections).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText('Назва вибірки'), 'Робоча вибірка');
 
     await user.click(screen.getByRole('tab', { name: 'Підключення MCP' }));
@@ -215,6 +221,10 @@ describe('HoroshopPhotoParserPage', () => {
     expect(screen.getByLabelText('Адреса MCP')).toHaveValue(`${window.location.origin}/mcp`);
     await user.click(screen.getByRole('button', { name: 'Скопіювати адресу' }));
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/mcp`);
+    expect(await screen.findByText('Активні: 1')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Відкликати OAuth-підключення Codex' }));
+    expect(revokeOAuth).toHaveBeenCalledWith('grant-1');
+    expect(await screen.findByText('Підключень немає')).toBeVisible();
 
     await screen.findByText('Токен не створено');
     await user.click(screen.getByRole('button', { name: 'Створити токен' }));

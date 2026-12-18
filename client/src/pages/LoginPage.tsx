@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 import { Icon } from '../components/Icon';
 import { QrLoginPanel } from '../components/QrLoginPanel';
 import { getSmartSearchReturnPath, resumeSmartSearchAuthorization } from '../search/smart-search-auth';
+import { getPhotoMcpReturnPath } from '../auth/photo-mcp-auth';
 
 interface LocationState {
   from?: string;
@@ -22,17 +23,19 @@ export function LoginPage() {
   const location = useLocation();
   const state = (location.state || {}) as LocationState;
   const smartSearchReturnPath = getSmartSearchReturnPath(location.search);
-  const resumedSearch = useRef(false);
+  const photoMcpReturnPath = getPhotoMcpReturnPath(location.search);
+  const resumedAuthorization = useRef(false);
   const finishLogin = useCallback((fallbackPath?: string) => {
-    if (smartSearchReturnPath) {
-      if (!resumedSearch.current) {
-        resumedSearch.current = true;
-        resumeSmartSearchAuthorization(smartSearchReturnPath);
+    if (smartSearchReturnPath || photoMcpReturnPath) {
+      if (!resumedAuthorization.current) {
+        resumedAuthorization.current = true;
+        if (smartSearchReturnPath) resumeSmartSearchAuthorization(smartSearchReturnPath);
+        else if (photoMcpReturnPath) navigate(photoMcpReturnPath, { replace: true });
       }
       return;
     }
     navigate(fallbackPath || state.from || '/', { replace: true });
-  }, [navigate, smartSearchReturnPath, state.from]);
+  }, [navigate, smartSearchReturnPath, photoMcpReturnPath, state.from]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [email, setEmail] = useState('');
@@ -66,8 +69,8 @@ export function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (status === 'authenticated' && smartSearchReturnPath) finishLogin();
-  }, [status, smartSearchReturnPath, finishLogin]);
+    if (status === 'authenticated' && (smartSearchReturnPath || photoMcpReturnPath)) finishLogin();
+  }, [status, smartSearchReturnPath, photoMcpReturnPath, finishLogin]);
 
   const handleQrAuthenticated = useCallback((returnPath: string) => {
     finishLogin(returnPath);

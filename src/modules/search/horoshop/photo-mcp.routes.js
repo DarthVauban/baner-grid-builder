@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { AppError } from '../../../lib/app-error.js';
 import { asyncHandler } from '../../../lib/async-handler.js';
 import { horoshopPhotoMcpService, photoSourceDomains } from './photo-mcp.service.js';
+import { photoMcpResourceMetadataUrl, photoMcpScope } from './photo-mcp-oauth.service.js';
 
 const router = Router();
 const selectionId = z.string().uuid();
@@ -95,7 +96,9 @@ router.all('/', asyncHandler(async (req, res) => {
   try {
     userId = await horoshopPhotoMcpService.authenticate(req.get('authorization'));
   } catch (error) {
-    if (error.status === 401) res.set('WWW-Authenticate', 'Bearer realm="horoshop-photo-mcp"');
+    if (error.status === 401) {
+      res.set('WWW-Authenticate', `Bearer realm="horoshop-photo-mcp", resource_metadata="${photoMcpResourceMetadataUrl}", scope="${photoMcpScope}"`);
+    }
     throw error;
   }
   if (req.method !== 'POST') {

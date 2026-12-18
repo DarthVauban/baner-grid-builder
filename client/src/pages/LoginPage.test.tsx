@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginPage } from './LoginPage';
 
@@ -163,6 +163,25 @@ describe('LoginPage MT Workspace approval', () => {
     await userEvent.type(screen.getByLabelText('Пароль'), 'SecurePassword123!');
     await userEvent.click(screen.getByRole('button', { name: 'Увійти' }));
     await waitFor(() => expect(mocks.resumeSmartSearchAuthorization).toHaveBeenCalledExactlyOnceWith(searchReturnPath));
+  });
+
+  it('returns to MCP consent only after completing Workspace second-factor login', async () => {
+    const path = '/mcp-connect/10000000-0000-4000-8000-000000000001';
+    render(<MemoryRouter initialEntries={[`/login?${new URLSearchParams({ returnTo: path })}`]}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path={path} element={<div>OAuth consent destination</div>} />
+      </Routes>
+    </MemoryRouter>);
+    await userEvent.type(await screen.findByLabelText('Email'), mobileChallenge.email);
+    await userEvent.type(screen.getByLabelText('Пароль'), 'SecurePassword123!');
+    await userEvent.click(screen.getByRole('button', { name: 'Увійти' }));
+    expect(await screen.findByText('Очікуємо підтвердження')).toBeInTheDocument();
+    expect(screen.queryByText('OAuth consent destination')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Використати код/ }));
+    await userEvent.type(screen.getByLabelText('6-значний код або recovery code'), 'abcd-234567');
+    await userEvent.click(screen.getByRole('button', { name: 'Підтвердити код' }));
+    expect(await screen.findByText('OAuth consent destination')).toBeVisible();
   });
 
   it('preserves Search state and PKCE through completed passkey verification', async () => {

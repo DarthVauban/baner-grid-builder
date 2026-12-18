@@ -18,6 +18,8 @@ import { ToolsPage } from '../pages/ToolsPage';
 import { ToolAccessRoute } from '../components/ToolAccessRoute';
 import { BlogPublicationsPage } from '../pages/BlogPublicationsPage';
 import { getSmartSearchReturnPath } from '../search/smart-search-auth';
+import { getPhotoMcpReturnPath } from '../auth/photo-mcp-auth';
+import { PhotoMcpConsentPage } from '../pages/PhotoMcpConsentPage';
 
 const ThematicCampaignsPage = lazy(() => import('../pages/ThematicCampaignsPage'));
 const TradeInCalculatorsPage = lazy(() => import('../pages/TradeInCalculatorsPage'));
@@ -160,7 +162,9 @@ function AnonymousRoute() {
   const location = useLocation();
   if (status === 'loading') return <LoadingScreen />;
   if (status === 'unavailable') return <ServiceUnavailableScreen />;
-  if (status === 'authenticated' && !(location.pathname === '/login' && getSmartSearchReturnPath(location.search))) {
+  const authorizationReturn = location.pathname === '/login'
+    && (getSmartSearchReturnPath(location.search) || getPhotoMcpReturnPath(location.search));
+  if (status === 'authenticated' && !authorizationReturn) {
     return <Navigate to="/" replace />;
   }
   return <Outlet />;
@@ -190,6 +194,7 @@ function CatalogLegacyRedirect() {
 export function App() {
   return (
     <Routes>
+      <Route path="/mcp-connect/:id" element={<PhotoMcpConsentPage />} />
       <Route element={<AnonymousRoute />}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />

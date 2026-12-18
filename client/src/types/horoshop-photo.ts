@@ -172,6 +172,22 @@ export interface HoroshopPhotoDesktopPairing {
 }
 export type HoroshopPhotoSearchTargetStatus = 'pending' | 'searching' | 'submitting' | 'found' | 'not_found';
 
+export interface HoroshopPhotoMcpOAuthRequest {
+  id: string;
+  clientName: string;
+  redirectUri: string;
+  expiresAt: string;
+  scope: string;
+}
+
+export interface HoroshopPhotoMcpOAuthConnection {
+  id: string;
+  clientName: string;
+  redirectUri: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface HoroshopPhotoCodexSearch {
   id: string;
   status: 'searching' | 'waiting_for_parser' | 'ready_to_finish' | 'completed';

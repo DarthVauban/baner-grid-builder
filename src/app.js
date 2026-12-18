@@ -44,6 +44,7 @@ import horoshopAccessoryRoutes from './modules/search/horoshop/accessory.routes.
 import horoshopPhotoRoutes from './modules/search/horoshop/photo.routes.js';
 import horoshopPhotoDesktopRoutes from './modules/search/horoshop/photo-desktop.routes.js';
 import horoshopPhotoMcpRoutes from './modules/search/horoshop/photo-mcp.routes.js';
+import horoshopPhotoMcpOAuthRoutes, { photoMcpConsentRoutes } from './modules/search/horoshop/photo-mcp-oauth.routes.js';
 import supportChatRoutes from './modules/support-chat/support-chat.routes.js';
 import publicSupportChatRoutes from './modules/support-chat/support-chat.public.routes.js';
 import { loadSupportSite } from './modules/support-chat/support-chat.service.js';
@@ -186,6 +187,7 @@ app.use(asyncHandler(async (req, res, next) => {
 
 // Isolated server-to-server transport: no credentialed CORS or global JSON parser.
 app.use('/api/integrations/smart-search', cookieParser(), smartSearchSsoRoutes);
+app.use(horoshopPhotoMcpOAuthRoutes);
 app.use('/q', publicUtmQrRoutes);
 
 if (env.APP_ORIGIN) {
@@ -219,6 +221,7 @@ const publicEmbedCors = cors({
 app.use('/mcp', express.json({ limit: '128kb' }), horoshopPhotoMcpRoutes);
 app.use(express.json({ limit: '25mb' }));
 app.use(cookieParser());
+app.use('/api/mcp/authorization', photoMcpConsentRoutes);
 
 const rateLimitedAuthPaths = new Set([
   '/api/auth/register',
@@ -469,6 +472,12 @@ app.get('/support-chat/widget', asyncHandler(async (req, res) => {
   );
   return sendBuiltHtml(res, supportChatIndex, 'Support chat widget');
 }));
+
+app.get('/mcp-connect/:id', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  return sendBuiltHtml(res, webIndex, 'Web application');
+});
 
 app.use((req, res, next) => {
   if (req.method !== 'GET') return next();
