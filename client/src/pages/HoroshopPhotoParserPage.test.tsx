@@ -271,11 +271,12 @@ describe('HoroshopPhotoParserPage', () => {
       id: selection.id, name: selection.name,
       search: {
         id: 'search-1', status: 'searching', startedAt: '2026-08-20T08:00:00Z', finishedAt: null,
-        workerLimit: 8, activeWorkers: 1, total: 2, pendingCount: 0, searchingCount: 1,
+        workerLimit: 10, activeWorkers: 2, total: 3, pendingCount: 0, searchingCount: 2, manufacturerCount: 0, illustratorCount: 1,
         foundCount: 1, notFoundCount: 0, waitingParserCount: 0, readyCount: 1, receivedCount: 0, preparedCount: 1, attentionCount: 0,
         workers: [
           { id: 1, status: 'searching', currentTarget: { title: 'Example One Silver', sku: 'PHONE-1-SILVER' }, checked: 1, found: 1 },
-          { id: 2, status: 'idle', currentTarget: null, checked: 0, found: 0 }
+          { id: 9, role: 'manufacturer', status: 'idle', currentTarget: null, checked: 1, found: 1 },
+          { id: 10, role: 'illustrator', status: 'searching', currentTarget: { title: 'Blue', sku: 'BLUE' }, checked: 0, found: 0 }
         ]
       },
       targets: [
@@ -284,12 +285,19 @@ describe('HoroshopPhotoParserPage', () => {
           previewErrorCount: 0, transferredCount: 0, searchStatus: 'found' },
         { productId: 'product-1', modificationId: 'modification-without-title', title: 'Example One Silver', sku: 'PHONE-1-SILVER',
           status: 'needs_source', sourceUrl: '', reason: '', previewCount: 0, previewErrorCount: 0, transferredCount: 0,
-          searchStatus: 'searching', searchWorker: 1 }
+          searchStatus: 'searching', searchWorker: 1 },
+        { productId: 'product-1', modificationId: 'modification-blue', title: 'Blue', sku: 'BLUE',
+          status: 'needs_attention', sourceUrl: '', reason: '', previewCount: 0, previewErrorCount: 0, transferredCount: 0,
+          searchStatus: 'searching', searchStage: 'illustrator', searchWorker: 10 }
       ]
     });
     renderPage();
     await user.click(await screen.findByRole('button', { name: 'Скопіювати завдання для Codex' }));
-    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('доступну кількість субагентів до 8'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('доступну кількість субагентів до 10'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('workerLimit=10'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_manufacturer'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_get_reference'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_illustration'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_claim_search_target'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_search_result'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Google через Browser Use в Chrome'));
@@ -300,7 +308,10 @@ describe('HoroshopPhotoParserPage', () => {
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Категорії, списки, результати пошуку'));
     expect(await screen.findByRole('progressbar', { name: 'Пошук джерел' })).toHaveAttribute('value', '1');
     expect(screen.getByRole('progressbar', { name: 'Фото підготовлено' })).toHaveAttribute('value', '1');
-    expect(screen.getByText('Субагенти активні').parentElement).toHaveTextContent('1 / 8');
+    expect(screen.getByText('Субагенти активні').parentElement).toHaveTextContent('2 / 10');
+    expect(screen.getByText('9 · Виробник')).toBeVisible();
+    expect(screen.getByText('10 · Ілюстратор')).toBeVisible();
+    expect(screen.getByText('Підготовка зображення на білому фоні')).toBeVisible();
     expect(screen.getByRole('list', { name: 'Субагенти Codex' })).toHaveTextContent('Example One Silver');
     expect(screen.getByText('Шукає субагент 1')).toBeVisible();
   });

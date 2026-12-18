@@ -604,6 +604,20 @@ export class HoroshopPhotoDesktopService {
     return run;
   }
 
+  async illustration(device, runId, illustrationId, kind) {
+    const run = await this.assertLeasedJob(device, runId);
+    const source = jsonObject(run.codex_source);
+    if (source.kind === 'generated' && source.illustrationId === illustrationId) {
+      const column = kind === 'reference' ? 'reference_image' : 'generated_image';
+      const result = await this.pool.query(`
+        SELECT ${column} AS image FROM search_horoshop_photo_illustrations
+        WHERE run_id = $1 AND id = $2 AND selection_id = $3
+      `, [runId, illustrationId, run.selection_id]);
+      if (result.rows[0]?.image) return result.rows[0].image;
+    }
+    throw new AppError(404, 'PHOTO_DESKTOP_IMAGE_MISSING', 'Файл цього завдання більше недоступний.');
+  }
+
   async heartbeat(device, runId, progress) {
     await this.assertLeasedJob(device, runId);
     const leaseExpiresAt = new Date(Date.now() + leaseTtlMs);
@@ -880,6 +894,7 @@ export class HoroshopPhotoDesktopService {
         const message = normalizedErrors.length ? `Частину фотографій пропущено: ${normalizedErrors.length}` : '';
 
         replacedAssets = await this.photoService.replaceDraftAssets(run, prepared, { db: client });
+        await client.query('DELETE FROM search_horoshop_photo_illustrations WHERE run_id = $1', [runId]);
         await client.query('DELETE FROM search_horoshop_photo_run_uploads WHERE run_id = $1', [runId]);
         const finalized = await client.query(`
           UPDATE search_horoshop_photo_runs
@@ -939,6 +954,7 @@ export class HoroshopPhotoDesktopService {
         ? errors.slice(0, 40)
         : [{ stage: 'desktop', sourceUrl: run.source_url || '', message: safeMessage }];
       uploads = await this.deleteUploadAssets(runId, client);
+      await client.query('DELETE FROM search_horoshop_photo_illustrations WHERE run_id = $1', [runId]);
       const failed = await client.query(`
         UPDATE search_horoshop_photo_runs
         SET status = 'failed', error_message = $2, error_details = $3::jsonb,

@@ -17,10 +17,10 @@ const oauthConnectionsKey = ['horoshop-photo-mcp-oauth-connections'] as const;
 function codexPrompt(id: string) {
   return `Підготуй фото для вибірки Хорошоп ${id} через MCP mt-workspace-horoshop-photos. `
     + 'Працюй як координатор паралельного пошуку. Прочитай усі сторінки через horoshop_photo_selection. '
-    + 'Переконайся, що Chrome доступний через Browser Use у поточній сесії Codex. Визнач доступну кількість субагентів до 8, обмежену кількістю позицій для пошуку. '
-    + 'За ліміту 8 і щонайменше 8 позицій задій усіх вісьмох. '
-    + 'Відкрий або віднови сесію через horoshop_photo_start_search з workerLimit, що відповідає цій кількості. '
-    + 'Потім запусти всі визначені субагенти одночасно. Передай кожному selectionId, searchId, унікальний номер worker від 1 до workerLimit і всі наведені правила пошуку. '
+    + 'Переконайся, що Chrome доступний через Browser Use у поточній сесії Codex. Визнач доступну кількість субагентів до 10. '
+    + 'Відкрий або віднови сесію через horoshop_photo_start_search з workerLimit=10. Для магазинів одночасно запусти до 8 субагентів (worker 1–8), обмежених кількістю позицій. Якщо є 8 позицій і 8 місць, задій усіх вісьмох. '
+    + 'Зарезервуй worker 9 для пошуку у виробника і worker 10 для ілюстратора. Коли manufacturerCount або illustratorCount більше нуля, запускай відповідного субагента. Якщо місць менше, використовуй вільні місця по черзі зі збереженням номерів ролей. '
+    + 'Передай кожному selectionId, searchId, унікальний номер worker і правила його ролі. Правила пошуку для магазинів наведено далі. '
     + 'Якщо всі джерела вже знайдені, задай доступний ліміт для можливих повторів, стеж за парсером і запускай субагентів за потреби. '
     + 'Використовуй Google через Browser Use в Chrome. Працюй через браузерні API та DOM конкретної вкладки. Не використовуй Computer Use, системну мишу, вбудований вебпошук Codex або HTTP-запити із shell для пошуку. '
     + 'Кожен субагент створює одну власну вкладку Chrome на https://www.google.com/, повідомляє координатору її ID і повторно використовує її для всіх отриманих товарів. '
@@ -29,12 +29,15 @@ function codexPrompt(id: string) {
     + 'Починай з повної назви товару з вибірки без скорочень. Відкрий https://www.google.com/search?q= з URL-кодованою повною назвою у власній вкладці та прочитай видиму видачу Google. '
     + 'Перевіряй магазини за пріоритетом Rozetka, ALLO, COMFY, Foxtrot. Prom використовуй лише якщо серед усіх чотирьох немає підтвердженої точної картки. '
     + 'Якщо першої видачі недостатньо, виконай цільові запити Google з site:rozetka.com.ua, site:allo.ua, site:comfy.ua, site:foxtrot.com.ua для ще не перевірених пріоритетних магазинів, використовуючи модель, колір і комплектацію. За потреби перевір альтернативне написання бренду або моделі. '
-    + 'Після виявлення точного джерела в пріоритетному магазині передавай його одразу. '
+    + 'Перевір наявність хоча б одного чистого фото товару без упаковки й рекламних написів. Якщо всі фото непридатні, продовжуй пошук в інших магазинах. Після виявлення точного джерела з придатним фото передавай його одразу. '
     + 'Обов’язково відкрий знайдене посилання у власній вкладці Chrome, перевір кінцеву адресу після всіх перенаправлень та фактичний вміст картки. '
     + 'Переконайся, що зараз відкривається картка одного потрібного товару. Категорії, списки, результати пошуку, головні сторінки, інші товари та сторінки помилок відхиляй. '
     + 'Збережені або застарілі копії та фрагменти пошукової видачі не підтверджують доступність картки. Картка товару, якого немає в наявності, придатна, якщо вона актуальна, відповідає позиції та має фото. '
     + 'Звір точну модель, артикул за наявності, колір, модифікацію та комплектацію. Одразу викликай horoshop_photo_submit_search_result з claimId, '
-    + 'підтвердженим кінцевим посиланням і коротким доказом збігу, або null та причиною, якщо після пошуку у дозволених магазинах точного джерела немає. Для Prom або null зазнач, які пріоритетні магазини перевірено. '
+    + 'підтвердженим кінцевим посиланням і коротким доказом збігу, або null та причиною, якщо після пошуку у дозволених магазинах немає точного джерела з придатним фото. Для Prom або null зазнач, які пріоритетні магазини перевірено. '
+    + 'Резервні ролі теж працюють через horoshop_photo_claim_search_target. Worker 9 шукає точну модель, колір і комплектацію в офіційному каталозі виробника через Google у власній вкладці Chrome Browser Use. Передає картку й пряме посилання на фото через horoshop_photo_submit_manufacturer або обидва null з причиною за відсутності точного оригіналу. '
+    + 'Worker 10 отримує і переглядає оригінал через horoshop_photo_get_reference та редагує саме його через ImageGen. Залиш товар на чистому білому фоні #FFFFFF без упаковки і рекламних написів. Збережи форму, колір, пропорції, роз’єми, кнопки, комплект і заводське маркування. Не домальовуй приховані деталі. '
+    + 'Порівняй результат з оригіналом і програмно передай байти зображення через horoshop_photo_submit_illustration з referenceId. Не виводь Base64 у чат. Для непридатного оригіналу передай null з причиною. За відсутності ImageGen повідом про блокер. Фото вибирає і передає лише користувач у парсері. '
     + 'Якщо Browser Use недоступний, вкладка втрачена, Google показує CAPTCHA або пошук перервано технічною помилкою, повідом координатора про блокер і збережи або звільни резервування. Не замінюй Browser Use іншим способом пошуку і не позначай таку позицію як перевірену без джерела. '
     + 'Після прийняття результату субагент одразу бере наступну позицію, доки черга не порожня. За тривалого пошуку повторний claim того самого worker продовжує резервування. '
     + 'Координатор відстежує стан через horoshop_photo_selection, за потреби звільняє завдання перерваного виконавця '
@@ -91,10 +94,12 @@ function SearchProgressDashboard({ search }: { search: HoroshopPhotoCodexSearch 
       <div><small>У парсері</small><b>{search.waitingParserCount}</b></div>
       <div><small>Потребують уваги</small><b>{search.attentionCount}</b></div>
     </div>
-    <p className="horoshop-photo-search__worker-caption">Джерела знайдено / перевірено</p>
+    <p className="horoshop-photo-search__worker-caption">Джерела знайдено / перевірено
+      {search.workerLimit === 10 && <> · У виробника {search.manufacturerCount ?? 0} · В ілюстратора {search.illustratorCount ?? 0}</>}
+    </p>
     <ul className="horoshop-photo-search__workers" aria-label="Субагенти Codex">
       {search.workers.map((worker) => <li key={worker.id} data-status={worker.status}>
-        <header><span><i /> Субагент {worker.id}</span><b title="Знайдено / перевірено">{worker.found}/{worker.checked}</b></header>
+        <header><span><i /> {worker.role === 'manufacturer' ? '9 · Виробник' : worker.role === 'illustrator' ? '10 · Ілюстратор' : `Субагент ${worker.id}`}</span><b title="Знайдено / перевірено">{worker.found}/{worker.checked}</b></header>
         <strong>{worker.currentTarget?.title || (
           search.status === 'completed' ? (worker.status === 'waiting' ? 'Не залучався' : 'Завершив роботу')
             : worker.status === 'waiting' ? 'Очікує запуску' : 'Очікує завдання'
@@ -106,6 +111,14 @@ function SearchProgressDashboard({ search }: { search: HoroshopPhotoCodexSearch 
 }
 
 function searchTargetLabel(target: Target) {
+  if (target.searchStage === 'manufacturer' && ['pending', 'searching'].includes(target.searchStatus || '')) {
+    return target.searchWorker ? 'Пошук у каталозі виробника' : 'Очікує пошуку у виробника';
+  }
+  if (target.searchStage === 'illustrator' && ['pending', 'searching'].includes(target.searchStatus || '')) {
+    return target.searchWorker ? 'Підготовка зображення на білому фоні' : 'Очікує ілюстратора';
+  }
+  if (target.searchStatus === 'not_found' && target.searchStage === 'manufacturer') return 'Немає придатного фото виробника';
+  if (target.sourceKind === 'generated' && target.status !== 'needs_attention') return 'Згенеровано ШІ за фото виробника';
   if (target.searchStatus === 'searching') return `Шукає субагент ${target.searchWorker}`;
   if (target.searchStatus === 'submitting') return `Субагент ${target.searchWorker} передає посилання`;
   if (target.searchStatus === 'pending') return 'Очікує пошуку';
@@ -166,7 +179,11 @@ export function HoroshopPhotoCodexPanel({ selectionId, active }: { selectionId: 
           <ul className="horoshop-photo-codex__targets">{targets.map((target) => <li key={`${target.productId}:${target.modificationId}`}>
             <div className="horoshop-photo-codex__target-heading">
               <span><strong>{target.title}</strong> <small>{target.sku}</small></span>
-              <span className="horoshop-photo-codex__status" data-status={target.status}>{labels[target.status]}{target.previewCount > 0 && ` · ${target.previewCount} фото`}{target.previewErrorCount > 0 && ` · Без прев’ю ${target.previewErrorCount}`}</span>
+              <span className="horoshop-photo-codex__status" data-status={target.status}>
+                {target.searchStage && target.searchStage !== 'marketplace' && ['pending', 'searching'].includes(target.searchStatus || '')
+                  ? 'У роботі' : labels[target.status]}
+                {target.previewCount > 0 && ` · ${target.previewCount} фото`}{target.previewErrorCount > 0 && ` · Без прев’ю ${target.previewErrorCount}`}
+              </span>
             </div>
             {searchTargetLabel(target) && <span className="horoshop-photo-search__target-status">{searchTargetLabel(target)}</span>}
             {target.searchReason && target.searchReason !== target.reason && <p>{target.searchReason}</p>}

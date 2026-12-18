@@ -89,6 +89,14 @@ router.post('/jobs/:id/claim', asyncHandler(async (req, res) => {
   res.json({ data: await horoshopPhotoDesktopService.claimJob(req.photoParserDevice, id) });
 }));
 
+router.get('/jobs/:id/illustrations/:illustrationId/:kind', asyncHandler(async (req, res) => {
+  const { id, illustrationId, kind } = parseInput(idParams.extend({
+    illustrationId: z.string().uuid(), kind: z.enum(['reference', 'generated'])
+  }), req.params);
+  const buffer = await horoshopPhotoDesktopService.illustration(req.photoParserDevice, id, illustrationId, kind);
+  res.type('image/webp').send(buffer);
+}));
+
 router.post('/jobs/:id/heartbeat', asyncHandler(async (req, res) => {
   const { id } = parseInput(idParams, req.params);
   const progress = parseInput(progressSchema, req.body);

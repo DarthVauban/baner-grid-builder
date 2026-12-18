@@ -7,6 +7,7 @@ import { HoroshopPhotoMcpSearchService } from './photo-mcp-search.service.js';
 import { horoshopPhotoMcpOAuthService } from './photo-mcp-oauth.service.js';
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { checkPhotoMcpProductPage, isPhotoMcpProductPage } from './photo-mcp-product-page.js';
+import { downloadReference } from './photo-mcp-images.js';
 
 export const photoSourceDomains = ['rozetka.com.ua', 'allo.ua', 'comfy.ua', 'foxtrot.com.ua', 'prom.ua'];
 
@@ -36,10 +37,13 @@ export class HoroshopPhotoMcpService {
     this.photos = photos;
     this.oauth = oauth;
     this.checkProductPage = checkProductPage;
+    this.downloadReference = downloadReference;
     this.search = new HoroshopPhotoMcpSearchService({
       database,
       loadSelection: (userId, selectionId) => this.selection(userId, selectionId, { includeSearch: false }),
       submitSources: (userId, selectionId, sources) => this.submitSources(userId, selectionId, sources),
+      downloadReference: (url) => this.downloadReference(url),
+      saveGenerated: (db, runId, candidate) => this.saveCandidateLocked(db, runId, candidate),
       normalizeSource: normalizePhotoMcpSource
     });
   }
@@ -96,7 +100,7 @@ export class HoroshopPhotoMcpService {
     }
     const selection = await this.photos.selection(selectionId);
     const { rows } = await this.db.query(`
-      SELECT run.id, run.status, run.source_url, run.codex_source, run.progress, run.error_message,
+      SELECT run.id, run.status, run.source_url, run.codex_source, run.progress, run.error_message, run.error_details,
              run.saved_count, run.lease_expires_at, draft.target_key
       FROM search_horoshop_photo_runs AS run
       INNER JOIN search_horoshop_photo_batches AS batch ON batch.id = run.batch_id
@@ -130,6 +134,11 @@ export class HoroshopPhotoMcpService {
       if (run?.status === 'success' || run?.status === 'partial') status = run.status === 'success' ? 'transferred' : 'partially_transferred';
       return {
         ...target, status, runId: run?.id ?? null, sourceUrl: candidate?.sourceUrl || run?.source_url || '',
+        ...(candidate?.kind === 'generated' ? {
+          sourceKind: 'generated', illustrationId: candidate.illustrationId, referenceUrl: candidate.referenceUrl
+        } : {}),
+        ...(run?.status === 'failed' && run.error_details?.some((error) => error.stage === 'manufacturer')
+          ? { manufacturerRequested: true } : {}),
         reason: run?.error_message || candidate?.reason || '',
         previewCount: status === 'ready_for_review' ? Number(run.progress.current || 0) : 0,
         previewErrorCount: status === 'ready_for_review' ? Math.max(0, Number(run.progress.total || 0) - Number(run.progress.current || 0)) : 0,
@@ -188,37 +197,7 @@ export class HoroshopPhotoMcpService {
     const db = await this.db.connect();
     try {
       await db.query('BEGIN');
-      const result = await db.query(`
-        SELECT id, status, source_url, codex_source, draft_id, batch_id
-        FROM search_horoshop_photo_runs WHERE id = $1 FOR UPDATE
-      `, [runId]);
-      const run = result.rows[0];
-      let saved = false;
-      if (run?.status === 'queued' && (!run.codex_source?.sourceUrl || run.codex_source.sourceUrl === candidate.sourceUrl)) {
-        await db.query(`
-          UPDATE search_horoshop_photo_runs SET codex_source = $2::jsonb, source_url = COALESCE($3, source_url) WHERE id = $1
-        `, [runId, JSON.stringify(candidate), candidate.sourceUrl]);
-        saved = true;
-      }
-      if (run?.status === 'failed' && candidate.sourceUrl && candidate.sourceUrl !== normalizePhotoMcpSource(run.source_url)) {
-        const active = await db.query(`
-          SELECT id FROM search_horoshop_photo_runs WHERE draft_id = $1 AND status IN ('queued', 'running')
-        `, [run.draft_id]);
-        if (!active.rows.length) {
-          await db.query(`
-            UPDATE search_horoshop_photo_runs
-            SET codex_source = $2::jsonb, source_url = $3, status = 'queued', progress = '{}'::jsonb,
-                started_at = NULL, completed_at = NULL, error_message = '', error_details = '[]'::jsonb
-            WHERE id = $1
-          `, [runId, JSON.stringify(candidate), candidate.sourceUrl]);
-          await db.query(`
-            UPDATE search_horoshop_photo_drafts SET parse_status = 'queued', error_message = '', error_details = '[]'::jsonb
-            WHERE id = $1
-          `, [run.draft_id]);
-          await this.photos.refreshBatch(run.batch_id, db);
-          saved = true;
-        }
-      }
+      const saved = await this.saveCandidateLocked(db, runId, candidate);
       await db.query('COMMIT');
       return saved;
     } catch (error) {
@@ -228,6 +207,41 @@ export class HoroshopPhotoMcpService {
     } finally {
       db.release();
     }
+  }
+
+  async saveCandidateLocked(db, runId, candidate) {
+    const result = await db.query(`
+      SELECT id, status, source_url, codex_source, draft_id, batch_id
+      FROM search_horoshop_photo_runs WHERE id = $1 FOR UPDATE
+    `, [runId]);
+    const run = result.rows[0];
+    let saved = false;
+    if (run?.status === 'queued' && (!run.codex_source?.sourceUrl || run.codex_source.sourceUrl === candidate.sourceUrl)) {
+      await db.query(`
+        UPDATE search_horoshop_photo_runs SET codex_source = $2::jsonb, source_url = COALESCE($3, source_url) WHERE id = $1
+      `, [runId, JSON.stringify(candidate), candidate.sourceUrl]);
+      saved = true;
+    }
+    if (run?.status === 'failed' && candidate.sourceUrl && candidate.sourceUrl !== normalizePhotoMcpSource(run.source_url)) {
+      const active = await db.query(`
+        SELECT id FROM search_horoshop_photo_runs WHERE draft_id = $1 AND status IN ('queued', 'running')
+      `, [run.draft_id]);
+      if (!active.rows.length) {
+        await db.query(`
+          UPDATE search_horoshop_photo_runs
+          SET codex_source = $2::jsonb, source_url = $3, status = 'queued', progress = '{}'::jsonb,
+              started_at = NULL, completed_at = NULL, error_message = '', error_details = '[]'::jsonb
+          WHERE id = $1
+        `, [runId, JSON.stringify(candidate), candidate.sourceUrl]);
+        await db.query(`
+          UPDATE search_horoshop_photo_drafts SET parse_status = 'queued', error_message = '', error_details = '[]'::jsonb
+          WHERE id = $1
+        `, [run.draft_id]);
+        await this.photos.refreshBatch(run.batch_id, db);
+        saved = true;
+      }
+    }
+    return saved;
   }
 }
 
