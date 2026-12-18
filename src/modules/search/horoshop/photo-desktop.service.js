@@ -17,6 +17,12 @@ const leaseTtlMs = 10 * 60 * 1000;
 const desktopUploadConcurrency = 2;
 const deviceTouchIntervalMs = 60 * 1000;
 
+function assertUploadMode(run, local) {
+  if ((run.adapter_id === 'local-files') !== local) {
+    throw new AppError(409, 'PHOTO_DESKTOP_SOURCE_CHANGED', 'Тип джерела змінився. Виберіть фотографії повторно.');
+  }
+}
+
 function jsonObject(value) {
   if (!value) return {};
   if (typeof value === 'object' && !Array.isArray(value)) return value;
@@ -477,6 +483,7 @@ export class HoroshopPhotoDesktopService {
   serializeJob(row) {
     const sku = row.modification_sku || row.product_sku || '';
     return {
+      supportsLocalFiles: true,
       id: row.id,
       batchId: row.batch_id,
       selectionId: row.selection_id || null,
@@ -636,13 +643,18 @@ export class HoroshopPhotoDesktopService {
 
   async saveSource(device, runId, { sourceUrl, adapterId = '' }) {
     const client = await this.pool.connect();
+    let discarded = [];
     try {
       await client.query('BEGIN');
       const run = await this.assertLeasedJob(device, runId, client, { forUpdate: true });
+      // A new manual selection replaces only unfinished uploads, never the current draft.
+      if (adapterId === 'local-files' || run.adapter_id === 'local-files') {
+        discarded = await this.deleteUploadAssets(runId, client);
+      }
       await client.query(`
         UPDATE search_horoshop_photo_runs SET source_url = $2, adapter_id = $3 WHERE id = $1
       `, [runId, sourceUrl, adapterId]);
-      await client.query(`
+      if (adapterId !== 'local-files') await client.query(`
         UPDATE search_horoshop_photo_drafts
         SET source_url = $2, adapter_id = $3, publish_status = 'draft', updated_at = NOW()
         WHERE id = $1
@@ -654,6 +666,7 @@ export class HoroshopPhotoDesktopService {
     } finally {
       client.release();
     }
+    for (const item of discarded) await removeMediaImage(item.storage_key).catch(() => {});
     return { sourceUrl, adapterId };
   }
 
@@ -697,8 +710,10 @@ export class HoroshopPhotoDesktopService {
     return this.limitUpload(() => this.persistUploadAsset(device, runId, input));
   }
 
-  async persistUploadAsset(device, runId, { buffer, sourceUrl, sortOrder, originalName }) {
+  async persistUploadAsset(device, runId, { buffer, sourceUrl, adapterId, sortOrder, originalName }) {
     const run = await this.assertLeasedJob(device, runId);
+    const local = adapterId === 'local-files';
+    assertUploadMode(run, local);
     if (sortOrder < 0 || sortOrder >= 40) {
       throw new AppError(422, 'PHOTO_DESKTOP_SORT_ORDER_INVALID', 'Некоректний порядок фотографії.');
     }
@@ -741,6 +756,7 @@ export class HoroshopPhotoDesktopService {
     try {
       await client.query('BEGIN');
       const lockedRun = await this.assertLeasedJob(device, runId, client, { forUpdate: true });
+      assertUploadMode(lockedRun, local);
       const current = await client.query(`
         SELECT upload.*, media.url, media.width, media.height, media.size_bytes
         FROM search_horoshop_photo_run_uploads AS upload
@@ -769,6 +785,8 @@ export class HoroshopPhotoDesktopService {
             replacedStorageKey = conflict.storage_key;
           }
         }
+        // A local file has no external source. Its media URL is unique within the draft.
+        if (local) sourceUrl = asset.url;
         const inserted = await client.query(`
           INSERT INTO search_horoshop_photo_run_uploads (
             run_id, media_asset_id, source_url, content_sha256, sort_order
@@ -870,6 +888,7 @@ export class HoroshopPhotoDesktopService {
         if (run.lease_expires_at && new Date(run.lease_expires_at).getTime() <= Date.now()) {
           throw new AppError(409, 'PHOTO_DESKTOP_JOB_LEASE_EXPIRED', 'Час виконання завдання завершився. Оновіть чергу.');
         }
+        assertUploadMode(run, adapterId === 'local-files');
         const uploaded = await client.query(`
           SELECT upload.*, asset.id AS asset_id, asset.url, asset.width, asset.height, asset.size_bytes
           FROM search_horoshop_photo_run_uploads AS upload
@@ -899,6 +918,7 @@ export class HoroshopPhotoDesktopService {
         const finalized = await client.query(`
           UPDATE search_horoshop_photo_runs
           SET status = $2, source_url = $3, adapter_id = $4, found_count = $5,
+              codex_source = CASE WHEN $4 = 'local-files' THEN NULL ELSE codex_source END,
               saved_count = $6, skipped_count = $7, error_message = $8,
               error_details = $9::jsonb, progress = '{"phase":"complete","percentage":100}'::jsonb,
               device_id = NULL, lease_expires_at = NULL, heartbeat_at = NOW(), completed_at = NOW()

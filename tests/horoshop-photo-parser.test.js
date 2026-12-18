@@ -1558,6 +1558,48 @@ test('background queue reuses the shared scraper engine and stores a reviewable 
   assert.equal(Number(assets.rows[0].asset_count), 1);
 });
 
+test('desktop accepts local files without a URL and keeps the selection in a manual draft', async (context) => {
+  const { desktopService, photoService } = createDesktopHarness();
+  const { horoshopPhotoDesktopService: server } = await import('../src/modules/search/horoshop/photo-desktop.service.js');
+  context.mock.method(server, 'createAsset', desktopService.createAsset);
+  context.mock.method(server, 'ensureTargetFolder', async () => ({ id: null }));
+  const selection = await photoService.createSelection({ name: 'Local uploads', entries: ['PHONE-1-BLUE'], userId: ids.admin });
+  const pairing = await desktopService.createPairing(ids.admin);
+  const { accessToken } = await desktopService.claimPairing({ code: pairing.manualCode, deviceName: 'Local files' });
+  const device = await desktopService.authenticate(accessToken);
+  try {
+    const job = (await desktopService.listJobs(device)).find((item) => item.selectionId === selection.id);
+    assert.equal(job.supportsLocalFiles, true);
+    const url = `/api/desktop/photo-parser/jobs/${job.id}`;
+    const auth = (call) => call.set('Authorization', `Bearer ${accessToken}`);
+    const mode = { adapterId: 'local-files' };
+    const source = (input) => auth(request(app).put(`${url}/source`)).send(input);
+    const upload = (buffer, sortOrder) => auth(request(app).post(`${url}/assets`))
+      .query({ ...mode, sortOrder }).type('image/webp').send(buffer);
+    await auth(request(app).post(`${url}/claim`)).expect(200);
+    await source({ sourceUrl: '' }).expect(422);
+    await source({ ...mode, sourceUrl: 'file:///C:/photo.png' }).expect(422);
+    const image = (background) => sharp({ create: { width: 600, height: 600, channels: 3, background } }).webp().toBuffer();
+    const blue = await image('blue');
+    await upload(blue, 0).expect(409);
+    await source(mode).expect(200);
+    await upload(blue, 0).expect(201);
+    await upload(blue, 0).expect(201);
+    await upload(await image('red'), 1).expect(201);
+    await auth(request(app).post(`${url}/complete`)).send({ ...mode, foundCount: 2 }).expect(200);
+    const draft = (await photoService.selection(selection.id)).products[0].modifications[0].draft;
+    assert.equal(draft.sourceKind, 'local-files');
+    assert.equal(draft.sourceUrl, '');
+    assert.equal(draft.publishStatus, 'draft');
+    assert.equal(draft.assets.length, 2);
+    assert.ok(draft.assets.every((asset) => asset.sourceUrl === asset.url));
+    assert.equal((await horoshopPhotoMcpService.selection(ids.admin, selection.id)).targets[0].status, 'transferred');
+  } finally {
+    await desktopService.revokeDevice(device.userId, device.id);
+    await photoService.deleteSelection(selection.id);
+  }
+});
+
 test('desktop batch with two modifications advances from 50 to 100 percent without stale runs', async () => {
   const { photoService, desktopService } = createDesktopHarness();
   const selection = await photoService.createSelection({

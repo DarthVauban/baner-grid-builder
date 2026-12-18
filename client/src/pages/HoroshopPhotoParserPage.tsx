@@ -172,6 +172,7 @@ function DraftRow({
         </a>}
       </div>
     </div>
+    {draft.sourceKind === 'local-files' && <small>Файли з комп’ютера</small>}
     {draft.sourceUrl && <a className="horoshop-photo-target__source-link" href={draft.sourceUrl} target="_blank" rel="noreferrer">
       <Icon name="openInNew" size={14} /> Джерело, вибране у десктопному парсері
     </a>}

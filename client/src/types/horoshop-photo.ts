@@ -40,6 +40,7 @@ export interface HoroshopPhotoDraft {
   modificationId: string | null;
   targetType: 'gallery_common' | 'images';
   sourceUrl: string;
+  sourceKind?: 'local-files';
   parseStatus: HoroshopPhotoParseStatus;
   publishStatus: HoroshopPhotoPublishStatus;
   foundCount: number;

@@ -607,6 +607,17 @@ describe('HoroshopPhotoParserPage', () => {
     expect(screen.getByRole('button', { name: 'Передати в Хорошоп' })).toBeInTheDocument();
   });
 
+  it('labels a manual desktop upload without an external link', async () => {
+    const local = structuredClone(selection);
+    Object.assign(local.products[0].modifications[0].draft, { sourceKind: 'local-files', sourceUrl: '' });
+    vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
+    vi.spyOn(api.horoshopPhotos, 'selection').mockResolvedValue(local);
+    vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
+    renderPage();
+    expect(await screen.findByText('Файли з комп’ютера')).toBeInTheDocument();
+    expect(screen.queryByText('Джерело, вибране у десктопному парсері')).not.toBeInTheDocument();
+  });
+
   it('creates an exact selection from newline-separated names and articles', async () => {
     vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([]);
     vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
