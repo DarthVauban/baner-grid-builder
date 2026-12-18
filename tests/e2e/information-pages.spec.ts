@@ -27,9 +27,11 @@ for (const mobile of [false, true]) {
         const body = mobile
           ? '<main class="main"><section class="blog wrapper"><div class="blog__inner"><h1>Сервіс магазину</h1></div></section></main>'
           : '<div class="layout"><aside class="layout-aside"><nav class="sideMenu">Меню магазину</nav></aside><div class="layout-main"><div class="layout-main-inner"><section class="page"><nav class="breadcrumbs">Головна</nav><h1>Сервіс магазину</h1><div class="page-content"><div class="article-text text"><p>Опис магазину</p></div></div></section></div></div></div>';
+        const header = mobile ? '<header id="header" class="header">' : '<header class="header">';
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-          <style>body{margin:0}.blog__inner{margin:0 16px}.layout{display:flex}.layout-aside{flex:0 0 220px}.layout-main{min-width:0;flex:1}.layout-main-inner{padding:0 20px}</style>
-          <script async src="${workspace}${horoshopWidgetEmbedPath}"></script><header><nav>Навігація вітрини</nav></header>${body}` });
+          <style>body{margin:0}.blog__inner{margin:0 16px}.layout{display:flex}.layout-aside{flex:0 0 220px}.layout-main{min-width:0;flex:1}.layout-main-inner{padding:0 20px}
+          #header{position:fixed;top:0;width:100%;height:48px;z-index:1;background:white}main.main{padding-top:48px}</style>
+          <script async src="${workspace}${horoshopWidgetEmbedPath}"></script>${header}<nav>Навігація вітрини</nav></header>${body}` });
       });
       await page.route(workspace + horoshopWidgetEmbedPath, (route) => route.fulfill({
         contentType: 'application/javascript', body: horoshopWidgetLoaderScript({
@@ -55,6 +57,11 @@ for (const mobile of [false, true]) {
         body: informationPageHtml({ content: { template: 'article', name: 'Доставка', bodyHtml: '<p>Умови доставки</p>' }, publicId: articlePublicId, parentOrigin: storefront, acceptsApplications: true })
       }));
       await page.route(`${base}/frame.js`, (route) => route.fulfill({ contentType: 'application/javascript', body: informationPageFrameScript() }));
+      await page.route(`${workspace}/repair-preview`, (route) => route.fulfill({
+        contentType: 'text/html; charset=utf-8', body: informationPageHtml({ content: { template: 'repair', name: 'Ремонт смартфонів' }, publicId, preview: true })
+      }));
+      await page.route(`${workspace}/preview-shell`, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body{margin:0}iframe{display:block;width:100%;border:0}</style><iframe src="/repair-preview" onload="const root=this.contentDocument.querySelector('main');new ResizeObserver(()=>{this.style.height=Math.ceil(root.getBoundingClientRect().height)+'px'}).observe(root)"></iframe>` }));
       await page.route(`${base}/assets/*`, (route) => route.fulfill({
         path: resolve('src/modules/information-pages/assets', new URL(route.request().url()).pathname.split('/').at(-1)!)
       }));
@@ -91,6 +98,19 @@ for (const mobile of [false, true]) {
       await expect(frame.locator('header, .breadcrumbs')).toHaveCount(0);
       expect((await iframe.boundingBox())?.width).toEqual((await host.boundingBox())?.width);
       await expect.poll(() => frame.locator('html').evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+
+      const servicesLink = frame.getByRole('link', { name: 'Переглянути послуги' });
+      const servicesHeading = frame.getByRole('heading', { name: 'Послуги з ремонту смартфонів' });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await servicesLink.scrollIntoViewIfNeeded();
+      const beforeScroll = await page.evaluate(() => window.scrollY);
+      await servicesLink.click();
+      const expectedTop = mobile ? 64 : 16;
+      await expect.poll(async () => Math.abs(((await servicesHeading.boundingBox())?.y ?? -1000) - expectedTop)).toBeLessThanOrEqual(2);
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(beforeScroll);
+      await expect(servicesHeading).toBeFocused();
+      await expect(frame.locator('.service-picker')).toBeInViewport({ ratio: 0.2 });
+
       if (!mobile) {
         await expect(sidebar).toHaveCSS('display', 'none');
         await expect(desktopContent).toHaveCSS('padding-left', '0px');
@@ -168,6 +188,15 @@ for (const mobile of [false, true]) {
       await dialog.getByRole('textbox', { name: 'Запитання' }).fill('Коли доставите?');
       await dialog.getByRole('button', { name: 'Надіслати' }).click();
       await expect(dialog.getByText('12345', { exact: true })).toBeVisible();
+
+      await page.goto(`${workspace}/preview-shell`);
+      await page.emulateMedia({ reducedMotion: mobile ? 'reduce' : 'no-preference' });
+      const previewFrame = page.frameLocator('iframe');
+      const previewHeading = previewFrame.getByRole('heading', { name: 'Послуги з ремонту смартфонів' });
+      await expect.poll(async () => (await page.locator('iframe').boundingBox())?.height ?? 0).toBeGreaterThan(1000);
+      await previewFrame.getByRole('link', { name: 'Переглянути послуги' }).click();
+      await expect.poll(async () => Math.abs(((await previewHeading.boundingBox())?.y ?? -1000) - 16)).toBeLessThanOrEqual(2);
+      await expect(previewHeading).toBeFocused();
     });
   });
 }

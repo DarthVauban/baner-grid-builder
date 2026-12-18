@@ -23,6 +23,22 @@ function installFrame(target, drawIcons) {
   notices.className = 'application-message';
   notices.setAttribute('role', 'status');
   const embedded = parentOrigin && target.parent !== target;
+  const services = root.querySelector('#services');
+  const servicesLink = root.querySelector('.hero a[href="#services"]');
+  if (services && servicesLink) {
+    servicesLink.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      services.focus({ preventScroll: true });
+      if (embedded) {
+        const offset = services.getBoundingClientRect().top + target.scrollY;
+        target.parent.postMessage({ type: 'mt-information-page:scroll-services', publicId, offset }, parentOrigin);
+      } else {
+        const behavior = target.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+        services.scrollIntoView({ block: 'start', behavior });
+      }
+    });
+  }
   root.addEventListener('click', (event) => {
     const action = event.target.closest('[data-application-trigger]');
     if (!action) return;
