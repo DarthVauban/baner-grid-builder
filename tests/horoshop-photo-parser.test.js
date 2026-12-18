@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test, { after, before } from 'node:test';
 import sharp from 'sharp';
 import request from 'supertest';
@@ -21,6 +21,9 @@ const { resolveHoroshopPhotoSelection } = await import('../src/modules/search/ho
 const { HoroshopPhotoService } = await import('../src/modules/search/horoshop/photo.service.js');
 const { HoroshopPhotoDesktopService } = await import('../src/modules/search/horoshop/photo-desktop.service.js');
 const { horoshopPhotoMcpService } = await import('../src/modules/search/horoshop/photo-mcp.service.js');
+const { photoMcpIssuer, photoMcpResource, photoMcpScope } = await import('../src/modules/search/horoshop/photo-mcp-oauth.service.js');
+const { createAccessToken } = await import('../src/lib/jwt.js');
+const { env } = await import('../src/config/env.js');
 const { default: app } = await import('../src/app.js');
 const { ensureBootstrapAdmin } = await import('../src/modules/users/user.service.js');
 
@@ -186,6 +189,139 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     await horoshopPhotoMcpService.revokeToken(ids.admin);
   }
   await rpc('tools/list', {}).expect(401);
+});
+
+test('Codex OAuth discovers the MCP server, consents through Workspace, exchanges PKCE codes, rotates and revokes access', async () => {
+  const cookie = `${env.COOKIE_NAME}=${createAccessToken({ id: ids.admin, role: 'admin' })}`;
+  const mcp = (token) => {
+    const call = request(app).post('/mcp').set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+    return token ? call.set('Authorization', `Bearer ${token}`) : call;
+  };
+  const challengeResponse = await mcp().expect(401);
+  assert.match(challengeResponse.headers['www-authenticate'], /resource_metadata=/u);
+  const metadata = await request(app).get('/.well-known/oauth-protected-resource/mcp').expect(200);
+  assert.equal(metadata.body.resource, photoMcpResource);
+  assert.deepEqual(metadata.body.authorization_servers, [photoMcpIssuer]);
+  assert.deepEqual(metadata.body.scopes_supported, [photoMcpScope]);
+  const discovery = await request(app).get('/.well-known/oauth-authorization-server').expect(200);
+  assert.deepEqual(discovery.body.code_challenge_methods_supported, ['S256']);
+  assert.deepEqual(discovery.body.token_endpoint_auth_methods_supported, ['none']);
+  const pathOf = (field) => new URL(discovery.body[field]).pathname;
+  const callback = 'http://127.0.0.1:48291/callback/codex-test';
+  const registration = {
+    client_name: 'Codex', redirect_uris: ['http://127.0.0.1/callback/codex-test'],
+    token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code']
+  };
+  await request(app).post(pathOf('registration_endpoint'))
+    .send({ ...registration, redirect_uris: ['https://untrusted.example/callback'] }).expect(400);
+  const registered = await request(app).post(pathOf('registration_endpoint')).send(registration).expect(201);
+  const clientId = registered.body.client_id;
+  assert.equal(registered.body.token_endpoint_auth_method, 'none');
+  assert.equal(registered.body.client_secret, undefined);
+  const verifier = randomBytes(32).toString('base64url');
+  const state = randomBytes(32).toString('base64url');
+  const authorizeInput = {
+    client_id: clientId, redirect_uri: callback, response_type: 'code',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    state, resource: photoMcpResource, scope: photoMcpScope
+  };
+  const authorize = (input = {}) => request(app).get(pathOf('authorization_endpoint')).query({ ...authorizeInput, ...input });
+  const token = (input) => request(app).post(pathOf('token_endpoint')).type('form').send({ client_id: clientId, resource: photoMcpResource, ...input });
+  const decide = (id, approved, origin = photoMcpIssuer) => request(app).post(`/api/mcp/authorization/${id}`)
+    .set('Cookie', cookie).set('Origin', origin).send({ approved });
+  async function beginConsent() {
+    const authorized = await authorize().expect(302);
+    assert.match(authorized.headers.location, /^\/mcp-connect\/[0-9a-f-]+$/u);
+    return authorized.headers.location.split('/').at(-1);
+  }
+  async function consentCode() {
+    const id = await beginConsent();
+    const decision = await decide(id, true).expect(200);
+    const url = new URL(decision.body.data.redirectUrl);
+    assert.equal(url.origin, new URL(callback).origin);
+    assert.equal(url.pathname, new URL(callback).pathname);
+    assert.equal(url.searchParams.get('state'), state);
+    assert.equal(url.searchParams.has('access_token'), false);
+    return { id, code: url.searchParams.get('code') };
+  }
+  try {
+    await authorize({ redirect_uri: 'http://127.0.0.1:48291/other' }).expect(400);
+    const wrongResource = await authorize({ resource: 'https://other.example/mcp' }).expect(302);
+    assert.equal(new URL(wrongResource.headers.location).searchParams.get('error'), 'invalid_target');
+    const first = await beginConsent();
+    await request(app).get(`/api/mcp/authorization/${first}`).expect(401);
+    const details = await request(app).get(`/api/mcp/authorization/${first}`).set('Cookie', cookie).expect(200);
+    assert.equal(details.body.data.clientName, 'Codex');
+    assert.equal(details.body.data.redirectUri, callback);
+    assert.equal(details.body.data.code_challenge, undefined);
+    await decide(first, true, 'https://untrusted.example').expect(403);
+    const approved = await decide(first, true).expect(200);
+    const redirect = new URL(approved.body.data.redirectUrl);
+    assert.equal(redirect.searchParams.get('state'), state);
+    assert.equal(redirect.searchParams.has('access_token'), false);
+    await decide(first, true).expect(410);
+
+    const exchange = {
+      grant_type: 'authorization_code', code: redirect.searchParams.get('code'),
+      redirect_uri: callback, code_verifier: verifier
+    };
+    await token({ ...exchange, code_verifier: 'a'.repeat(43) }).expect(400);
+    await token({ ...exchange, redirect_uri: 'http://127.0.0.1:9999/callback/codex-test' }).expect(400);
+    await token({ ...exchange, resource: 'https://other.example/mcp' }).expect(400);
+    const issued = (await token(exchange).expect(200)).body;
+    assert.equal(issued.token_type, 'Bearer');
+    assert.equal(issued.scope, photoMcpScope);
+    assert.equal(issued.expires_in, 3600);
+    await token(exchange).expect(400);
+    await mcp(issued.access_token).expect(200);
+    await mcp(issued.refresh_token).expect(401);
+    const connections = await request(app).get('/api/search/horoshop/photos/mcp/oauth/connections').set('Cookie', cookie).expect(200);
+    assert.equal(connections.body.data.length, 1);
+    assert.equal(connections.body.data[0].clientName, 'Codex');
+    assert.equal(connections.body.data[0].access_hash, undefined);
+
+    const refreshed = (await token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token }).expect(200)).body;
+    assert.notEqual(refreshed.access_token, issued.access_token);
+    assert.notEqual(refreshed.refresh_token, issued.refresh_token);
+    await mcp(issued.access_token).expect(401);
+    await mcp(refreshed.access_token).expect(200);
+    await token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token }).expect(400);
+    await mcp(refreshed.access_token).expect(401);
+
+    const denied = await decide(await beginConsent(), false).expect(200);
+    assert.equal(new URL(denied.body.data.redirectUrl).searchParams.get('error'), 'access_denied');
+    assert.equal(new URL(denied.body.data.redirectUrl).searchParams.get('state'), state);
+
+    const second = await consentCode();
+    const exchanges = await Promise.all([
+      token({ ...exchange, code: second.code }),
+      token({ ...exchange, code: second.code })
+    ]);
+    assert.deepEqual(exchanges.map((response) => response.status).sort(), [200, 400]);
+    const again = exchanges.find((response) => response.status === 200).body;
+    const active = await request(app).get('/api/search/horoshop/photos/mcp/oauth/connections').set('Cookie', cookie).expect(200);
+    assert.equal(active.body.data.length, 1);
+    await request(app).delete(`/api/search/horoshop/photos/mcp/oauth/connections/${active.body.data[0].id}`)
+      .set('Cookie', cookie).expect(204);
+    await mcp(again.access_token).expect(401);
+    await token({ grant_type: 'refresh_token', refresh_token: again.refresh_token }).expect(400);
+
+    const third = await consentCode();
+    const final = (await token({ ...exchange, code: third.code }).expect(200)).body;
+    await pool.query("UPDATE users SET status = 'pending' WHERE id = $1", [ids.admin]);
+    try {
+      await mcp(final.access_token).expect(401);
+      await token({ grant_type: 'refresh_token', refresh_token: final.refresh_token }).expect(400);
+    } finally {
+      await pool.query("UPDATE users SET status = 'approved' WHERE id = $1", [ids.admin]);
+    }
+    await request(app).post(pathOf('revocation_endpoint')).type('form')
+      .send({ client_id: clientId, token: final.refresh_token, token_type_hint: 'refresh_token' }).expect(200);
+    await mcp(final.access_token).expect(401);
+  } finally {
+    await pool.query('DELETE FROM search_horoshop_photo_mcp_oauth_clients WHERE id = $1', [clientId]);
+  }
 });
 
 test('eight MCP search workers share a durable queue, submit immediately, and retry parser failures', async () => {

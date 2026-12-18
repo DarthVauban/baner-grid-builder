@@ -21,6 +21,8 @@ import type {
   HoroshopPhotoCodexSelection,
   HoroshopPhotoDesktopDevice,
   HoroshopPhotoDesktopPairing,
+  HoroshopPhotoMcpOAuthConnection,
+  HoroshopPhotoMcpOAuthRequest,
   HoroshopPhotoPublicationMode,
   HoroshopPhotoPublication,
   HoroshopPhotoPublishProgress,
@@ -112,6 +114,14 @@ export const horoshopApi = {
     issueCodexToken: () => request<{ token: string; expiresAt: string }>('/api/search/horoshop/photos/mcp/token',
       { method: 'POST', body: jsonBody({}) }),
     revokeCodexToken: () => request<void>('/api/search/horoshop/photos/mcp/token', { method: 'DELETE' }),
+    mcpOAuthRequest: (id: string) => request<HoroshopPhotoMcpOAuthRequest>(`/api/mcp/authorization/${encodeURIComponent(id)}`),
+    decideMcpOAuthRequest: (id: string, approved: boolean) => request<{ redirectUrl: string }>(
+      `/api/mcp/authorization/${encodeURIComponent(id)}`, { method: 'POST', body: jsonBody({ approved }) }
+    ),
+    mcpOAuthConnections: () => request<HoroshopPhotoMcpOAuthConnection[]>('/api/search/horoshop/photos/mcp/oauth/connections'),
+    revokeMcpOAuthConnection: (id: string) => request<void>(
+      `/api/search/horoshop/photos/mcp/oauth/connections/${encodeURIComponent(id)}`, { method: 'DELETE' }
+    ),
     history: () => request<HoroshopPhotoPublication[]>('/api/search/horoshop/photos/publications'),
     catalogSyncStatus: () => request<{ integration: HoroshopIntegration }>(
       '/api/search/horoshop/photos/catalog/sync'

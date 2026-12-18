@@ -278,6 +278,11 @@
 .horoshop-photo-mcp-card .field input { min-width: 0; height: 44px; padding: 8px 12px; background: var(--surface-soft); font: 13px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .horoshop-photo-mcp-card__field-row > .button { min-height: 44px; }
 .horoshop-photo-mcp-card__token-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.horoshop-photo-mcp-connections { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.horoshop-photo-mcp-connections li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+.horoshop-photo-mcp-connections li > div { min-width: 0; display: grid; gap: 4px; }
+.horoshop-photo-mcp-connections strong { color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+.horoshop-photo-mcp-connections small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .horoshop-photo-mcp-card__new-token { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 13px; padding: 12px; background: var(--surface-soft); }
 .horoshop-photo-mcp-card__new-token .field input { background: var(--surface); }
 .horoshop-photo-mcp-alert { margin: 0; border-radius: 11px; padding: 9px 12px; color: var(--danger); background: #fff2f4; font-size: 13px; overflow-wrap: anywhere; }

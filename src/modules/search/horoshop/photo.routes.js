@@ -9,6 +9,7 @@ import { requireToolAccess } from '../../access/access.service.js';
 import { horoshopCatalogService } from './catalog.service.js';
 import { horoshopPhotoDesktopService } from './photo-desktop.service.js';
 import { horoshopPhotoMcpService } from './photo-mcp.service.js';
+import { horoshopPhotoMcpOAuthService } from './photo-mcp-oauth.service.js';
 import { horoshopPhotoService } from './photo.service.js';
 
 const router = Router();
@@ -103,6 +104,16 @@ router.get('/desktop/devices', asyncHandler(async (req, res) => {
 
 router.get('/mcp/token', asyncHandler(async (req, res) => {
   res.json({ data: await horoshopPhotoMcpService.tokenStatus(req.user.id) });
+}));
+
+router.get('/mcp/oauth/connections', asyncHandler(async (req, res) => {
+  res.json({ data: await horoshopPhotoMcpOAuthService.connections(req.user.id) });
+}));
+
+router.delete('/mcp/oauth/connections/:id', asyncHandler(async (req, res) => {
+  const { id } = parseInput(uuidParams, req.params);
+  await horoshopPhotoMcpOAuthService.revokeConnection(req.user.id, id);
+  res.status(204).end();
 }));
 
 router.post('/mcp/token', asyncHandler(async (req, res) => {

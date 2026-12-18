@@ -12,6 +12,7 @@ const labels: Record<Target['status'], string> = {
   ready_for_review: 'До перегляду', transferred: 'У робочому просторі', partially_transferred: 'Передано частково'
 };
 const tokenKey = ['horoshop-photo-mcp-token'] as const;
+const oauthConnectionsKey = ['horoshop-photo-mcp-oauth-connections'] as const;
 
 function codexPrompt(id: string) {
   return `Підготуй фото для вибірки Хорошоп ${id} через MCP mt-workspace-horoshop-photos. `
@@ -174,6 +175,11 @@ export function HoroshopPhotoMcpSettings() {
   const copy = useCodexClipboard();
   const cache = useQueryClient();
   const credentials = useQuery({ queryKey: tokenKey, queryFn: api.horoshopPhotos.codexToken });
+  const oauthConnections = useQuery({ queryKey: oauthConnectionsKey, queryFn: api.horoshopPhotos.mcpOAuthConnections });
+  const revokeOAuth = useMutation({
+    mutationFn: (id: string) => api.horoshopPhotos.revokeMcpOAuthConnection(id),
+    onSuccess: () => cache.invalidateQueries({ queryKey: oauthConnectionsKey })
+  });
   const issue = useMutation({ mutationFn: api.horoshopPhotos.issueCodexToken, onSuccess: (value) => {
     setToken(value.token);
     cache.setQueryData(tokenKey, { expiresAt: value.expiresAt });
@@ -198,17 +204,40 @@ export function HoroshopPhotoMcpSettings() {
           <Icon name="copy" size={16} /> Скопіювати адресу
         </button>
       </div>
-      <p>У Codex виберіть <strong>Streamable HTTP</strong> і передайте токен через змінну середовища <code>MT_PHOTO_MCP_TOKEN</code>.</p>
+      <p>У Codex виберіть <strong>Streamable HTTP</strong> і відкрийте підключення через OAuth. Увійдіть у Workspace та підтвердьте доступ на сторінці згоди.</p>
     </div>
     <div className="horoshop-photo-mcp-card__section">
       <div className="horoshop-photo-mcp-card__token-heading">
-        <h3>Токен доступу</h3>
+        <h3>OAuth-підключення</h3>
+        {oauthConnections.isPending && <span className="horoshop-photo-mcp-card__status" role="status">Завантажуємо…</span>}
+        {oauthConnections.data && <span className="horoshop-photo-mcp-card__status" data-active={oauthConnections.data.length > 0}>
+          {oauthConnections.data.length ? `Активні: ${oauthConnections.data.length}` : 'Підключень немає'}
+        </span>}
+      </div>
+      <p>Codex отримує та оновлює токен після підтвердження доступу у Workspace.</p>
+      {Boolean(oauthConnections.data?.length) && <ul className="horoshop-photo-mcp-connections">
+        {oauthConnections.data?.map((connection) => <li key={connection.id}>
+          <div><strong>{connection.clientName}</strong>
+            <small>{new URL(connection.redirectUri).host} · Доступ до {new Date(connection.expiresAt).toLocaleDateString('uk-UA')}</small>
+          </div>
+          <button className="button button--danger button--small" type="button" disabled={revokeOAuth.isPending}
+            aria-label={`Відкликати OAuth-підключення ${connection.clientName}`}
+            onClick={() => revokeOAuth.mutate(connection.id)}>Відкликати</button>
+        </li>)}
+      </ul>}
+      {(oauthConnections.error || revokeOAuth.error) && <p className="horoshop-photo-mcp-alert" role="alert">
+        {(oauthConnections.error || revokeOAuth.error)?.message}
+      </p>}
+    </div>
+    <div className="horoshop-photo-mcp-card__section">
+      <div className="horoshop-photo-mcp-card__token-heading">
+        <h3>Ручний токен доступу</h3>
         {credentials.isPending && <span className="horoshop-photo-mcp-card__status" role="status">Перевіряємо токен…</span>}
         {credentials.data && <span className="horoshop-photo-mcp-card__status" data-active={Boolean(expiresAt)}>
           {expiresAt ? `Чинний до ${new Date(expiresAt).toLocaleDateString('uk-UA')}` : 'Токен не створено'}
         </span>}
       </div>
-      <p>Токен дає Codex доступ до ваших вибірок фото Хорошоп.</p>
+      <p>Для ручного підключення передайте токен через змінну середовища <code>MT_PHOTO_MCP_TOKEN</code>.</p>
       {token && <div className="horoshop-photo-mcp-card__new-token">
         <div className="horoshop-photo-mcp-card__field-row">
           <label className="field"><span>Новий токен</span><input readOnly value={token} type="password" /></label>

@@ -4,6 +4,8 @@ import { AppError } from '../../../lib/app-error.js';
 import { assertUserPhotoAccess } from './photo-desktop.service.js';
 import { horoshopPhotoService, targetKey } from './photo.service.js';
 import { HoroshopPhotoMcpSearchService } from './photo-mcp-search.service.js';
+import { horoshopPhotoMcpOAuthService } from './photo-mcp-oauth.service.js';
+import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 
 export const photoSourceDomains = ['rozetka.com.ua', 'comfy.ua', 'allo.ua', 'foxtrot.com.ua', 'prom.ua'];
 
@@ -27,9 +29,10 @@ function tokenHash(token) {
 }
 
 export class HoroshopPhotoMcpService {
-  constructor({ database = pool, photos = horoshopPhotoService } = {}) {
+  constructor({ database = pool, photos = horoshopPhotoService, oauth = horoshopPhotoMcpOAuthService } = {}) {
     this.db = database;
     this.photos = photos;
+    this.oauth = oauth;
     this.search = new HoroshopPhotoMcpSearchService({
       database,
       loadSelection: (userId, selectionId) => this.selection(userId, selectionId, { includeSearch: false }),
@@ -60,6 +63,15 @@ export class HoroshopPhotoMcpService {
   }
 
   async authenticate(authorization) {
+    const oauthToken = /^Bearer (mtphoto_oauth_[\w-]{43})$/iu.exec(authorization || '')?.[1];
+    if (oauthToken) {
+      try {
+        return (await this.oauth.verifyAccessToken(oauthToken)).extra.userId;
+      } catch (error) {
+        if (!(error instanceof InvalidTokenError)) throw error;
+        throw new AppError(401, 'PHOTO_MCP_INVALID_TOKEN', 'Потрібен чинний токен Codex для фото Хорошоп.');
+      }
+    }
     const token = /^Bearer (mtphoto_[\w-]{43})$/iu.exec(authorization || '')?.[1];
     if (token) {
       const { rows } = await this.db.query(`
