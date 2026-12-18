@@ -251,6 +251,44 @@ describe('HoroshopPhotoParserPage', () => {
     expect(progress).toHaveBeenCalledWith(selection.id);
   });
 
+  it('copies parallel search instructions and displays worker and parser progress independently', async () => {
+    vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
+    vi.spyOn(api.horoshopPhotos, 'selection').mockResolvedValue(selection);
+    vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
+    const user = userEvent.setup();
+    const clipboard = vi.spyOn(navigator.clipboard, 'writeText');
+    vi.spyOn(api.horoshopPhotos, 'codexSelection').mockResolvedValue({
+      id: selection.id, name: selection.name,
+      search: {
+        id: 'search-1', status: 'searching', startedAt: '2026-08-20T08:00:00Z', finishedAt: null,
+        workerLimit: 8, activeWorkers: 1, total: 2, pendingCount: 0, searchingCount: 1,
+        foundCount: 1, notFoundCount: 0, waitingParserCount: 0, readyCount: 1, receivedCount: 0, preparedCount: 1, attentionCount: 0,
+        workers: [
+          { id: 1, status: 'searching', currentTarget: { title: 'Example One Silver', sku: 'PHONE-1-SILVER' }, checked: 1, found: 1 },
+          { id: 2, status: 'idle', currentTarget: null, checked: 0, found: 0 }
+        ]
+      },
+      targets: [
+        { productId: 'product-1', modificationId: 'modification-black', title: 'Example One Black', sku: 'PHONE-1-BLACK',
+          status: 'ready_for_review', sourceUrl: 'https://comfy.ua/example-black', reason: 'Збіг', previewCount: 3,
+          previewErrorCount: 0, transferredCount: 0, searchStatus: 'found' },
+        { productId: 'product-1', modificationId: 'modification-without-title', title: 'Example One Silver', sku: 'PHONE-1-SILVER',
+          status: 'needs_source', sourceUrl: '', reason: '', previewCount: 0, previewErrorCount: 0, transferredCount: 0,
+          searchStatus: 'searching', searchWorker: 1 }
+      ]
+    });
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Скопіювати завдання для Codex' }));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('максимальну доступну кількість субагентів'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_claim_search_target'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_search_result'));
+    expect(await screen.findByRole('progressbar', { name: 'Пошук джерел' })).toHaveAttribute('value', '1');
+    expect(screen.getByRole('progressbar', { name: 'Фото підготовлено' })).toHaveAttribute('value', '1');
+    expect(screen.getByText('Субагенти активні').parentElement).toHaveTextContent('1 / 8');
+    expect(screen.getByRole('list', { name: 'Субагенти Codex' })).toHaveTextContent('Example One Silver');
+    expect(screen.getByText('Шукає субагент 1')).toBeVisible();
+  });
+
   it('shows verified cleanup and retained failed photos in publication history', async () => {
     vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([]);
     const entry = { id: 'history-1', article: 'PHONE-SUCCESS', targetType: 'images' as const,

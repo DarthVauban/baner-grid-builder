@@ -8,11 +8,15 @@ import { horoshopPhotoMcpService, photoSourceDomains } from './photo-mcp.service
 
 const router = Router();
 const selectionId = z.string().uuid();
+const searchId = z.string().uuid();
+const worker = z.number().int().min(1).max(100);
+const sourceUrl = z.string().max(2_000).nullable();
+const reason = z.string().trim().min(1).max(500);
 const source = z.object({
   productId: z.string().uuid(),
   modificationId: z.string().uuid().nullable().optional(),
-  sourceUrl: z.string().max(2_000).nullable(),
-  reason: z.string().trim().min(1).max(500)
+  sourceUrl,
+  reason
 });
 
 function toolResult(data, isError = false) {
@@ -31,11 +35,11 @@ function runTool(action) {
 }
 
 export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
-  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.0.0' }, {
-    instructions: 'Read the selection before searching. Verify exact model, SKU when available, and modification. Submit product pages with evidence. Poll selection status to see usable local previews. The human selects and sends photographs in Photo Parser.'
+  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.1.0' }, {
+    instructions: 'Read the selection before searching. For a photo search task, explicitly delegate independent search work to the maximum number of available Codex subagents, up to the number of pending targets. Start a search session, assign each agent a unique worker number, and let agents repeatedly claim one target, verify its exact model/SKU/modification via web search (use browser only when necessary), and submit a result immediately. Never duplicate a reservation. The main agent coordinates, monitors live preview status, redistributes released or expired work, retries rejected sources, and finishes only when the search and parser have reached terminal states or reports a concrete blocker. The human selects and sends photographs in Photo Parser.'
   });
   server.registerTool('horoshop_photo_selection', {
-    description: 'Read targets and live parser status for one owned Horoshop selection. ready_for_review means the desktop reported usable local previews. Follow nextOffset for larger selections.',
+    description: 'Read targets, overall search-session progress and live parser status for one owned Horoshop selection. ready_for_review means the desktop reported usable local previews. Follow nextOffset for larger selections.',
     inputSchema: { selectionId, offset: z.number().int().nonnegative().optional() },
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, runTool(async ({ selectionId: id, offset = 0 }) => {
@@ -51,6 +55,32 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
     inputSchema: { selectionId, sources: z.array(source).min(1).max(25) },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   }, runTool(({ selectionId: id, sources }) => service.submitSources(userId, id, sources)));
+  server.registerTool('horoshop_photo_start_search', {
+    description: 'Coordinator: start or resume a durable parallel search session. Pass the maximum number of available subagents (only as many as useful pending targets). Returns search id, task counts, worker slots, and live parser counts.',
+    inputSchema: { selectionId, workerLimit: worker },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+  }, runTool(({ selectionId: id, workerLimit }) => service.search.start(userId, id, workerLimit)));
+  server.registerTool('horoshop_photo_claim_search_target', {
+    description: 'Subagent: claim the next unassigned product or modification using your unique worker number. Search only this target. Returns its claimId, exact identity and previously tried URLs. Submit a result before claiming the next target. Idle means no target is currently available; the coordinator may resume work after parser failures.',
+    inputSchema: { selectionId, searchId, worker },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id, searchId: session, worker: slot }) => service.search.claim(userId, id, session, slot)));
+  server.registerTool('horoshop_photo_submit_search_result', {
+    description: 'Subagent: immediately queue the verified product page for your claimed target, with a concise reason proving the exact match. Use null with evidence if no exact source exists. Continue claiming targets after accepted=true. If rejected, try an alternative without reusing previously tried URLs.',
+    inputSchema: { selectionId, searchId, worker, claimId: z.string().uuid(), sourceUrl, reason },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+  }, runTool(({ selectionId: id, searchId: session, worker: slot, claimId, ...result }) =>
+    service.search.submit(userId, id, session, slot, claimId, result)));
+  server.registerTool('horoshop_photo_release_search_worker', {
+    description: 'Coordinator: return an interrupted worker’s unfinished claim to the shared search queue so a replacement can claim it. In-flight submissions retain their reservation until completion or expiry.',
+    inputSchema: { selectionId, searchId, worker },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id, searchId: session, worker: slot }) => service.search.release(userId, id, session, slot)));
+  server.registerTool('horoshop_photo_finish_search', {
+    description: 'Coordinator: record completion only when there are no unclaimed or claimed targets, no queued/running parser jobs, and all results have reached review, transfer, or attention. Returns current progress and stays open when more work remains.',
+    inputSchema: { selectionId, searchId },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id, searchId: session }) => service.search.finish(userId, id, session)));
   return server;
 }
 
