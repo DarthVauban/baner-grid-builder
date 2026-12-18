@@ -86,6 +86,8 @@ for (const mobile of [false, true]) {
       await expect(page.getByText('Навігація вітрини')).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Сервіс магазину' })).toBeVisible();
       await expect(frame.getByRole('heading', { level: 1 })).toContainText('Ремонт смартфонів');
+      await expect(frame.getByRole('heading', { name: 'Чому обирають наш сервіс' })).toHaveCount(1);
+      await expect(frame.locator('main')).not.toContainText(/Mobile\s+Trend/i);
       await expect(frame.locator('header, .breadcrumbs')).toHaveCount(0);
       expect((await iframe.boundingBox())?.width).toEqual((await host.boundingBox())?.width);
       await expect.poll(() => frame.locator('html').evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
@@ -99,10 +101,27 @@ for (const mobile of [false, true]) {
         await expect(page.locator('[data-mt-information-page-repair]')).toHaveCount(0);
         await frame.locator('.service-select select').selectOption('diagnostics');
       }
+      const contact = frame.getByRole('region', { name: 'Зв’яжіться з нами' });
+      const contactPhone = contact.getByRole('link', { name: '+380 63 959 21 26' });
+      await expect(contactPhone).toBeVisible();
+      await expect(contactPhone).toHaveAttribute('href', 'tel:+380639592126');
+      await expect(contact).toHaveCSS('flex-direction', mobile ? 'column' : 'row');
+      expect(await contact.evaluate((element) => element.nextElementSibling?.getAttribute('aria-labelledby'))).toBe('faq');
+      await expect(frame.getByRole('link', { name: '+380 63 959 21 26' })).toHaveCount(1);
+
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       const faq = frame.locator('.faq');
       const question = faq.locator('details').nth(1);
-      await question.locator('summary').scrollIntoViewIfNeeded();
+      const summary = question.locator('summary');
+      await summary.scrollIntoViewIfNeeded();
+      await expect(question).toHaveCSS('border-radius', '15px');
+      await expect(question).toHaveCSS('overflow', 'clip');
+      await expect(summary).toHaveCSS('border-radius', '15px');
+      if (!mobile) {
+        await summary.hover();
+        await expect(summary).toHaveCSS('background-color', 'rgb(255, 243, 189)');
+        await expect(summary).toHaveCSS('border-radius', '15px');
+      }
       const animated = await faq.evaluate(async (element) => {
         const entries = [...element.querySelectorAll('details')].slice(0, 2);
         const heights = () => entries.map((entry) => entry.getBoundingClientRect().height);
@@ -124,18 +143,17 @@ for (const mobile of [false, true]) {
       });
       expect(animated).toEqual([true, true]);
       await expect(faq.locator('details[open]')).toHaveCount(1);
+      await expect(summary).toHaveCSS('border-radius', '15px');
 
       await page.emulateMedia({ reducedMotion: 'reduce' });
       expect(await question.evaluate((element) => getComputedStyle(element, '::details-content').transitionDuration)).toBe('0s');
-      await question.locator('summary').click();
+      await summary.click();
       await expect(faq.locator('details[open]')).toHaveCount(0);
       await expect.poll(async () => {
         const content = await frame.locator('main').boundingBox();
         const bounds = await iframe.boundingBox();
         return Math.abs((content?.height ?? 0) - (bounds?.height ?? -100));
       }).toBeLessThanOrEqual(1);
-      const footerPhone = frame.locator('.page-contact a');
-      await expect(footerPhone).toHaveAttribute('href', 'tel:+380639592126');
       await expect(frame.getByRole('link', { name: 'Запитати про ремонт' })).toHaveAttribute('href', 'tel:+380639592126');
       await expect(frame.locator('.service-detail a[href="tel:+380639592126"]')).toHaveCount(12);
       await expect(frame.locator('[data-application-trigger]')).toHaveCount(0);
