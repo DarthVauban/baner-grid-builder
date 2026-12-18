@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../../lib/app-error.js';
 import { targetKey } from './photo.service.js';
-import { decodeIllustration, imageHash, manufacturerUrl, prepareImage } from './photo-mcp-images.js';
+import { checkReferencePriority, decodeIllustration, imageHash, prepareImage, referencePriority, referenceUrl } from './photo-mcp-images.js';
 
 const claimDurationMs = 10 * 60 * 1_000;
 const maximumSourceAttempts = 3;
@@ -259,7 +259,7 @@ export class HoroshopPhotoMcpSearchService {
       return {
         status: 'claimed', claimId: task.claim.id, expiresAt: new Date(task.claim.expiresAt),
         target, role, attemptedSources: task.attemptedSources,
-        ...(worker === 9 ? { attemptedReferences: task.attemptedReferences || [] } : {}),
+        ...(worker === 9 ? { referencePriority, attemptedReferences: task.attemptedReferences || [] } : {}),
         ...(worker === 10 ? { reference: task.reference } : {})
       };
     });
@@ -409,22 +409,23 @@ export class HoroshopPhotoMcpSearchService {
   }
 
   async manufacturer(userId, args) {
-    const { catalogUrl, imageUrl, reason, selectionId } = args;
-    const catalog = catalogUrl && manufacturerUrl(catalogUrl);
-    const photo = imageUrl && manufacturerUrl(imageUrl);
+    const { catalogUrl, imageUrl, checkedSources, reason, selectionId } = args;
+    const catalog = catalogUrl && referenceUrl(catalogUrl);
+    const photo = imageUrl && referenceUrl(imageUrl);
     if (Boolean(catalog) !== Boolean(photo) || (catalog && (this.normalizeSource(catalog) || this.normalizeSource(photo)))) {
-      throw new AppError(422, 'PHOTO_MCP_MANUFACTURER_INVALID', 'Вкажіть сторінку виробника та її фото або два null.');
+      throw new AppError(422, 'PHOTO_MCP_MANUFACTURER_INVALID', 'Вкажіть картку товару та її фото поза п’ятьма основними магазинами або два null.');
     }
-    return this.withImageClaim(userId, args, 9, imageHash(JSON.stringify([catalog, photo])), async (task) => {
+    checkReferencePriority(catalog, checkedSources);
+    return this.withImageClaim(userId, args, 9, imageHash(JSON.stringify([catalog, photo, checkedSources])), async (task) => {
       if (!photo) return null;
       if (task.attemptedReferences?.includes(photo)) {
-        throw new AppError(422, 'PHOTO_MCP_SEARCH_SOURCE_REPEATED', 'Потрібне інше фото виробника.');
+        throw new AppError(422, 'PHOTO_MCP_SEARCH_SOURCE_REPEATED', 'Потрібне інше вихідне фото.');
       }
       return prepareImage(await this.downloadReference(photo));
     }, async (db, runId, task, buffer) => {
       if (!buffer) {
         task.status = 'not_found';
-        return { reason };
+        return { reason, checkedSources };
       }
       const id = randomUUID();
       await db.query(`
@@ -432,11 +433,12 @@ export class HoroshopPhotoMcpSearchService {
         VALUES ($1, $2, $3, decode($4, 'base64'))
         ON CONFLICT (run_id) DO UPDATE SET id = EXCLUDED.id, reference_image = EXCLUDED.reference_image, generated_image = NULL
       `, [runId, selectionId, id, buffer.toString('base64')]);
-      task.reference = { id, catalogUrl: catalog, imageUrl: photo, sha256: imageHash(buffer), evidence: reason };
+      task.reference = { id, catalogUrl: catalog, imageUrl: photo, sha256: imageHash(buffer), evidence: reason,
+        source: checkedSources.at(-1) };
       (task.attemptedReferences ??= []).push(photo);
       task.stage = 'illustrator';
       task.status = 'pending';
-      return { nextStage: 'illustrator', reason };
+      return { nextStage: 'illustrator', reason, checkedSources };
     });
   }
 
@@ -445,7 +447,7 @@ export class HoroshopPhotoMcpSearchService {
       const { rows: [row] } = await db.query(`
         SELECT reference_image FROM search_horoshop_photo_illustrations WHERE run_id = $1 AND id = $2
       `, [runId, task.reference.id]);
-      if (!row) throw new AppError(409, 'PHOTO_MCP_REFERENCE_MISSING', 'Фото виробника більше недоступне.');
+      if (!row) throw new AppError(409, 'PHOTO_MCP_REFERENCE_MISSING', 'Вихідне фото більше недоступне.');
       task.claim.referenceRead = task.reference.id;
       task.claim.expiresAt = this.now() + claimDurationMs;
       return { image: row.reference_image };
@@ -481,7 +483,7 @@ export class HoroshopPhotoMcpSearchService {
         const candidate = {
           kind: 'generated', sourceUrl: task.reference.catalogUrl, referenceUrl: task.reference.imageUrl,
           illustrationId: referenceId, referenceSha256: task.reference.sha256, generatedSha256: imageHash(buffer),
-          evidence: task.reference.evidence, reason
+          evidence: task.reference.evidence, referenceSource: task.reference.source, reason
         };
         const saved = await this.saveGenerated(db, runId, candidate);
         if (!saved) throw new AppError(409, 'PHOTO_MCP_RUN_CHANGED', 'Парсер уже обробляє інше джерело цього товару.');
@@ -489,7 +491,7 @@ export class HoroshopPhotoMcpSearchService {
           UPDATE search_horoshop_photo_illustrations SET generated_image = decode($3, 'base64')
           WHERE run_id = $1 AND id = $2 AND generated_image IS NULL RETURNING id
         `, [runId, referenceId, buffer.toString('base64')]);
-        if (!result.rows.length) throw new AppError(409, 'PHOTO_MCP_REFERENCE_CHANGED', 'Фото виробника змінилося.');
+        if (!result.rows.length) throw new AppError(409, 'PHOTO_MCP_REFERENCE_CHANGED', 'Вихідне фото змінилося.');
         task.status = 'found';
         task.sourceUrl = candidate.sourceUrl;
         task.illustrationId = referenceId;
