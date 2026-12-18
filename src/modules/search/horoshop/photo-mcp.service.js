@@ -8,7 +8,7 @@ import { horoshopPhotoMcpOAuthService } from './photo-mcp-oauth.service.js';
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { checkPhotoMcpProductPage, isPhotoMcpProductPage } from './photo-mcp-product-page.js';
 
-export const photoSourceDomains = ['rozetka.com.ua', 'comfy.ua', 'allo.ua', 'foxtrot.com.ua', 'prom.ua'];
+export const photoSourceDomains = ['rozetka.com.ua', 'allo.ua', 'comfy.ua', 'foxtrot.com.ua', 'prom.ua'];
 
 export function normalizePhotoMcpSource(value) {
   try {

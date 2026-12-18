@@ -289,9 +289,13 @@ describe('HoroshopPhotoParserPage', () => {
     });
     renderPage();
     await user.click(await screen.findByRole('button', { name: 'Скопіювати завдання для Codex' }));
-    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('максимальну доступну кількість субагентів'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('доступну кількість субагентів до 8'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_claim_search_target'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_search_result'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Google через Browser Use в Chrome'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('одну власну вкладку Chrome'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Rozetka, ALLO, COMFY, Foxtrot. Prom використовуй лише якщо'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('цільові запити Google з site:rozetka.com.ua, site:allo.ua, site:comfy.ua, site:foxtrot.com.ua'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('перевір кінцеву адресу після всіх перенаправлень'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Категорії, списки, результати пошуку'));
     expect(await screen.findByRole('progressbar', { name: 'Пошук джерел' })).toHaveAttribute('value', '1');

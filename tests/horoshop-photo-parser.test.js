@@ -173,15 +173,29 @@ test('Codex authenticates, queues an exact modification, tracks local review and
   const read = () => call('horoshop_photo_selection', { selectionId: selection.id });
   try {
     await request(app).post('/mcp').send({}).expect(401);
-    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }).expect(200);
+    const initialized = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }).expect(200);
+    const instructions = initialized.body.result.instructions;
+    assert.match(instructions, /start all eight/u);
+    assert.match(instructions, /Google through Codex Browser Use in Chrome/u);
+    assert.match(instructions, /Each worker creates one new Chrome tab/u);
+    assert.match(instructions, /reuses only that tab/u);
+    assert.match(instructions, /rozetka\.com\.ua, allo\.ua, comfy\.ua, foxtrot\.com\.ua in that order/u);
+    assert.match(instructions, /Use prom\.ua only after no exact live product card was confirmed/u);
     const list = await rpc('tools/list', {}).expect(200);
     assert.deepEqual(list.body.result.tools.map((tool) => tool.name), [
       'horoshop_photo_selection', 'horoshop_photo_submit_sources', 'horoshop_photo_start_search',
       'horoshop_photo_claim_search_target', 'horoshop_photo_submit_search_result',
       'horoshop_photo_release_search_worker', 'horoshop_photo_finish_search'
     ]);
+    const claimTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_claim_search_target');
+    assert.match(claimTool.description, /Google through Codex Browser Use in Chrome/u);
+    assert.match(claimTool.description, /reuse your own Chrome tab/u);
+    const submitTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_submit_search_result');
+    assert.match(submitTool.description, /If submitting Prom or null, explain which priority stores were checked/u);
     const target = { productId: ids.phone, modificationId: ids.black, reason: 'Exact variant and colour' };
-    assert.equal((await read()).data.targets[0].status, 'needs_source');
+    const selectionPage = (await read()).data;
+    assert.equal(selectionPage.targets[0].status, 'needs_source');
+    assert.deepEqual(selectionPage.sourceDomains, ['rozetka.com.ua', 'allo.ua', 'comfy.ua', 'foxtrot.com.ua', 'prom.ua']);
     await assert.rejects(() => horoshopPhotoMcpService.selection(randomUUID(), selection.id), { status: 404 });
     const submit = (sourceUrl, input = target) => call('horoshop_photo_submit_sources', { selectionId: selection.id, sources: [{ ...input, sourceUrl }] });
     assert.equal((await submit('https://comfy.ua.example/fake')).error, true);
