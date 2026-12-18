@@ -21,6 +21,7 @@ const { resolveHoroshopPhotoSelection } = await import('../src/modules/search/ho
 const { HoroshopPhotoService } = await import('../src/modules/search/horoshop/photo.service.js');
 const { HoroshopPhotoDesktopService } = await import('../src/modules/search/horoshop/photo-desktop.service.js');
 const { horoshopPhotoMcpService } = await import('../src/modules/search/horoshop/photo-mcp.service.js');
+const { checkReferencePriority } = await import('../src/modules/search/horoshop/photo-mcp-images.js');
 const { checkPhotoMcpProductPage } = await import('../src/modules/search/horoshop/photo-mcp-product-page.js');
 const { photoMcpIssuer, photoMcpResource, photoMcpScope } = await import('../src/modules/search/horoshop/photo-mcp-oauth.service.js');
 const { createAccessToken } = await import('../src/lib/jwt.js');
@@ -28,6 +29,7 @@ const { env } = await import('../src/config/env.js');
 const { default: app } = await import('../src/app.js');
 const { ensureBootstrapAdmin } = await import('../src/modules/users/user.service.js');
 
+const expectedReferencePriority = ['manufacturer', 'official_distributor', 'specialist_store', 'alibaba', 'aliexpress', 'marketplace_1688', 'other_international'];
 const ids = {
   connection: randomUUID(),
   generation: randomUUID(),
@@ -181,6 +183,8 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.match(instructions, /reuses only that tab/u);
     assert.match(instructions, /rozetka\.com\.ua, allo\.ua, comfy\.ua, foxtrot\.com\.ua in that order/u);
     assert.match(instructions, /Use prom\.ua only after no exact live product card was confirmed/u);
+    const order = 'official manufacturer catalogue → official distributors → specialist online stores → Alibaba → AliExpress → 1688 → other international marketplaces';
+    assert.ok(instructions.includes(order));
     const list = await rpc('tools/list', {}).expect(200);
     assert.deepEqual(list.body.result.tools.map((tool) => tool.name), [
       'horoshop_photo_selection', 'horoshop_photo_submit_sources', 'horoshop_photo_start_search',
@@ -191,6 +195,12 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     const claimTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_claim_search_target');
     assert.match(claimTool.description, /Google through Codex Browser Use in Chrome/u);
     assert.match(claimTool.description, /reuse your own Chrome tab/u);
+    assert.ok(claimTool.description.includes(order));
+    const referenceTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_submit_manufacturer');
+    assert.ok(referenceTool.description.includes(order));
+    assert.match(referenceTool.description, /exact model, SKU or manufacturer code when available, colour, modification and included accessories/u);
+    assert.ok(referenceTool.inputSchema.required.includes('checkedSources'));
+    assert.deepEqual(referenceTool.inputSchema.properties.checkedSources.items.enum, expectedReferencePriority);
     const submitTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_submit_search_result');
     assert.match(submitTool.description, /If submitting Prom or null, explain which priority stores were checked/u);
     const target = { productId: ids.phone, modificationId: ids.black, reason: 'Exact variant and colour' };
@@ -376,7 +386,24 @@ test('Codex OAuth discovers the MCP server, consents through Workspace, exchange
   }
 });
 
-test('MCP routes an unsuitable store result through the manufacturer and illustrator into leased desktop review', async (context) => {
+test('reference priority accepts each tier in order and rejects skipped or mislabelled platforms', () => {
+  const cards = [
+    'https://maker.example/phone', 'https://distributor.example/phone', 'https://shop.example/phone',
+    'https://www.alibaba.com/product-detail/123.html', 'https://www.aliexpress.com/item/123.html',
+    'https://detail.1688.com/offer/123.html', 'https://market.example/phone'
+  ];
+  for (const [index, card] of cards.entries()) {
+    assert.doesNotThrow(() => checkReferencePriority(card, expectedReferencePriority.slice(0, index + 1)));
+  }
+  for (const sources of [[], ['official_distributor'], ['manufacturer', 'manufacturer'], ['manufacturer', 'specialist_store']]) {
+    assert.throws(() => checkReferencePriority(cards[2], sources), { code: 'PHOTO_MCP_REFERENCE_PRIORITY' });
+  }
+  assert.throws(() => checkReferencePriority('https://alibaba.com.example/item', expectedReferencePriority.slice(0, 4)),
+    { code: 'PHOTO_MCP_REFERENCE_DOMAIN' });
+  assert.throws(() => checkReferencePriority(cards[5], expectedReferencePriority), { code: 'PHOTO_MCP_REFERENCE_DOMAIN' });
+});
+
+test('MCP routes an unsuitable store result through extended search and the illustrator into leased desktop review', async (context) => {
   const { photoService, desktopService } = createDesktopHarness();
   desktopService.ensureTargetFolder = async () => ({ id: null });
   const { id: selectionId } = await photoService.createSelection({ name: 'Manufacturer', entries: ['PHONE-1-BLUE'], userId: ids.admin });
@@ -409,18 +436,32 @@ test('MCP routes an unsuitable store result through the manufacturer and illustr
     assert.equal((await claim(2)).status, 'idle');
     assert.equal((await call('finish_search', { searchId })).manufacturerCount, 1);
     const manufacturer = await claim(9);
-    const catalog = { searchId, worker: 9, claimId: manufacturer.claimId, catalogUrl: 'https://maker.example/blue',
-      imageUrl: 'https://cdn.maker.example/blue.png', reason: 'Exact model, colour and SKU' };
+    assert.deepEqual(manufacturer.referencePriority, expectedReferencePriority);
+    const catalog = { searchId, worker: 9, claimId: manufacturer.claimId, catalogUrl: 'https://www.aliexpress.com/item/123.html',
+      checkedSources: manufacturer.referencePriority.slice(0, 5), imageUrl: 'https://cdn.example/blue.png',
+      reason: 'Exact model, colour and SKU. Earlier sources only show the box.' };
+    assert.equal((await call('submit_manufacturer', { ...catalog, checkedSources: ['manufacturer', 'aliexpress'] }, true)).code,
+      'PHOTO_MCP_REFERENCE_PRIORITY');
+    assert.equal((await call('submit_manufacturer', { ...catalog, checkedSources: ['manufacturer'] }, true)).code,
+      'PHOTO_MCP_REFERENCE_DOMAIN');
+    assert.equal((await call('submit_manufacturer', { ...catalog, catalogUrl: null, imageUrl: null }, true)).code,
+      'PHOTO_MCP_REFERENCE_PRIORITY');
+    assert.equal((await call('submit_manufacturer', { ...catalog, catalogUrl: 'https://prom.ua/item' }, true)).code,
+      'PHOTO_MCP_MANUFACTURER_INVALID');
     for (const imageUrl of ['http://example.com/a', 'https://127.0.0.1/file', 'https://[::1]/file', 'https://prom.ua/item']) {
       await call('submit_manufacturer', { ...catalog, imageUrl }, true);
     }
-    assert.equal((await call('submit_manufacturer', catalog)).nextStage, 'illustrator');
+    const accepted = await call('submit_manufacturer', catalog);
+    assert.equal(accepted.nextStage, 'illustrator');
+    assert.deepEqual(accepted.checkedSources, catalog.checkedSources);
+    assert.deepEqual(await call('submit_manufacturer', catalog), accepted);
     assert.equal((await call('selection')).search.illustratorCount, 1);
     const first = await claim(10);
     await call('release_search_worker', { searchId, worker: 10 });
     await call('get_reference', { searchId, worker: 10, claimId: first.claimId }, true);
     const editor = await claim(10);
     assert.equal(editor.reference.id, first.reference.id);
+    assert.equal(editor.reference.source, 'aliexpress');
     const actor = { searchId, worker: 10, claimId: editor.claimId };
     await call('submit_illustration', { ...actor, referenceId: editor.reference.id, reason: 'Missing original', imageBase64 }, true);
     const original = await call('get_reference', actor);
@@ -447,6 +488,7 @@ test('MCP routes an unsuitable store result through the manufacturer and illustr
     await download('reference').expect(409);
     const job = await desktopService.claimJob(device, id);
     assert.equal(job.codexSource.sourceUrl, catalog.catalogUrl);
+    assert.equal(job.codexSource.referenceSource, 'aliexpress');
     await download('reference', randomUUID()).expect(404);
     assert.deepEqual((await download('reference').expect(200)).body, original);
     const buffer = (await download('generated').expect('Content-Type', /image\/webp/u).expect(200)).body;
@@ -495,7 +537,7 @@ test('a manual manufacturer request survives a completed search and retries only
     assert.equal((await service.search.claim(user, id, next.id, 1)).status, 'idle');
     const claim = (worker) => service.search.claim(user, id, next.id, worker);
     const catalog = { selectionId: id, searchId: next.id, claimId: (await claim(9)).claimId, worker: 9,
-      catalogUrl: 'https://maker.example/phone', imageUrl: 'https://maker.example/front.png', reason: 'Exact model' };
+      checkedSources: ['manufacturer'], catalogUrl: 'https://maker.example/phone', imageUrl: 'https://maker.example/front.png', reason: 'Exact model' };
     await service.search.manufacturer(user, catalog);
     const edit = await claim(10);
     const declined = await service.search.illustrate(user, { selectionId: id, searchId: next.id, claimId: edit.claimId,
@@ -504,7 +546,8 @@ test('a manual manufacturer request survives a completed search and retries only
     const retry = await claim(9);
     assert.deepEqual(retry.attemptedReferences, [catalog.imageUrl]);
     await assert.rejects(service.search.manufacturer(user, { ...catalog, claimId: retry.claimId }), { code: 'PHOTO_MCP_SEARCH_SOURCE_REPEATED' });
-    await service.search.manufacturer(user, { ...catalog, claimId: retry.claimId, catalogUrl: null, imageUrl: null, reason: 'No alternate photo' });
+    await service.search.manufacturer(user, { ...catalog, claimId: retry.claimId, catalogUrl: null, imageUrl: null,
+      checkedSources: retry.referencePriority, reason: 'No alternate photo' });
     const finished = await service.search.finish(user, id, next.id);
     assert.equal(finished.status, 'completed');
     assert.equal(finished.notFoundCount, 1);

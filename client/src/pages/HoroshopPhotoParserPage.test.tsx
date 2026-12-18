@@ -296,6 +296,9 @@ describe('HoroshopPhotoParserPage', () => {
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('доступну кількість субагентів до 10'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('workerLimit=10'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_manufacturer'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Офіційний каталог виробника → офіційні дистриб’ютори → спеціалізовані інтернет-магазини → Alibaba → AliExpress → 1688 → інші міжнародні майданчики'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('У checkedSources переліч ключі з referencePriority'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('артикул за наявності, колір, модифікацію та комплектацію. Якщо хоча б одну з цих ознак із вибірки неможливо підтвердити, відхили картку'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_get_reference'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_illustration'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_claim_search_target'));
@@ -309,7 +312,7 @@ describe('HoroshopPhotoParserPage', () => {
     expect(await screen.findByRole('progressbar', { name: 'Пошук джерел' })).toHaveAttribute('value', '1');
     expect(screen.getByRole('progressbar', { name: 'Фото підготовлено' })).toHaveAttribute('value', '1');
     expect(screen.getByText('Субагенти активні').parentElement).toHaveTextContent('2 / 10');
-    expect(screen.getByText('9 · Виробник')).toBeVisible();
+    expect(screen.getByText('9 · Розширений пошук')).toBeVisible();
     expect(screen.getByText('10 · Ілюстратор')).toBeVisible();
     expect(screen.getByText('Підготовка зображення на білому фоні')).toBeVisible();
     expect(screen.getByRole('list', { name: 'Субагенти Codex' })).toHaveTextContent('Example One Silver');

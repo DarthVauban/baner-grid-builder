@@ -9,18 +9,49 @@ import { publicLookup } from './horoshop.client.js';
 export const maxImageBytes = 8 * 1024 * 1024;
 export const imageHash = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
+// Worker 9 uses a separate priority list from the five stores used by workers 1–8.
+export const referenceSources = [
+  { id: 'manufacturer', label: 'official manufacturer catalogue' },
+  { id: 'official_distributor', label: 'official distributors' },
+  { id: 'specialist_store', label: 'specialist online stores' },
+  { id: 'alibaba', label: 'Alibaba', domains: ['alibaba.com'] },
+  { id: 'aliexpress', label: 'AliExpress', domains: ['aliexpress.com', 'aliexpress.us'] },
+  { id: 'marketplace_1688', label: '1688', domains: ['1688.com'] },
+  { id: 'other_international', label: 'other international marketplaces' }
+];
+export const referencePriority = referenceSources.map(({ id }) => id);
+
+export function checkReferencePriority(catalogUrl, checkedSources) {
+  const invalid = !Array.isArray(checkedSources) || !checkedSources.length
+    || checkedSources.some((source, index) => source !== referencePriority[index])
+    || (!catalogUrl && checkedSources.length !== referencePriority.length);
+  if (invalid) {
+    throw new AppError(422, 'PHOTO_MCP_REFERENCE_PRIORITY', 'Перевірте джерела в порядку referencePriority до першого точного збігу. Для двох null потрібен повний список.');
+  }
+  if (!catalogUrl) return;
+  // Check the product page, not the photo CDN. A platform seller's storefront
+  // is still a marketplace, even when the seller is the manufacturer.
+  const host = new URL(catalogUrl).hostname;
+  const known = referenceSources.find(({ domains }) =>
+    domains?.some((domain) => host === domain || host.endsWith(`.${domain}`)));
+  const selected = referenceSources[checkedSources.length - 1];
+  if ((known || selected.domains) && known !== selected) {
+    throw new AppError(422, 'PHOTO_MCP_REFERENCE_DOMAIN', 'Домен картки товару не збігається з останнім перевіреним джерелом.');
+  }
+}
+
 function invalidImage(message) {
   return new AppError(422, 'PHOTO_MCP_INVALID_IMAGE', message);
 }
 
-export function manufacturerUrl(value) {
+export function referenceUrl(value) {
   let url;
   try { url = new URL(value); } catch { /* handled below */ }
   if (!url || url.protocol !== 'https:' || url.port || url.username || url.password
     || !url.hostname.includes('.') || isIP(url.hostname) || url.hostname.includes(':') || url.hostname.endsWith('.')
     || /(?:^|\.)(?:local|localhost|internal|home|lan)\.?$/iu.test(url.hostname)
     || url.pathname === '/' || url.href.length > 2_000) {
-    throw invalidImage('Потрібне пряме HTTPS-посилання на загальнодоступний ресурс виробника.');
+    throw invalidImage('Потрібне пряме HTTPS-посилання на загальнодоступне джерело.');
   }
   url.hash = '';
   return url.href;
@@ -29,7 +60,7 @@ export function manufacturerUrl(value) {
 // Only retrieve the final image URL seen by the researcher. No redirects,
 // ambient cookies or credentials. Resolve public addresses at connect time.
 export async function downloadReference(value) {
-  const url = manufacturerUrl(value);
+  const url = referenceUrl(value);
   try {
     const response = await new Promise((resolve, reject) => {
       const outgoing = request(url, {
@@ -44,19 +75,19 @@ export async function downloadReference(value) {
     if (response.statusCode !== 200 || !/^image\/(jpeg|png|webp)(?:;|$)/iu.test(response.headers['content-type'] || '')
       || Number(response.headers['content-length']) > maxImageBytes) {
       response.destroy();
-      throw invalidImage('Перевірте кінцеву адресу файлу виробника. Потрібне фото JPEG, PNG або WebP до 8 МіБ.');
+      throw invalidImage('Перевірте кінцеву адресу файлу. Потрібне фото JPEG, PNG або WebP до 8 МіБ.');
     }
     const chunks = [];
     let bytes = 0;
     for await (const chunk of response) {
       bytes += chunk.length;
-      if (bytes > maxImageBytes) throw invalidImage('Фото виробника перевищує 8 МіБ.');
+      if (bytes > maxImageBytes) throw invalidImage('Вихідне фото перевищує 8 МіБ.');
       chunks.push(chunk);
     }
     return Buffer.concat(chunks);
   } catch (error) {
     if (error instanceof AppError) throw error;
-    throw invalidImage('Не вдалося завантажити фото виробника. Перевірте доступність файлу.');
+    throw invalidImage('Не вдалося завантажити вихідне фото. Перевірте доступність файлу.');
   }
 }
 
