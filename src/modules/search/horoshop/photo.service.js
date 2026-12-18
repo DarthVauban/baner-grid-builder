@@ -158,6 +158,7 @@ function serializeDraft(row, assets, currentImages) {
     modificationId: row.modification_id || null,
     targetType: row.target_type,
     sourceUrl: row.source_url || '',
+    ...(row.adapter_id === 'local-files' ? { sourceKind: 'local-files' } : {}),
     parseStatus: row.parse_status,
     publishStatus: row.publish_status,
     foundCount: Number(row.found_count || 0),

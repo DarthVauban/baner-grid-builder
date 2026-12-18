@@ -26,27 +26,28 @@ const progressSchema = z.object({
   total: z.number().int().min(0).max(10_000).optional().default(0),
   percentage: z.number().int().min(0).max(100).optional().default(0)
 });
-const sourceSchema = z.object({
+const sourceSchema = z.union([z.object({
   sourceUrl: httpsUrl,
-  adapterId: z.string().trim().max(120).optional().default('')
-});
+  adapterId: z.string().trim().max(120).refine((id) => id !== 'local-files').optional().default('')
+}), z.object({
+  adapterId: z.literal('local-files'), sourceUrl: z.literal('').default('')
+})]);
 const errorSchema = z.object({
   stage: z.string().trim().max(80).optional(),
   sourceUrl: z.string().trim().max(4_000).optional(),
   message: z.string().trim().max(1_000)
 });
-const completeSchema = sourceSchema.extend({
+const completeSchema = sourceSchema.and(z.object({
   foundCount: z.number().int().min(0).max(10_000).optional().default(0),
   errors: z.array(errorSchema).max(40).optional().default([])
-});
+}));
 const failSchema = z.object({
   message: z.string().trim().min(1).max(1_000),
   errors: z.array(errorSchema).max(40).optional().default([])
 });
-const uploadQuerySchema = z.object({
-  sourceUrl: httpsUrl,
+const uploadQuerySchema = sourceSchema.and(z.object({
   sortOrder: z.coerce.number().int().min(0).max(39)
-});
+}));
 
 const pairingLimiter = rateLimit({
   windowMs: 10 * 60 * 1_000,
