@@ -170,9 +170,38 @@ export interface HoroshopPhotoDesktopPairing {
   createdAt?: string;
   device?: HoroshopPhotoDesktopDevice | null;
 }
+export type HoroshopPhotoSearchTargetStatus = 'pending' | 'searching' | 'submitting' | 'found' | 'not_found';
+
+export interface HoroshopPhotoCodexSearch {
+  id: string;
+  status: 'searching' | 'waiting_for_parser' | 'ready_to_finish' | 'completed';
+  startedAt: string;
+  finishedAt: string | null;
+  workerLimit: number;
+  activeWorkers: number;
+  total: number;
+  pendingCount: number;
+  searchingCount: number;
+  foundCount: number;
+  notFoundCount: number;
+  waitingParserCount: number;
+  readyCount: number;
+  receivedCount: number;
+  preparedCount: number;
+  attentionCount: number;
+  workers: {
+    id: number;
+    status: 'searching' | 'idle' | 'waiting';
+    currentTarget: { title: string; sku: string } | null;
+    checked: number;
+    found: number;
+  }[];
+}
+
 export interface HoroshopPhotoCodexSelection {
   id: string;
   name: string;
+  search?: HoroshopPhotoCodexSearch | null;
   targets: {
     productId: string;
     modificationId: string | null;
@@ -184,5 +213,9 @@ export interface HoroshopPhotoCodexSelection {
     previewCount: number;
     previewErrorCount: number;
     transferredCount: number;
+    searchStatus?: HoroshopPhotoSearchTargetStatus | null;
+    searchWorker?: number | null;
+    searchReason?: string;
+    searchAttempts?: number;
   }[];
 }

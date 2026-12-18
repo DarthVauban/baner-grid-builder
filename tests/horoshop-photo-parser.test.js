@@ -138,7 +138,11 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     await request(app).post('/mcp').send({}).expect(401);
     await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }).expect(200);
     const list = await rpc('tools/list', {}).expect(200);
-    assert.deepEqual(list.body.result.tools.map((tool) => tool.name), ['horoshop_photo_selection', 'horoshop_photo_submit_sources']);
+    assert.deepEqual(list.body.result.tools.map((tool) => tool.name), [
+      'horoshop_photo_selection', 'horoshop_photo_submit_sources', 'horoshop_photo_start_search',
+      'horoshop_photo_claim_search_target', 'horoshop_photo_submit_search_result',
+      'horoshop_photo_release_search_worker', 'horoshop_photo_finish_search'
+    ]);
     const target = { productId: ids.phone, modificationId: ids.black, reason: 'Exact variant and colour' };
     assert.equal((await read()).data.targets[0].status, 'needs_source');
     await assert.rejects(() => horoshopPhotoMcpService.selection(randomUUID(), selection.id), { status: 404 });
@@ -182,6 +186,107 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     await horoshopPhotoMcpService.revokeToken(ids.admin);
   }
   await rpc('tools/list', {}).expect(401);
+});
+
+test('eight MCP search workers share a durable queue, submit immediately, and retry parser failures', async () => {
+  const service = new HoroshopPhotoService({ databasePool: pool });
+  const fixture = await createPublicationFixture(service, 10);
+  const credential = await horoshopPhotoMcpService.issueToken(ids.admin);
+  const selectionId = fixture.selection.id;
+  const call = async (name, input, expectError = false) => {
+    const { body } = await request(app).post('/mcp')
+      .set('Authorization', `Bearer ${credential.token}`).set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', params: { name: `horoshop_photo_${name}`, arguments: { selectionId, ...input } } })
+      .expect(200);
+    assert.ok(body.result, JSON.stringify(body));
+    assert.equal(Boolean(body.result.isError), expectError, JSON.stringify(body.result));
+    return JSON.parse(body.result.content[0].text);
+  };
+  try {
+    const started = await call('start_search', { workerLimit: 8 });
+    const searchId = started.id;
+    assert.equal(started.total, 10);
+    assert.equal(started.workerLimit, 8);
+    assert.equal(started.pendingCount, 10);
+    assert.equal((await call('start_search', { workerLimit: 8 })).id, searchId);
+    await assert.rejects(() => horoshopPhotoMcpService.search.start(randomUUID(), selectionId, 8), { status: 404 });
+
+    const claim = (worker) => call('claim_search_target', { searchId, worker });
+    const workers = Array.from({ length: 8 }, (_, index) => index + 1);
+    const claims = await Promise.all(workers.map(claim));
+    assert.equal(new Set(claims.map((item) => item.target.modificationId)).size, 8);
+    assert.equal((await claim(1)).claimId, claims[0].claimId);
+    const live = await call('selection', {});
+    assert.equal(live.search.activeWorkers, 8);
+    assert.equal(live.search.pendingCount, 2);
+    assert.equal(live.search.workers.filter((item) => item.currentTarget).length, 8);
+    assert.equal(live.targets.filter((item) => item.searchStatus === 'searching').length, 8);
+    const stored = await pool.query('SELECT state FROM search_horoshop_photo_mcp_searches WHERE selection_id = $1', [selectionId]);
+    const expiredState = structuredClone(stored.rows[0].state);
+    Object.values(expiredState.tasks).find((task) => task.claim?.worker === 8).claim.expiresAt = 0;
+    await pool.query('UPDATE search_horoshop_photo_mcp_searches SET state = $2::jsonb WHERE selection_id = $1',
+      [selectionId, JSON.stringify(expiredState)]);
+    const expired = claims[7];
+    claims[7] = await claim(8);
+    assert.equal(claims[7].target.modificationId, expired.target.modificationId);
+    assert.notEqual(claims[7].claimId, expired.claimId);
+
+    await call('release_search_worker', { searchId, worker: 1 });
+    const reassigned = await claim(1);
+    assert.equal(reassigned.target.modificationId, claims[0].target.modificationId);
+    assert.notEqual(reassigned.claimId, claims[0].claimId);
+    const result = (worker, task, url, expectError = false) => call('submit_search_result', {
+      searchId, worker, claimId: task.claimId, sourceUrl: url, reason: 'Перевірена точна модифікація'
+    }, expectError);
+    const source = (task) => `https://allo.ua/product-${task.target.modificationId}`;
+    assert.equal((await result(1, claims[0], source(claims[0]), true)).code, 'PHOTO_MCP_SEARCH_CLAIM_INVALID');
+    assert.equal((await result(8, expired, source(expired), true)).code, 'PHOTO_MCP_SEARCH_CLAIM_INVALID');
+    assert.equal((await result(2, reassigned, source(reassigned), true)).code, 'PHOTO_MCP_SEARCH_CLAIM_INVALID');
+    assert.equal((await result(1, reassigned, 'https://other.example/product', true)).code, 'PHOTO_MCP_INVALID_SOURCE');
+    const accepted = await result(1, reassigned, source(reassigned));
+    assert.equal(accepted.accepted, true);
+    assert.deepEqual(await result(1, reassigned, source(reassigned)), accepted);
+    const next = await claim(1);
+    assert.notEqual(next.target.modificationId, reassigned.target.modificationId);
+    assert.equal((await result(1, next, null)).accepted, true);
+    const submitted = await Promise.all(claims.slice(1).map((task, index) => result(index + 2, task, source(task))));
+    assert.ok(submitted.every((item) => item.accepted));
+    const last = await claim(2);
+    assert.equal((await result(2, last, source(last))).accepted, true);
+    assert.equal((await claim(2)).status, 'idle');
+
+    const pendingParser = await call('finish_search', { searchId });
+    assert.equal(pendingParser.status, 'waiting_for_parser');
+    assert.equal(pendingParser.foundCount, 9);
+    assert.equal(pendingParser.notFoundCount, 1);
+    assert.equal(pendingParser.activeWorkers, 0);
+    const beforeRetry = await call('selection', {});
+    const failed = beforeRetry.targets.find((target) => target.modificationId === reassigned.target.modificationId);
+    await pool.query("UPDATE search_horoshop_photo_runs SET status = 'failed', error_message = 'Wrong colour' WHERE id = $1", [failed.runId]);
+    assert.equal((await call('selection', {})).search.pendingCount, 1);
+    const retry = await claim(3);
+    assert.equal(retry.target.modificationId, failed.modificationId);
+    assert.deepEqual(retry.attemptedSources, [source(reassigned)]);
+    assert.equal((await result(3, retry, source(reassigned), true)).code, 'PHOTO_MCP_SEARCH_SOURCE_REPEATED');
+    assert.equal((await result(3, retry, `https://comfy.ua/replacement-${retry.target.modificationId}`)).accepted, true);
+
+    for (const target of (await call('selection', {})).targets.filter((item) => item.searchStatus === 'found')) {
+      await pool.query("UPDATE search_horoshop_photo_runs SET status = 'running', lease_expires_at = $2, progress = $3::jsonb WHERE id = $1",
+        [target.runId, new Date(Date.now() + 60_000), JSON.stringify({ phase: 'photo_review', current: 2, total: 2 })]);
+    }
+    const finished = await call('finish_search', { searchId });
+    assert.equal(finished.status, 'completed');
+    assert.equal(finished.readyCount, 9);
+    assert.equal(finished.attentionCount, 1);
+    assert.ok(finished.finishedAt);
+    assert.equal((await call('finish_search', { searchId })).finishedAt, finished.finishedAt);
+    assert.equal((await call('selection', {})).search.status, 'completed');
+  } finally {
+    await service.deleteSelection(selectionId);
+    await removePublicationFixture(fixture);
+    await horoshopPhotoMcpService.revokeToken(ids.admin);
+  }
+  assert.equal((await pool.query('SELECT selection_id FROM search_horoshop_photo_mcp_searches WHERE selection_id = $1', [selectionId])).rowCount, 0);
 });
 
 test('desktop parser coalesces concurrent media-folder creation', async () => {

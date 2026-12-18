@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { useToast } from '../toast/ToastContext';
-import type { HoroshopPhotoCodexSelection } from '../types/horoshop-photo';
+import type { HoroshopPhotoCodexSearch, HoroshopPhotoCodexSelection } from '../types/horoshop-photo';
 import { Icon } from './Icon';
 
 type Target = HoroshopPhotoCodexSelection['targets'][number];
@@ -15,11 +15,91 @@ const tokenKey = ['horoshop-photo-mcp-token'] as const;
 
 function codexPrompt(id: string) {
   return `Підготуй фото для вибірки Хорошоп ${id} через MCP mt-workspace-horoshop-photos. `
-    + 'Прочитай усі сторінки вибірки. Шукай сторінки товарів лише на Rozetka, COMFY, ALLO, Foxtrot або Prom. '
-    + 'Звір модель і точну модифікацію. Для кожної позиції передай посилання й коротке пояснення збігу, '
-    + 'або познач відсутність підтвердженого джерела. Перевіряй статус парсингу й доступність локальних прев’ю. '
-    + 'Якщо джерело відхилено або парсер не підготував фото, спробуй іншу відповідну сторінку. '
-    + 'Підсумуй позиції, готові до ручного перегляду, та позиції, які потребують уваги.';
+    + 'Працюй як координатор паралельного пошуку. Прочитай усі сторінки через horoshop_photo_selection. '
+    + 'Визнач максимальну доступну кількість субагентів Codex, обмежену кількістю позицій для пошуку. '
+    + 'За ліміту 8 і щонайменше 8 позицій задій усіх вісьмох. '
+    + 'Відкрий або віднови сесію через horoshop_photo_start_search з workerLimit, що відповідає цій кількості. '
+    + 'Потім запусти всі визначені субагенти одночасно. Передай кожному selectionId, searchId та унікальний номер worker від 1 до workerLimit. '
+    + 'Якщо всі джерела вже знайдені, задай доступний ліміт для можливих повторів, стеж за парсером і запускай субагентів за потреби. '
+    + 'Кожен субагент у циклі викликає horoshop_photo_claim_search_target, перевіряє лише отриману позицію, '
+    + 'шукає фоновим вебпошуком на Rozetka, COMFY, ALLO, Foxtrot або Prom, за потреби перевіряє сторінку в браузері. '
+    + 'Звір точну модель, артикул, колір і модифікацію. Одразу викликай horoshop_photo_submit_search_result з claimId, '
+    + 'підтвердженим посиланням і коротким доказом збігу, або null та причиною, якщо точного джерела немає. '
+    + 'Після прийняття результату субагент одразу бере наступну позицію, доки черга не порожня. За тривалого пошуку повторний claim того самого worker продовжує резервування. '
+    + 'Координатор відстежує стан через horoshop_photo_selection, за потреби звільняє завдання перерваного виконавця '
+    + 'через horoshop_photo_release_search_worker і запускає доступних субагентів для повторного пошуку відхилених джерел. '
+    + 'Перевіряй парсинг і доступність прев’ю, повторний пошук має використовувати інші сторінки. '
+    + 'Виклич horoshop_photo_finish_search після завершення пошуку та перевірки парсера. '
+    + 'Якщо сесія ще має завдання, продовжуй роботу до завершення або конкретного блокера. '
+    + 'Підсумуй готові до ручного перегляду позиції, проблеми та час роботи.';
+}
+
+const searchLabels: Record<HoroshopPhotoCodexSearch['status'], string> = {
+  searching: 'Пошук джерел',
+  waiting_for_parser: 'Очікуємо парсер',
+  ready_to_finish: 'Результати готові',
+  completed: 'Завершено'
+};
+
+function elapsedTime(startedAt: string, end: number) {
+  const seconds = Math.max(0, Math.floor((end - new Date(startedAt).getTime()) / 1_000));
+  const minutes = Math.floor(seconds / 60);
+  return `${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function SearchProgressDashboard({ search }: { search: HoroshopPhotoCodexSearch }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (search.finishedAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [search.finishedAt]);
+  const checked = search.foundCount + search.notFoundCount;
+  const prepared = Math.min(search.total, search.preparedCount);
+  const end = search.finishedAt ? new Date(search.finishedAt).getTime() : now;
+  return <section className="horoshop-photo-search" aria-label="Паралельний пошук Codex">
+    <header className="horoshop-photo-search__header">
+      <div><h3>Паралельний пошук</h3><span>{searchLabels[search.status]}</span></div>
+      <span className="horoshop-photo-search__time"><Icon name="history" size={17} /><span>Час роботи</span><b>{elapsedTime(search.startedAt, end)}</b></span>
+    </header>
+    <div className="horoshop-photo-search__bars">
+      <div className="horoshop-photo-search__bar">
+        <div><span>Пошук джерел</span><strong>{checked} / {search.total}</strong></div>
+        <progress aria-label="Пошук джерел" value={checked} max={search.total || 1} />
+        <small>{search.foundCount} підтверджено · {search.notFoundCount} потребують уваги</small>
+      </div>
+      <div className="horoshop-photo-search__bar horoshop-photo-search__bar--photos">
+        <div><span>Фото підготовлено</span><strong>{prepared} / {search.total}</strong></div>
+        <progress aria-label="Фото підготовлено" value={prepared} max={search.total || 1} />
+        <small>{search.readyCount} до перегляду · {search.receivedCount} у Workspace</small>
+      </div>
+    </div>
+    <div className="horoshop-photo-search__counts">
+      <div><small>Субагенти активні</small><b>{search.activeWorkers} / {search.workerLimit}</b></div>
+      <div><small>Очікують пошуку</small><b>{search.pendingCount}</b></div>
+      <div><small>У парсері</small><b>{search.waitingParserCount}</b></div>
+      <div><small>Потребують уваги</small><b>{search.attentionCount}</b></div>
+    </div>
+    <p className="horoshop-photo-search__worker-caption">Джерела знайдено / перевірено</p>
+    <ul className="horoshop-photo-search__workers" aria-label="Субагенти Codex">
+      {search.workers.map((worker) => <li key={worker.id} data-status={worker.status}>
+        <header><span><i /> Субагент {worker.id}</span><b title="Знайдено / перевірено">{worker.found}/{worker.checked}</b></header>
+        <strong>{worker.currentTarget?.title || (
+          search.status === 'completed' ? (worker.status === 'waiting' ? 'Не залучався' : 'Завершив роботу')
+            : worker.status === 'waiting' ? 'Очікує запуску' : 'Очікує завдання'
+        )}</strong>
+        {worker.currentTarget?.sku && <small>{worker.currentTarget.sku}</small>}
+      </li>)}
+    </ul>
+  </section>;
+}
+
+function searchTargetLabel(target: Target) {
+  if (target.searchStatus === 'searching') return `Шукає субагент ${target.searchWorker}`;
+  if (target.searchStatus === 'submitting') return `Субагент ${target.searchWorker} передає посилання`;
+  if (target.searchStatus === 'pending') return 'Очікує пошуку';
+  if (target.searchStatus === 'not_found') return (target.searchAttempts ?? 0) >= 3 ? 'Вичерпано спроби пошуку' : 'Джерело не підтверджено';
+  return '';
 }
 
 function useCodexClipboard() {
@@ -70,12 +150,15 @@ export function HoroshopPhotoCodexPanel({ selectionId, active }: { selectionId: 
         {progress.isPending && <p role="status">Завантажуємо прогрес…</p>}
         {progress.error && <p className="horoshop-photo-mcp-alert" role="alert">{progress.error.message}</p>}
         {targets && <>
+          {progress.data?.search && <SearchProgressDashboard key={progress.data.search.id} search={progress.data.search} />}
           <p className="horoshop-photo-codex__summary">{targets.filter((target) => target.status === 'ready_for_review').length} до перегляду у Фото Парсері · {receivedCount} у робочому просторі</p>
           <ul className="horoshop-photo-codex__targets">{targets.map((target) => <li key={`${target.productId}:${target.modificationId}`}>
             <div className="horoshop-photo-codex__target-heading">
               <span><strong>{target.title}</strong> <small>{target.sku}</small></span>
               <span className="horoshop-photo-codex__status" data-status={target.status}>{labels[target.status]}{target.previewCount > 0 && ` · ${target.previewCount} фото`}{target.previewErrorCount > 0 && ` · Без прев’ю ${target.previewErrorCount}`}</span>
             </div>
+            {searchTargetLabel(target) && <span className="horoshop-photo-search__target-status">{searchTargetLabel(target)}</span>}
+            {target.searchReason && target.searchReason !== target.reason && <p>{target.searchReason}</p>}
             {target.reason && <p>{target.reason}</p>}
             {target.sourceUrl.startsWith('https://') && <a href={target.sourceUrl} target="_blank" rel="noreferrer">Сторінка джерела <Icon name="openInNew" size={13} /></a>}
           </li>)}</ul>

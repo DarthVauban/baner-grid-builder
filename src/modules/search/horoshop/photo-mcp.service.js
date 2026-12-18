@@ -3,6 +3,7 @@ import { pool } from '../../../db/pool.js';
 import { AppError } from '../../../lib/app-error.js';
 import { assertUserPhotoAccess } from './photo-desktop.service.js';
 import { horoshopPhotoService, targetKey } from './photo.service.js';
+import { HoroshopPhotoMcpSearchService } from './photo-mcp-search.service.js';
 
 export const photoSourceDomains = ['rozetka.com.ua', 'comfy.ua', 'allo.ua', 'foxtrot.com.ua', 'prom.ua'];
 
@@ -29,6 +30,12 @@ export class HoroshopPhotoMcpService {
   constructor({ database = pool, photos = horoshopPhotoService } = {}) {
     this.db = database;
     this.photos = photos;
+    this.search = new HoroshopPhotoMcpSearchService({
+      database,
+      loadSelection: (userId, selectionId) => this.selection(userId, selectionId, { includeSearch: false }),
+      submitSources: (userId, selectionId, sources) => this.submitSources(userId, selectionId, sources),
+      normalizeSource: normalizePhotoMcpSource
+    });
   }
 
   async tokenStatus(userId) {
@@ -66,7 +73,7 @@ export class HoroshopPhotoMcpService {
     throw new AppError(401, 'PHOTO_MCP_INVALID_TOKEN', 'Потрібен чинний токен Codex для фото Хорошоп.');
   }
 
-  async selection(userId, selectionId) {
+  async selection(userId, selectionId, { includeSearch = true } = {}) {
     const connection = await this.photos.connection();
     const owner = await this.photos.assertSelection(selectionId, connection);
     if (owner.created_by !== userId) {
@@ -114,11 +121,12 @@ export class HoroshopPhotoMcpService {
         transferredCount: Number(run?.saved_count || 0)
       };
     });
-    return { id: selection.id, name: selection.name, targets };
+    const result = { id: selection.id, name: selection.name, targets };
+    return includeSearch ? this.search.decorate(result) : result;
   }
 
   async submitSources(userId, selectionId, sources) {
-    const before = await this.selection(userId, selectionId);
+    const before = await this.selection(userId, selectionId, { includeSearch: false });
     const existing = new Map(before.targets.map((target) => [targetKey(target.productId, target.modificationId), target]));
     const candidates = new Map();
     for (const source of sources) {
@@ -137,7 +145,7 @@ export class HoroshopPhotoMcpService {
         if (error.code !== 'HOROSHOP_PHOTO_BATCH_EMPTY' && error.code !== '23505') throw error;
       }
     }
-    const current = missing.length ? await this.selection(userId, selectionId) : before;
+    const current = missing.length ? await this.selection(userId, selectionId, { includeSearch: false }) : before;
     const updated = [];
     for (const target of current.targets) {
       const key = targetKey(target.productId, target.modificationId);
@@ -145,7 +153,7 @@ export class HoroshopPhotoMcpService {
       if (!candidate || !target.runId) continue;
       if (await this.saveCandidate(target.runId, candidate)) updated.push(key);
     }
-    const selection = await this.selection(userId, selectionId);
+    const selection = await this.selection(userId, selectionId, { includeSearch: false });
     return {
       updated,
       targets: selection.targets.filter((target) => candidates.has(targetKey(target.productId, target.modificationId)))
