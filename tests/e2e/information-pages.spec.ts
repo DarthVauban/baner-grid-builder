@@ -95,6 +95,10 @@ for (const mobile of [false, true]) {
       await expect(frame.getByRole('heading', { level: 1 })).toContainText('Ремонт смартфонів');
       await expect(frame.getByRole('heading', { name: 'Чому обирають наш сервіс' })).toHaveCount(1);
       await expect(frame.locator('main')).not.toContainText(/Mobile\s+Trend/i);
+      await expect(frame.locator('.glass-copy')).toContainText('Переклейка коштує дешевше, ніж заміна всього дисплейного модуля.');
+      const phoneNumber = '+380 63 959 21 26';
+      const heroPhone = frame.locator('.hero').getByRole('link', { name: mobile ? 'Зв’язатися з нами' : phoneNumber, exact: true });
+      await expect(heroPhone).toHaveAttribute('href', 'tel:+380639592126');
       await expect(frame.locator('header, .breadcrumbs')).toHaveCount(0);
       expect((await iframe.boundingBox())?.width).toEqual((await host.boundingBox())?.width);
       await expect.poll(() => frame.locator('html').evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
@@ -122,12 +126,15 @@ for (const mobile of [false, true]) {
         await frame.locator('.service-select select').selectOption('diagnostics');
       }
       const contact = frame.getByRole('region', { name: 'Зв’яжіться з нами' });
-      const contactPhone = contact.getByRole('link', { name: '+380 63 959 21 26' });
+      const contactPhone = contact.getByRole('link', { name: mobile ? 'Зателефонувати' : phoneNumber, exact: true });
       await expect(contactPhone).toBeVisible();
       await expect(contactPhone).toHaveAttribute('href', 'tel:+380639592126');
+      await expect(contactPhone).toHaveCSS('min-height', '66px');
+      await expect(contactPhone).toHaveCSS('font-size', '17px');
       await expect(contact).toHaveCSS('flex-direction', mobile ? 'column' : 'row');
-      expect(await contact.evaluate((element) => element.nextElementSibling?.getAttribute('aria-labelledby'))).toBe('faq');
-      await expect(frame.getByRole('link', { name: '+380 63 959 21 26' })).toHaveCount(1);
+      expect(await contact.evaluate((element) => element.nextElementSibling?.getAttribute('aria-labelledby'))).toBe('advantages');
+      await expect(frame.locator('.phone-number:visible')).toHaveCount(mobile ? 0 : 3);
+      await expect(frame.locator('.phone-action:visible')).toHaveCount(mobile ? 3 : 0);
 
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       const faq = frame.locator('.faq');
@@ -174,8 +181,10 @@ for (const mobile of [false, true]) {
         const bounds = await iframe.boundingBox();
         return Math.abs((content?.height ?? 0) - (bounds?.height ?? -100));
       }).toBeLessThanOrEqual(1);
-      await expect(frame.getByRole('link', { name: 'Запитати про ремонт' })).toHaveAttribute('href', 'tel:+380639592126');
+      const servicePhone = frame.locator('.service-detail:not([hidden])').getByRole('link', { name: mobile ? 'Запитати про ремонт' : phoneNumber, exact: true });
+      await expect(servicePhone).toHaveAttribute('href', 'tel:+380639592126');
       await expect(frame.locator('.service-detail a[href="tel:+380639592126"]')).toHaveCount(12);
+      await expect(frame.locator('a[href="tel:+380639592126"]')).toHaveCount(14);
       await expect(frame.locator('[data-application-trigger]')).toHaveCount(0);
 
       await page.goto(`${storefront}/delivery/`);

@@ -39,6 +39,7 @@ test('publishes the repair page with phone links independently of its former for
   assert.match(preview.text, /Ремонт смартфонів/u);
   assert.match(preview.text, /\+380 63 959 21 26/u);
   assert.match(preview.text, /Чому обирають наш сервіс/u);
+  assert.match(preview.text, /Переклейка коштує дешевше, ніж заміна всього дисплейного модуля\./u);
   assert.doesNotMatch(preview.text, /Mobile\s+Trend/iu);
   assert.doesNotMatch(preview.text, /class="(?:site-header|breadcrumbs)"/u);
   assert.doesNotMatch(preview.text, /data-application-trigger/u);
@@ -57,8 +58,9 @@ test('publishes the repair page with phone links independently of its former for
   const frame = await request(app).get(`${publicBase}/${publicPage.publicId}/frame`).query({ parentOrigin: storefront }).expect(200);
   assert.match(frame.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/mobiletrend\.com\.ua/u);
   assert.match(frame.text, /data-accepts-applications="false"/u);
-  assert.match(frame.text, /href="tel:\+380639592126">Запитати про ремонт/u);
-  assert.match(frame.text, /class="section page-contact"[\s\S]+href="tel:\+380639592126">\+380 63 959 21 26[\s\S]+aria-labelledby="faq"/u);
+  assert.equal([...frame.text.matchAll(/href="tel:\+380639592126"><span class="phone-number">\+380 63 959 21 26<\/span><span class="phone-action">/gu)].length, 14);
+  assert.match(frame.text, /class="phone-action">Запитати про ремонт<\/span>/u);
+  assert.match(frame.text, /class="section page-contact"[\s\S]*?class="phone-action">Зателефонувати<\/span>[\s\S]*?<\/section>\s*<section class="section" aria-labelledby="advantages"/u);
   assert.doesNotMatch(frame.text, /Mobile\s+Trend/iu);
   assert.doesNotMatch(frame.text, /data-application-trigger/u);
 
