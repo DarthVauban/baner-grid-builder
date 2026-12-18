@@ -106,7 +106,7 @@ function unsafeResolutionError() {
   return error;
 }
 
-function publicLookup(resolve) {
+export function publicLookup(resolve) {
   return (hostname, options, callback) => {
     void resolve(hostname).then((addresses) => {
       if (addresses.length === 0 || addresses.some((entry) => !publicNetworkAddress(entry.address))) {

@@ -6,6 +6,7 @@ import { horoshopPhotoService, targetKey } from './photo.service.js';
 import { HoroshopPhotoMcpSearchService } from './photo-mcp-search.service.js';
 import { horoshopPhotoMcpOAuthService } from './photo-mcp-oauth.service.js';
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { checkPhotoMcpProductPage, isPhotoMcpProductPage } from './photo-mcp-product-page.js';
 
 export const photoSourceDomains = ['rozetka.com.ua', 'comfy.ua', 'allo.ua', 'foxtrot.com.ua', 'prom.ua'];
 
@@ -29,10 +30,12 @@ function tokenHash(token) {
 }
 
 export class HoroshopPhotoMcpService {
-  constructor({ database = pool, photos = horoshopPhotoService, oauth = horoshopPhotoMcpOAuthService } = {}) {
+  constructor({ database = pool, photos = horoshopPhotoService, oauth = horoshopPhotoMcpOAuthService,
+    checkProductPage = checkPhotoMcpProductPage } = {}) {
     this.db = database;
     this.photos = photos;
     this.oauth = oauth;
+    this.checkProductPage = checkProductPage;
     this.search = new HoroshopPhotoMcpSearchService({
       database,
       loadSelection: (userId, selectionId) => this.selection(userId, selectionId, { includeSearch: false }),
@@ -147,8 +150,17 @@ export class HoroshopPhotoMcpService {
       if (!existing.has(key) || candidates.has(key) || (source.sourceUrl && !sourceUrl)) {
         throw new AppError(422, 'PHOTO_MCP_INVALID_SOURCE', 'Перевірте належність позицій до вибірки, дублікати та домени посилань.');
       }
+      if (sourceUrl && !isPhotoMcpProductPage(sourceUrl)) {
+        throw new AppError(422, 'PHOTO_MCP_INVALID_PRODUCT_PAGE', 'Потрібне пряме посилання на картку окремого товару, без категорій, списків і пошуку.');
+      }
       candidates.set(key, { sourceUrl, reason: source.reason });
     }
+    await Promise.all([...candidates].map(([key, candidate]) => {
+      const target = existing.get(key);
+      if (candidate.sourceUrl && (target.status === 'needs_source' || candidate.sourceUrl !== normalizePhotoMcpSource(target.sourceUrl))) {
+        return this.checkProductPage(candidate.sourceUrl);
+      }
+    }));
     const missing = [...candidates.keys()].filter((key) => !existing.get(key).runId);
     if (missing.length) {
       try {

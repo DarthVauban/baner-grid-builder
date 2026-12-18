@@ -11,7 +11,7 @@ const router = Router();
 const selectionId = z.string().uuid();
 const searchId = z.string().uuid();
 const worker = z.number().int().min(1).max(100);
-const sourceUrl = z.string().max(2_000).nullable();
+const sourceUrl = z.string().max(2_000).nullable().describe('The final HTTPS URL from a successful live opening of the exact individual product card after all redirects. Never a cached-only URL, catalogue, category, search result, product list, or error page. Use null when the current card cannot be verified.');
 const reason = z.string().trim().min(1).max(500);
 const source = z.object({
   productId: z.string().uuid(),
@@ -37,7 +37,7 @@ function runTool(action) {
 
 export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
   const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.1.0' }, {
-    instructions: 'Read the selection before searching. For a photo search task, explicitly delegate independent search work to the maximum number of available Codex subagents, up to the number of pending targets. Start a search session, assign each agent a unique worker number, and let agents repeatedly claim one target, verify its exact model/SKU/modification via web search (use browser only when necessary), and submit a result immediately. Never duplicate a reservation. The main agent coordinates, monitors live preview status, redistributes released or expired work, retries rejected sources, and finishes only when the search and parser have reached terminal states or reports a concrete blocker. The human selects and sends photographs in Photo Parser.'
+    instructions: 'Read the selection before searching. For a photo search task, explicitly delegate independent search work to the maximum number of available Codex subagents, up to the number of pending targets. Start a search session, assign each agent a unique worker number, and let agents repeatedly claim one target, verify its exact model/SKU/modification via web search, and submit a result immediately. Before submitting, open the candidate in a live background request and check the final URL after all redirects and the actual individual product card (title, model, variant and product code when available). Search snippets, cached or stale snapshots cannot establish that the card is currently available. Reject redirects to categories, search results, lists, other products, homepages and error pages. Try another retailer or submit null with the reason if the live card cannot be confirmed. Never duplicate a reservation. The main agent coordinates, monitors live preview status, redistributes released or expired work, retries rejected sources, and finishes only when the search and parser have reached terminal states or reports a concrete blocker. The human selects and sends photographs in Photo Parser.'
   });
   server.registerTool('horoshop_photo_selection', {
     description: 'Read targets, overall search-session progress and live parser status for one owned Horoshop selection. ready_for_review means the desktop reported usable local previews. Follow nextOffset for larger selections.',
@@ -52,7 +52,7 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
     };
   }));
   server.registerTool('horoshop_photo_submit_sources', {
-    description: 'Queue verified HTTPS product page URLs for exact targets. Use null and a reason if no exact source was verified. For failed or rejected jobs correct the source using a different product page. This action prepares previews locally for manual review.',
+    description: 'Queue live-verified final HTTPS product page URLs for exact targets. Confirm the rendered individual card and final URL after redirects; never submit category/search/list URLs, stale snapshots, or an inaccessible card. Use null and a reason if no exact live source was verified. For failed or rejected jobs correct the source using a different product page. This action prepares previews locally for manual review.',
     inputSchema: { selectionId, sources: z.array(source).min(1).max(25) },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   }, runTool(({ selectionId: id, sources }) => service.submitSources(userId, id, sources)));
@@ -67,7 +67,7 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   }, runTool(({ selectionId: id, searchId: session, worker: slot }) => service.search.claim(userId, id, session, slot)));
   server.registerTool('horoshop_photo_submit_search_result', {
-    description: 'Subagent: immediately queue the verified product page for your claimed target, with a concise reason proving the exact match. Use null with evidence if no exact source exists. Continue claiming targets after accepted=true. If rejected, try an alternative without reusing previously tried URLs.',
+    description: 'Subagent: immediately queue the final live-verified individual product page for your claimed target, with a concise reason proving the exact match and successful opening after redirects. Cached snapshots and snippets alone are insufficient. Reject categories, search results, lists, other products and unavailable pages. Use null with evidence if no exact live source exists. Continue claiming targets after accepted=true. If rejected, try an alternative without reusing previously tried URLs.',
     inputSchema: { selectionId, searchId, worker, claimId: z.string().uuid(), sourceUrl, reason },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   }, runTool(({ selectionId: id, searchId: session, worker: slot, claimId, ...result }) =>
