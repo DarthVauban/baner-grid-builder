@@ -2,7 +2,7 @@ import { horoshopDesktopTextPageLayoutStyles } from '../../lib/horoshop-text-pag
 
 const base = '/api/public/information-pages';
 const desktopLayoutStyles = horoshopDesktopTextPageLayoutStyles('iframe[data-mt-information-page-repair]');
-export const informationPagesEmbedPath = `${base}/storefront.js`;
+export const informationPagesEmbedPath = `${base}/storefront.js?v=2`;
 
 export function installInformationPages(target, apiBase, repairDesktopStyles) {
   const { document, location } = target;
@@ -78,6 +78,16 @@ export function installInformationPages(target, apiBase, repairDesktopStyles) {
       if (event.origin !== workspace || event.source !== frame.contentWindow || message?.publicId !== page.publicId) return;
       if (message.type === 'mt-information-page:height' && Number.isFinite(message.height)) {
         frame.style.height = `${Math.max(1, Math.min(100000, Math.ceil(message.height)))}px`;
+      }
+      if (message.type === 'mt-information-page:scroll-services' && page.template === 'repair'
+        && Number.isFinite(message.offset) && message.offset >= 0 && message.offset <= frame.clientHeight) {
+        const header = document.querySelector(desktop ? 'header.header' : 'header#header.header');
+        const headerHeight = header && ['fixed', 'sticky'].includes(target.getComputedStyle(header).position)
+          ? header.getBoundingClientRect().height : 0;
+        const top = target.scrollY + frame.getBoundingClientRect().top + message.offset - headerHeight - 16;
+        const behavior = target.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+        target.scrollTo({ top: Math.max(0, top), behavior });
+        return;
       }
       if (message.type !== 'mt-information-page:apply' || !page.formPublicId || openingForm) return;
       openingForm = true;
