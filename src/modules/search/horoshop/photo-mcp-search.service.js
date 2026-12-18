@@ -1,18 +1,30 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../../lib/app-error.js';
 import { targetKey } from './photo.service.js';
+import { decodeIllustration, imageHash, manufacturerUrl, prepareImage } from './photo-mcp-images.js';
 
 const claimDurationMs = 10 * 60 * 1_000;
 const maximumSourceAttempts = 3;
 const processedStatuses = new Set(['queued', 'parsing', 'ready_for_review', 'transferred', 'partially_transferred']);
 
 const keyOf = (target) => targetKey(target.productId, target.modificationId);
+const roleOf = (worker) => worker === 9 ? 'manufacturer' : worker === 10 ? 'illustrator' : 'marketplace';
+const stageOf = (task) => task.stage || 'marketplace';
+const maxReferences = 2;
+
+function nextReference(task) {
+  task.stage = 'manufacturer';
+  task.status = (task.attemptedReferences?.length || 0) < maxReferences ? 'pending' : 'not_found';
+  task.reference = null;
+}
 
 function emptyTask(target, normalizeSource) {
   const found = processedStatuses.has(target.status);
   const previousSource = normalizeSource(target.sourceUrl);
   return {
     status: found ? 'found' : 'pending',
+    ...(target.sourceKind === 'generated' && found ? { stage: 'illustrator', illustrationId: target.illustrationId } : {}),
+    ...(target.referenceUrl ? { attemptedReferences: [target.referenceUrl] } : {}),
     sourceUrl: found ? target.sourceUrl : '',
     attemptedSources: target.status === 'needs_attention' && previousSource ? [previousSource] : [],
     attempts: 0,
@@ -38,15 +50,33 @@ function reconcile(state, targets, normalizeSource, now) {
     const task = state.tasks[key] ??= emptyTask(target, normalizeSource);
     if (task.claim && task.claim.expiresAt <= now) releaseTask(task);
     const sourceUrl = normalizeSource(target.sourceUrl);
+    if (state.illustrations && (target.manufacturerRequested || (target.sourceKind === 'generated' && target.status === 'needs_attention'))
+      && stageOf(task) === 'marketplace'
+      && !task.claim && task.status !== 'not_found') {
+      nextReference(task);
+      task.reason = target.reason;
+    }
+    if (stageOf(task) !== 'marketplace' && processedStatuses.has(target.status)) {
+      task.status = 'found';
+      task.claim = null;
+      task.sourceUrl = target.sourceUrl;
+      task.illustrationId = target.illustrationId;
+    }
+    if (state.illustrations && task.status === 'found' && target.status === 'needs_attention' && target.sourceKind === 'generated'
+      && target.illustrationId === task.illustrationId) {
+      nextReference(task);
+      task.reason = target.reason;
+    }
     if (task.status === 'pending' && processedStatuses.has(target.status)
       && (!sourceUrl || !task.attemptedSources.includes(sourceUrl))) {
       task.status = 'found';
       task.sourceUrl = sourceUrl || target.sourceUrl;
     }
-    if (task.status === 'found' && target.status === 'needs_attention' && sourceUrl
+    if (stageOf(task) === 'marketplace' && task.status === 'found' && target.status === 'needs_attention' && sourceUrl
       && sourceUrl === normalizeSource(task.sourceUrl)) {
       if (!task.attemptedSources.includes(sourceUrl)) task.attemptedSources.push(sourceUrl);
       task.status = task.attempts < maximumSourceAttempts ? 'pending' : 'not_found';
+      if (task.status === 'not_found' && state.illustrations) nextReference(task);
       task.reason = target.reason;
     }
   }
@@ -60,7 +90,7 @@ function describeSearch(row, state, targets) {
     const current = targets.find((target) => state.tasks[keyOf(target)]?.claim?.worker === id);
     const worker = state.workers[id];
     return {
-      id,
+      id, role: roleOf(id),
       status: current ? 'searching' : worker ? 'idle' : 'waiting',
       currentTarget: current ? { title: current.title, sku: current.sku } : null,
       checked: worker?.checked ?? 0,
@@ -69,6 +99,8 @@ function describeSearch(row, state, targets) {
   });
   const pendingCount = tasks.filter((task) => task.status === 'pending').length;
   const searchingCount = tasks.filter((task) => task.claim).length;
+  const stageCount = (stage) => tasks.filter((task) => stageOf(task) === stage
+    && (task.status === 'pending' || task.claim)).length;
   const foundCount = tasks.filter((task) => task.status === 'found').length;
   const notFoundCount = tasks.filter((task) => task.status === 'not_found').length;
   const waitingParserCount = targets.filter((target) =>
@@ -78,7 +110,8 @@ function describeSearch(row, state, targets) {
   const preparedCount = targets.filter((target) =>
     target.status === 'ready_for_review' || target.transferredCount > 0).length;
   const attentionCount = targets.filter((target) =>
-    state.tasks[keyOf(target)]?.status === 'not_found' || target.status === 'needs_attention'
+    state.tasks[keyOf(target)]?.status === 'not_found' || (target.status === 'needs_attention'
+      && stageOf(state.tasks[keyOf(target)]) === 'marketplace')
     || target.status === 'partially_transferred' || target.previewErrorCount > 0).length;
   const status = row.finished_at ? 'completed'
     : pendingCount || searchingCount ? 'searching'
@@ -87,16 +120,19 @@ function describeSearch(row, state, targets) {
     id: row.search_id, status, startedAt: row.started_at, finishedAt: row.finished_at,
     workerLimit: row.worker_limit, activeWorkers: workers.filter((worker) => worker.status === 'searching').length,
     total: tasks.length, pendingCount, searchingCount, foundCount, notFoundCount,
+    manufacturerCount: stageCount('manufacturer'), illustratorCount: stageCount('illustrator'),
     waitingParserCount, readyCount, receivedCount, preparedCount, attentionCount, workers
   };
 }
 
 export class HoroshopPhotoMcpSearchService {
-  constructor({ database, loadSelection, submitSources, normalizeSource, now = Date.now }) {
+  constructor({ database, loadSelection, submitSources, normalizeSource, downloadReference, saveGenerated, now = Date.now }) {
     this.db = database;
     this.loadSelection = loadSelection;
     this.submitSources = submitSources;
     this.normalizeSource = normalizeSource;
+    this.downloadReference = downloadReference;
+    this.saveGenerated = saveGenerated;
     this.now = now;
     this.edits = new Map();
   }
@@ -113,6 +149,7 @@ export class HoroshopPhotoMcpSearchService {
       return {
         ...target,
         searchStatus: task?.status ?? null,
+        searchStage: task ? stageOf(task) : null,
         searchWorker: task?.claim?.worker ?? null,
         searchReason: task?.reason ?? '',
         searchAttempts: task?.attempts ?? 0
@@ -160,8 +197,14 @@ export class HoroshopPhotoMcpSearchService {
       }
       if (startLimit) row.worker_limit = Math.max(row.worker_limit, startLimit);
       const state = structuredClone(row.state);
+      if (startLimit === 10 && !state.illustrations) {
+        state.illustrations = true;
+        for (const task of Object.values(state.tasks)) {
+          if (task.status === 'not_found') nextReference(task);
+        }
+      }
       if (!row.finished_at) reconcile(state, selection.targets, this.normalizeSource, this.now());
-      const result = await action(row, state);
+      const result = await action(row, state, client);
       await client.query(`
         UPDATE search_horoshop_photo_mcp_searches
         SET search_id = $2, worker_limit = $3, state = $4::jsonb, started_at = $5, finished_at = $6
@@ -178,6 +221,9 @@ export class HoroshopPhotoMcpSearchService {
   }
 
   async start(userId, selectionId, workerLimit) {
+    if (!Number.isInteger(workerLimit) || workerLimit < 1 || workerLimit > 10 || workerLimit === 9) {
+      throw new AppError(422, 'PHOTO_MCP_WORKER_LIMIT', 'Виберіть 1–8 для пошуку в магазинах або 10 для роботи з ілюстратором.');
+    }
     const selection = await this.loadSelection(userId, selectionId);
     return this.edit(selection, null, (row, state) => describeSearch(row, state, selection.targets), {
       startLimit: workerLimit
@@ -197,7 +243,11 @@ export class HoroshopPhotoMcpSearchService {
       this.assertWorker(row, worker);
       state.workers[worker] ??= { checked: 0, found: 0 };
       const existing = selection.targets.find((target) => state.tasks[keyOf(target)].claim?.worker === worker);
-      const target = existing ?? selection.targets.find((target) => state.tasks[keyOf(target)].status === 'pending');
+      const role = roleOf(worker);
+      const target = existing ?? selection.targets.find((item) => {
+        const task = state.tasks[keyOf(item)];
+        return task.status === 'pending' && stageOf(task) === role;
+      });
       if (!target) return { status: 'idle', target: null, search: describeSearch(row, state, selection.targets) };
       const task = state.tasks[keyOf(target)];
       if (!task.claim) {
@@ -208,7 +258,9 @@ export class HoroshopPhotoMcpSearchService {
       }
       return {
         status: 'claimed', claimId: task.claim.id, expiresAt: new Date(task.claim.expiresAt),
-        target, attemptedSources: task.attemptedSources
+        target, role, attemptedSources: task.attemptedSources,
+        ...(worker === 9 ? { attemptedReferences: task.attemptedReferences || [] } : {}),
+        ...(worker === 10 ? { reference: task.reference } : {})
       };
     });
   }
@@ -227,6 +279,7 @@ export class HoroshopPhotoMcpSearchService {
   }
 
   async submit(userId, selectionId, searchId, worker, claimId, { sourceUrl, reason }) {
+    if (worker > 8) throw new AppError(409, 'PHOTO_MCP_SEARCH_WORKER_INVALID', 'Скористайтеся інструментом своєї ролі.');
     const normalized = sourceUrl ? this.normalizeSource(sourceUrl) : null;
     if (sourceUrl && !normalized) {
       throw new AppError(422, 'PHOTO_MCP_INVALID_SOURCE', 'Вкажіть HTTPS-посилання на дозволений магазин.');
@@ -288,6 +341,7 @@ export class HoroshopPhotoMcpSearchService {
         return { accepted: false, reason: 'Парсер не прийняв посилання. Перевірте статус і спробуйте інше джерело.' };
       }
       task.status = normalized || alreadyHandled ? 'found' : 'not_found';
+      if (task.status === 'not_found' && state.illustrations) nextReference(task);
       task.sourceUrl = alreadyHandled ? target.sourceUrl : normalized || '';
       task.reason = alreadyHandled ? target.reason : reason;
       task.attempts += 1;
@@ -297,6 +351,7 @@ export class HoroshopPhotoMcpSearchService {
       if (normalized && accepted) state.workers[worker].found += 1;
       task.receipt = {
         claimId, worker, sourceUrl: normalized, accepted: true,
+        ...(task.stage === 'manufacturer' ? { nextStage: 'manufacturer' } : {}),
         alreadyHandled: Boolean(alreadyHandled), targetStatus: target?.status ?? null
       };
       reconcile(state, latest.targets, this.normalizeSource, this.now());
@@ -314,6 +369,132 @@ export class HoroshopPhotoMcpSearchService {
     } catch {
       // The reservation expires automatically if the database or selection is unavailable.
     }
+  }
+
+  // Image I/O and decoding happen between two ownership/lease checks, outside
+  // the search lock. A released claim can never commit its old result.
+  async withImageClaim(userId, { selectionId, searchId, claimId }, worker, fingerprint, prepare, commit) {
+    const check = async (write) => {
+      const selection = await this.loadSelection(userId, selectionId);
+      return this.edit(selection, searchId, async (row, state, db) => {
+        const completed = Object.values(state.tasks).find((task) => task.receipt?.claimId === claimId);
+        if (completed && completed.receipt.worker === worker && completed.receipt.fingerprint === fingerprint) {
+          return completed.receipt;
+        }
+        this.assertWorker(row, worker);
+        const target = selection.targets.find((item) => state.tasks[keyOf(item)].claim?.id === claimId);
+        const task = target && state.tasks[keyOf(target)];
+        if (!target?.runId || !state.illustrations || task.claim.worker !== worker || stageOf(task) !== roleOf(worker)) {
+          throw new AppError(409, 'PHOTO_MCP_SEARCH_CLAIM_INVALID', 'Позицію вже оброблено або резервування закінчилося.');
+        }
+        if (!write) return { task, runId: target.runId };
+        const result = await write(db, target.runId, task);
+        if (result.image) return result;
+        task.claim = null;
+        task.reason = result.reason;
+        task.receipt = { claimId, worker, fingerprint, accepted: true, ...result };
+        state.workers[worker].checked += 1;
+        if (result.nextStage || result.illustrationId) state.workers[worker].found += 1;
+        return task.receipt;
+      });
+    };
+    if (!prepare) return check(commit);
+    const initial = await check();
+    if (initial.accepted) return initial;
+    const prepared = await prepare(initial.task);
+    return check((db, runId, task) => {
+      if (initial.runId !== runId) throw new AppError(409, 'PHOTO_MCP_SEARCH_CLAIM_INVALID', 'Завдання парсера змінилося.');
+      return commit(db, runId, task, prepared);
+    });
+  }
+
+  async manufacturer(userId, args) {
+    const { catalogUrl, imageUrl, reason, selectionId } = args;
+    const catalog = catalogUrl && manufacturerUrl(catalogUrl);
+    const photo = imageUrl && manufacturerUrl(imageUrl);
+    if (Boolean(catalog) !== Boolean(photo) || (catalog && (this.normalizeSource(catalog) || this.normalizeSource(photo)))) {
+      throw new AppError(422, 'PHOTO_MCP_MANUFACTURER_INVALID', 'Вкажіть сторінку виробника та її фото або два null.');
+    }
+    return this.withImageClaim(userId, args, 9, imageHash(JSON.stringify([catalog, photo])), async (task) => {
+      if (!photo) return null;
+      if (task.attemptedReferences?.includes(photo)) {
+        throw new AppError(422, 'PHOTO_MCP_SEARCH_SOURCE_REPEATED', 'Потрібне інше фото виробника.');
+      }
+      return prepareImage(await this.downloadReference(photo));
+    }, async (db, runId, task, buffer) => {
+      if (!buffer) {
+        task.status = 'not_found';
+        return { reason };
+      }
+      const id = randomUUID();
+      await db.query(`
+        INSERT INTO search_horoshop_photo_illustrations (run_id, selection_id, id, reference_image)
+        VALUES ($1, $2, $3, decode($4, 'base64'))
+        ON CONFLICT (run_id) DO UPDATE SET id = EXCLUDED.id, reference_image = EXCLUDED.reference_image, generated_image = NULL
+      `, [runId, selectionId, id, buffer.toString('base64')]);
+      task.reference = { id, catalogUrl: catalog, imageUrl: photo, sha256: imageHash(buffer), evidence: reason };
+      (task.attemptedReferences ??= []).push(photo);
+      task.stage = 'illustrator';
+      task.status = 'pending';
+      return { nextStage: 'illustrator', reason };
+    });
+  }
+
+  async reference(userId, args) {
+    return this.withImageClaim(userId, args, 10, null, null, async (db, runId, task) => {
+      const { rows: [row] } = await db.query(`
+        SELECT reference_image FROM search_horoshop_photo_illustrations WHERE run_id = $1 AND id = $2
+      `, [runId, task.reference.id]);
+      if (!row) throw new AppError(409, 'PHOTO_MCP_REFERENCE_MISSING', 'Фото виробника більше недоступне.');
+      task.claim.referenceRead = task.reference.id;
+      task.claim.expiresAt = this.now() + claimDurationMs;
+      return { image: row.reference_image };
+    });
+  }
+
+  async illustrate(userId, args) {
+    const { imageBase64, reason, referenceId } = args;
+    const input = imageBase64 === null ? null : decodeIllustration(imageBase64);
+    return this.withImageClaim(userId, args, 10, imageHash(referenceId + ':' + (input ? imageHash(input) : 'skip')),
+      async (task) => {
+        if (task.reference.id !== referenceId) {
+          throw new AppError(409, 'PHOTO_MCP_REFERENCE_CHANGED', 'Використайте актуальний оригінал товару.');
+        }
+        if (!input) return null;
+        if (task.claim.referenceRead !== referenceId) {
+          throw new AppError(409, 'PHOTO_MCP_REFERENCE_REQUIRED', 'Спершу отримайте й перевірте оригінал через horoshop_photo_get_reference.');
+        }
+        if (imageHash(input) === task.reference.sha256) {
+          throw new AppError(422, 'PHOTO_MCP_INVALID_IMAGE', 'Замість результату передано вихідне фото.');
+        }
+        const output = await prepareImage(input, true);
+        if (imageHash(output) === task.reference.sha256) {
+          throw new AppError(422, 'PHOTO_MCP_INVALID_IMAGE', 'Результат збігається з вихідним фото.');
+        }
+        return output;
+      }, async (db, runId, task, buffer) => {
+        if (!buffer) {
+          await db.query('DELETE FROM search_horoshop_photo_illustrations WHERE run_id = $1 AND id = $2', [runId, referenceId]);
+          nextReference(task);
+          return { reason, retryManufacturer: task.status === 'pending' };
+        }
+        const candidate = {
+          kind: 'generated', sourceUrl: task.reference.catalogUrl, referenceUrl: task.reference.imageUrl,
+          illustrationId: referenceId, referenceSha256: task.reference.sha256, generatedSha256: imageHash(buffer),
+          evidence: task.reference.evidence, reason
+        };
+        const saved = await this.saveGenerated(db, runId, candidate);
+        if (!saved) throw new AppError(409, 'PHOTO_MCP_RUN_CHANGED', 'Парсер уже обробляє інше джерело цього товару.');
+        const result = await db.query(`
+          UPDATE search_horoshop_photo_illustrations SET generated_image = decode($3, 'base64')
+          WHERE run_id = $1 AND id = $2 AND generated_image IS NULL RETURNING id
+        `, [runId, referenceId, buffer.toString('base64')]);
+        if (!result.rows.length) throw new AppError(409, 'PHOTO_MCP_REFERENCE_CHANGED', 'Фото виробника змінилося.');
+        task.status = 'found';
+        task.sourceUrl = candidate.sourceUrl;
+        task.illustrationId = referenceId;
+        return { illustrationId: referenceId, targetStatus: 'queued', reason };
+      });
   }
 
   async finish(userId, selectionId, searchId) {

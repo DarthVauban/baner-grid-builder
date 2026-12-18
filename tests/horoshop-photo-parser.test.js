@@ -185,6 +185,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.deepEqual(list.body.result.tools.map((tool) => tool.name), [
       'horoshop_photo_selection', 'horoshop_photo_submit_sources', 'horoshop_photo_start_search',
       'horoshop_photo_claim_search_target', 'horoshop_photo_submit_search_result',
+      'horoshop_photo_submit_manufacturer', 'horoshop_photo_get_reference', 'horoshop_photo_submit_illustration',
       'horoshop_photo_release_search_worker', 'horoshop_photo_finish_search'
     ]);
     const claimTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_claim_search_target');
@@ -372,6 +373,145 @@ test('Codex OAuth discovers the MCP server, consents through Workspace, exchange
     await mcp(final.access_token).expect(401);
   } finally {
     await pool.query('DELETE FROM search_horoshop_photo_mcp_oauth_clients WHERE id = $1', [clientId]);
+  }
+});
+
+test('MCP routes an unsuitable store result through the manufacturer and illustrator into leased desktop review', async (context) => {
+  const { photoService, desktopService } = createDesktopHarness();
+  desktopService.ensureTargetFolder = async () => ({ id: null });
+  const { id: selectionId } = await photoService.createSelection({ name: 'Manufacturer', entries: ['PHONE-1-BLUE'], userId: ids.admin });
+  const token = await horoshopPhotoMcpService.issueToken(ids.admin);
+  const reference = await sharp({ create: { width: 500, height: 500, channels: 3, background: 'blue' } }).png().toBuffer();
+  context.mock.method(horoshopPhotoMcpService, 'downloadReference', async () => reference);
+  const imageBase64 = (await sharp(randomBytes(600 * 600 * 3), { raw: { width: 600, height: 600, channels: 3 } })
+    .extend({ top: 60, bottom: 60, left: 60, right: 60, background: 'white' })
+    .png().toBuffer()).toString('base64');
+  const call = async (name, input = {}, fails = false) => {
+    const { body } = await request(app).post('/mcp')
+      .set('Authorization', `Bearer ${token.token}`).set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: randomUUID(), method: 'tools/call',
+        params: { name: `horoshop_photo_${name}`, arguments: { selectionId, ...input } } }).expect(200);
+    const block = body.result.content[0];
+    assert.equal(Boolean(body.result.isError), fails, block.text);
+    return block.type === 'image' ? Buffer.from(block.data, 'base64') : JSON.parse(block.text);
+  };
+  let device;
+  try {
+    const { id: searchId, workers } = await call('start_search', { workerLimit: 10 });
+    assert.deepEqual(workers.slice(8).map((worker) => worker.role), ['manufacturer', 'illustrator']);
+    const claim = (worker) => call('claim_search_target', { worker, searchId });
+    const store = await claim(1);
+    assert.equal((await claim(9)).status, 'idle');
+    assert.equal((await claim(10)).status, 'idle');
+    const result = await call('submit_search_result', { searchId, worker: 1, claimId: store.claimId,
+      sourceUrl: null, reason: 'Only packaging after checking five stores' });
+    assert.equal(result.nextStage, 'manufacturer');
+    assert.equal((await claim(2)).status, 'idle');
+    assert.equal((await call('finish_search', { searchId })).manufacturerCount, 1);
+    const manufacturer = await claim(9);
+    const catalog = { searchId, worker: 9, claimId: manufacturer.claimId, catalogUrl: 'https://maker.example/blue',
+      imageUrl: 'https://cdn.maker.example/blue.png', reason: 'Exact model, colour and SKU' };
+    for (const imageUrl of ['http://example.com/a', 'https://127.0.0.1/file', 'https://[::1]/file', 'https://prom.ua/item']) {
+      await call('submit_manufacturer', { ...catalog, imageUrl }, true);
+    }
+    assert.equal((await call('submit_manufacturer', catalog)).nextStage, 'illustrator');
+    assert.equal((await call('selection')).search.illustratorCount, 1);
+    const first = await claim(10);
+    await call('release_search_worker', { searchId, worker: 10 });
+    await call('get_reference', { searchId, worker: 10, claimId: first.claimId }, true);
+    const editor = await claim(10);
+    assert.equal(editor.reference.id, first.reference.id);
+    const actor = { searchId, worker: 10, claimId: editor.claimId };
+    await call('submit_illustration', { ...actor, referenceId: editor.reference.id, reason: 'Missing original', imageBase64 }, true);
+    const original = await call('get_reference', actor);
+    assert.equal(createHash('sha256').update(original).digest('hex'), editor.reference.sha256);
+    const edited = { ...actor, referenceId: editor.reference.id, reason: 'White background, exact accessories', imageBase64 };
+    await call('submit_illustration', { ...edited, referenceId: randomUUID() }, true);
+    await call('submit_illustration', { ...edited, imageBase64: 'YWJj' }, true);
+    await call('submit_illustration', { ...edited, imageBase64: reference.toString('base64') }, true);
+    await call('submit_illustration', { ...edited, imageBase64: original.toString('base64') }, true);
+    const receipt = await call('submit_illustration', edited);
+    assert.equal(receipt.targetStatus, 'queued');
+    assert.deepEqual(await call('submit_illustration', edited), receipt);
+    assert.equal((await call('finish_search', { searchId })).status, 'waiting_for_parser');
+    const target = (await call('selection')).targets[0];
+    assert.equal(target.sourceKind, 'generated');
+    assert.equal(target.status, 'queued');
+    const pairing = await desktopService.createPairing(ids.admin);
+    const paired = await desktopService.claimPairing({ code: pairing.manualCode, deviceName: 'Illustration test' });
+    device = await desktopService.authenticate(paired.accessToken);
+    const id = target.runId;
+    const download = (kind, fileId = receipt.illustrationId) => request(app)
+      .get(`/api/desktop/photo-parser/jobs/${id}/illustrations/${fileId}/${kind}`)
+      .set('Authorization', `Bearer ${paired.accessToken}`);
+    await download('reference').expect(409);
+    const job = await desktopService.claimJob(device, id);
+    assert.equal(job.codexSource.sourceUrl, catalog.catalogUrl);
+    await download('reference', randomUUID()).expect(404);
+    assert.deepEqual((await download('reference').expect(200)).body, original);
+    const buffer = (await download('generated').expect('Content-Type', /image\/webp/u).expect(200)).body;
+    assert.equal(createHash('sha256').update(buffer).digest('hex'), job.codexSource.generatedSha256);
+    await desktopService.heartbeat(device, id, { phase: 'photo_review', current: 1, total: 1 });
+    assert.equal((await call('finish_search', { searchId })).readyCount, 1);
+    const draft = async () => (await photoService.selection(selectionId)).products[0].modifications[0].draft;
+    assert.equal((await draft()).assets.length, 0);
+    await desktopService.uploadAsset(device, id, { buffer, sourceUrl: catalog.catalogUrl, sortOrder: 0, originalName: 'approved.webp' });
+    await desktopService.completeJob(device, id, { sourceUrl: catalog.catalogUrl, adapterId: 'codex-generated', foundCount: 1 });
+    assert.equal((await draft()).assets.length, 1);
+    assert.equal((await draft()).publishStatus, 'draft');
+    assert.equal((await pool.query('SELECT id FROM search_horoshop_photo_illustrations WHERE run_id = $1', [id])).rowCount, 0);
+  } finally {
+    if (device) await desktopService.revokeDevice(device.userId, device.id);
+    await photoService.deleteSelection(selectionId);
+    await horoshopPhotoMcpService.revokeToken(ids.admin);
+  }
+});
+
+test('a manual manufacturer request survives a completed search and retries only with a new reference', async (context) => {
+  mockProductPages(context);
+  const { photoService, desktopService } = createDesktopHarness();
+  const service = horoshopPhotoMcpService;
+  const user = ids.admin;
+  const { id } = await photoService.createSelection({ name: 'Manual fallback', entries: ['PHONE-1-BLACK'], userId: user });
+  const image = await sharp({ create: { width: 420, height: 420, channels: 3, background: 'black' } }).png().toBuffer();
+  context.mock.method(service, 'downloadReference', async () => image);
+  let device;
+  try {
+    const first = await service.search.start(user, id, 10);
+    const store = await service.search.claim(user, id, first.id, 1);
+    await service.search.submit(user, id, first.id, 1, store.claimId, {
+      sourceUrl: 'https://comfy.ua/phone-black.html', reason: 'Exact model'
+    });
+    const run = (await service.selection(user, id)).targets[0].runId;
+    const pairing = await desktopService.createPairing(user);
+    const paired = await desktopService.claimPairing({ code: pairing.manualCode, deviceName: 'Manufacturer request' });
+    device = await desktopService.authenticate(paired.accessToken);
+    await desktopService.claimJob(device, run);
+    await desktopService.heartbeat(device, run, { phase: 'photo_review', current: 1, total: 1 });
+    assert.equal((await service.search.finish(user, id, first.id)).status, 'completed');
+    await desktopService.failJob(device, run, { message: 'Box only', errors: [{ stage: 'manufacturer', message: 'Box only' }] });
+    const next = await service.search.start(user, id, 10);
+    assert.equal(next.manufacturerCount, 1);
+    assert.equal((await service.search.claim(user, id, next.id, 1)).status, 'idle');
+    const claim = (worker) => service.search.claim(user, id, next.id, worker);
+    const catalog = { selectionId: id, searchId: next.id, claimId: (await claim(9)).claimId, worker: 9,
+      catalogUrl: 'https://maker.example/phone', imageUrl: 'https://maker.example/front.png', reason: 'Exact model' };
+    await service.search.manufacturer(user, catalog);
+    const edit = await claim(10);
+    const declined = await service.search.illustrate(user, { selectionId: id, searchId: next.id, claimId: edit.claimId,
+      referenceId: edit.reference.id, worker: 10, imageBase64: null, reason: 'Ports obscured' });
+    assert.equal(declined.retryManufacturer, true);
+    const retry = await claim(9);
+    assert.deepEqual(retry.attemptedReferences, [catalog.imageUrl]);
+    await assert.rejects(service.search.manufacturer(user, { ...catalog, claimId: retry.claimId }), { code: 'PHOTO_MCP_SEARCH_SOURCE_REPEATED' });
+    await service.search.manufacturer(user, { ...catalog, claimId: retry.claimId, catalogUrl: null, imageUrl: null, reason: 'No alternate photo' });
+    const finished = await service.search.finish(user, id, next.id);
+    assert.equal(finished.status, 'completed');
+    assert.equal(finished.notFoundCount, 1);
+    assert.equal((await pool.query('SELECT id FROM search_horoshop_photo_illustrations WHERE run_id = $1', [run])).rowCount, 0);
+  } finally {
+    if (device) await desktopService.revokeDevice(device.userId, device.id);
+    await photoService.deleteSelection(id);
   }
 });
 

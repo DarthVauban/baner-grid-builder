@@ -8,6 +8,12 @@ if (env.NODE_ENV === 'test' && env.DATABASE_URL.startsWith('pg-mem://')) {
   const { newDb, DataType } = await import('pg-mem');
   const memoryDb = newDb({ autoCreateForeignKeyIndices: true });
   memoryDb.registerExtension('pgcrypto', () => {});
+  // pg-mem converts Buffer parameters to UTF-8. Support PostgreSQL's binary
+  // decoder so image round trips preserve the original bytes in tests.
+  memoryDb.public.registerFunction({
+    name: 'decode', args: [DataType.text, DataType.text], returns: DataType.bytea,
+    implementation: (value, encoding) => Buffer.from(value, encoding)
+  });
   memoryDb.public.registerFunction({
     name: 'gen_random_uuid',
     returns: DataType.uuid,

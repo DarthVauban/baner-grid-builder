@@ -218,7 +218,7 @@ const publicEmbedCors = cors({
   allowedHeaders: ['Content-Type', 'Authorization']
 });
 
-app.use('/mcp', express.json({ limit: '128kb' }), horoshopPhotoMcpRoutes);
+app.use('/mcp', horoshopPhotoMcpRoutes);
 app.use(express.json({ limit: '25mb' }));
 app.use(cookieParser());
 app.use('/api/mcp/authorization', photoMcpConsentRoutes);
