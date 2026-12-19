@@ -25,20 +25,23 @@ function codexPrompt(id: string) {
     + 'Використовуй Google через Browser Use в Chrome. Працюй через браузерні API та DOM конкретної вкладки. Не використовуй Computer Use, системну мишу, вбудований вебпошук Codex або HTTP-запити із shell для пошуку. '
     + 'Кожен субагент створює одну власну вкладку Chrome на https://www.google.com/, повідомляє координатору її ID і повторно використовує її для всіх отриманих товарів. '
     + 'Коли вкладки готові, запускай пошук одночасно. Не працюй із вкладками користувача чи інших виконавців. Після завершення закрий лише власну тимчасову вкладку. '
-    + 'Кожен субагент у циклі викликає horoshop_photo_claim_search_target і перевіряє лише отриману позицію. '
-    + 'Починай з повної назви товару з вибірки без скорочень. Відкрий https://www.google.com/search?q= з URL-кодованою повною назвою у власній вкладці та прочитай видиму видачу Google. '
+    + 'Кожен субагент у циклі викликає horoshop_photo_claim_search_target і перевіряє лише отриману позицію. Після кожного резервування дій за claim.role, зберігай свій номер worker. '
+    + 'Для всіх пошуків використовуй target.searchQuery. Ігноруй службові позначки на кшталт (Тех.Пак), порядок слів, мову та скорочення. Внутрішній артикул Хорошоп не потрібно шукати в магазині. '
+    + 'Звір бренд, точну модель, вказаний код виробника, колір, потужність, силу струму, кількість і тип портів, модифікацію та явно зазначену комплектацію. Якщо кабель не вказаний, не вимагай його. Альтернативна назва серії допустима лише за доведеного збігу моделі й варіанта. Не вгадуй товар за загальними ознаками. '
+    + 'Для marketplace і recheck відкрий https://www.google.com/search?q= з URL-кодованим target.searchQuery у власній вкладці. Перевір перші релевантні результати. '
     + 'Перевіряй магазини за пріоритетом Rozetka, ALLO, COMFY, Foxtrot. Prom використовуй лише якщо серед усіх чотирьох немає підтвердженої точної картки. '
-    + 'Якщо першої видачі недостатньо, виконай цільові запити Google з site:rozetka.com.ua, site:allo.ua, site:comfy.ua, site:foxtrot.com.ua для ще не перевірених пріоритетних магазинів, використовуючи модель, колір і комплектацію. За потреби перевір альтернативне написання бренду або моделі. '
+    + 'Якщо першої видачі недостатньо, скороти запит до бренду й моделі. Виконай цільові запити Google з site:rozetka.com.ua, site:allo.ua, site:comfy.ua, site:foxtrot.com.ua для ще не перевірених пріоритетних магазинів. За потреби перевір альтернативне написання бренду або моделі. '
     + 'Перевір наявність хоча б одного чистого фото товару без упаковки й рекламних написів. Якщо всі фото непридатні, продовжуй пошук в інших магазинах. Після виявлення точного джерела з придатним фото передавай його одразу. '
     + 'Обов’язково відкрий знайдене посилання у власній вкладці Chrome, перевір кінцеву адресу після всіх перенаправлень та фактичний вміст картки. '
     + 'Переконайся, що зараз відкривається картка одного потрібного товару. Категорії, списки, результати пошуку, головні сторінки, інші товари та сторінки помилок відхиляй. '
     + 'Збережені або застарілі копії та фрагменти пошукової видачі не підтверджують доступність картки. Картка товару, якого немає в наявності, придатна, якщо вона актуальна, відповідає позиції та має фото. '
-    + 'Звір точну модель, артикул за наявності, колір, модифікацію та комплектацію. Одразу викликай horoshop_photo_submit_search_result з claimId, '
+    + 'Одразу викликай horoshop_photo_submit_search_result з claimId, '
     + 'підтвердженим кінцевим посиланням і коротким доказом збігу, або null та причиною, якщо після пошуку у дозволених магазинах немає точного джерела з придатним фото. Для Prom або null зазнач, які пріоритетні магазини перевірено. '
-    + 'Резервні ролі теж працюють через horoshop_photo_claim_search_target. Worker 9 шукає через Google у власній вкладці Chrome Browser Use у порядку referencePriority. '
+    + 'Після першого null товар отримує інший субагент 1–8 для незалежної перевірки (recheck). Спробуй інше формулювання запиту. Координатор стежить за recheckCount і за потреби запускає іншого виконавця з номером, відмінним від recheckExcludedWorker, навіть для однієї позиції. Після другого null починається розширений пошук. '
+    + 'Вільні виконавці 1–8 допомагають дев’ятому. При manufacturerCount залучай їх до незайнятих позицій. Кожен із claim.role=manufacturer шукає через Google у власній вкладці Chrome Browser Use у порядку referencePriority. '
     + 'Офіційний каталог виробника → офіційні дистриб’ютори → спеціалізовані інтернет-магазини → Alibaba → AliExpress → 1688 → інші міжнародні майданчики. '
     + 'Переходь далі лише за відсутності придатного точного збігу. Перевір офіційний статус дистриб’ютора. Для міжнародних майданчиків шукай за точним кодом моделі з site:alibaba.com, site:aliexpress.com, site:1688.com і за потреби місцевою мовою. '
-    + 'Відкрий кінцеву картку одного товару після перенаправлень. Звір точну модель, артикул за наявності, колір, модифікацію та комплектацію. Якщо хоча б одну з цих ознак із вибірки неможливо підтвердити, відхили картку. На фото має бути чітко видно саме вибраний варіант. Відхиляй схожі моделі, неоднозначні фото, списки й фрагменти видачі. '
+    + 'Відкрий кінцеву картку одного товару після перенаправлень і застосуй ті самі правила збігу. На фото має бути чітко видно саме вибраний варіант. Відхиляй схожі моделі, неоднозначні фото, списки й фрагменти видачі. '
     + 'Через horoshop_photo_submit_manufacturer передай картку, пряме посилання на фото, докази збігу та причини відхилення попередніх джерел. У checkedSources переліч ключі з referencePriority від початку до знайденого джерела включно. Лише після перевірки всього списку без збігу передай обидва посилання як null з повним checkedSources і причиною. '
     + 'Worker 10 отримує і переглядає оригінал через horoshop_photo_get_reference та редагує саме його через ImageGen. Залиш товар на чистому білому фоні #FFFFFF без упаковки і рекламних написів. Збережи форму, колір, пропорції, роз’єми, кнопки, комплект і заводське маркування. Не домальовуй приховані деталі. '
     + 'Порівняй результат з оригіналом і програмно передай байти зображення через horoshop_photo_submit_illustration з referenceId. Не виводь Base64 у чат. Для непридатного оригіналу передай null з причиною. За відсутності ImageGen повідом про блокер. Фото вибирає і передає лише користувач у парсері. '
@@ -99,11 +102,12 @@ function SearchProgressDashboard({ search }: { search: HoroshopPhotoCodexSearch 
       <div><small>Потребують уваги</small><b>{search.attentionCount}</b></div>
     </div>
     <p className="horoshop-photo-search__worker-caption">Джерела знайдено / перевірено
-      {search.workerLimit === 10 && <> · Розширений пошук {search.manufacturerCount ?? 0} · В ілюстратора {search.illustratorCount ?? 0}</>}
+      {search.workerLimit === 10 && <> · Повторна перевірка {search.recheckCount} · Розширений пошук {search.manufacturerCount ?? 0} · В ілюстратора {search.illustratorCount ?? 0}</>}
     </p>
     <ul className="horoshop-photo-search__workers" aria-label="Субагенти Codex">
       {search.workers.map((worker) => <li key={worker.id} data-status={worker.status}>
-        <header><span><i /> {worker.role === 'manufacturer' ? '9 · Розширений пошук' : worker.role === 'illustrator' ? '10 · Ілюстратор' : `Субагент ${worker.id}`}</span><b title="Знайдено / перевірено">{worker.found}/{worker.checked}</b></header>
+        <header><span><i /> {worker.role && worker.role !== 'marketplace'
+          ? `${worker.id} · ${workerRoles[worker.role]}` : `Субагент ${worker.id}`}</span><b title="Знайдено / перевірено">{worker.found}/{worker.checked}</b></header>
         <strong>{worker.currentTarget?.title || (
           search.status === 'completed' ? (worker.status === 'waiting' ? 'Не залучався' : 'Завершив роботу')
             : worker.status === 'waiting' ? 'Очікує запуску' : 'Очікує завдання'
@@ -114,7 +118,12 @@ function SearchProgressDashboard({ search }: { search: HoroshopPhotoCodexSearch 
   </section>;
 }
 
+const workerRoles = { recheck: 'Повторна перевірка', manufacturer: 'Розширений пошук', illustrator: 'Ілюстратор' };
+
 function searchTargetLabel(target: Target) {
+  if (target.searchStage === 'recheck') {
+    return target.searchWorker ? `Повторно перевіряє субагент ${target.searchWorker}` : 'Очікує перевірки іншим субагентом';
+  }
   if (target.searchStage === 'manufacturer' && ['pending', 'searching'].includes(target.searchStatus || '')) {
     return target.searchWorker ? 'Розширений пошук фото' : 'Очікує розширеного пошуку';
   }
@@ -190,6 +199,7 @@ export function HoroshopPhotoCodexPanel({ selectionId, active }: { selectionId: 
               </span>
             </div>
             {searchTargetLabel(target) && <span className="horoshop-photo-search__target-status">{searchTargetLabel(target)}</span>}
+            {target.searchQuery && target.searchQuery !== target.title && <small>Запит Google · {target.searchQuery}</small>}
             {target.searchReason && target.searchReason !== target.reason && <p>{target.searchReason}</p>}
             {target.reason && <p>{target.reason}</p>}
             {target.sourceUrl.startsWith('https://') && <a href={target.sourceUrl} target="_blank" rel="noreferrer">Сторінка джерела <Icon name="openInNew" size={13} /></a>}

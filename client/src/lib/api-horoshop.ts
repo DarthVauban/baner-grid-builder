@@ -107,9 +107,14 @@ export const horoshopApi = {
     )
   },
   horoshopPhotos: {
-    codexSelection: (id: string) => request<HoroshopPhotoCodexSelection>(
-      `/api/search/horoshop/photos/selections/${encodeURIComponent(id)}/mcp`
-    ),
+    codexSelection: async (id: string) => {
+      const selection = await request<HoroshopPhotoCodexSelection>(
+        `/api/search/horoshop/photos/selections/${encodeURIComponent(id)}/mcp`
+      );
+      // Completed sessions saved before independent reviews have no recheck counter.
+      if (selection.search) selection.search.recheckCount ??= 0;
+      return selection;
+    },
     codexToken: () => request<{ expiresAt: string | null }>('/api/search/horoshop/photos/mcp/token'),
     issueCodexToken: () => request<{ token: string; expiresAt: string }>('/api/search/horoshop/photos/mcp/token',
       { method: 'POST', body: jsonBody({}) }),

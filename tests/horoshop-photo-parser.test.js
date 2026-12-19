@@ -21,6 +21,7 @@ const { resolveHoroshopPhotoSelection } = await import('../src/modules/search/ho
 const { HoroshopPhotoService } = await import('../src/modules/search/horoshop/photo.service.js');
 const { HoroshopPhotoDesktopService } = await import('../src/modules/search/horoshop/photo-desktop.service.js');
 const { horoshopPhotoMcpService } = await import('../src/modules/search/horoshop/photo-mcp.service.js');
+const { photoSearchQuery } = await import('../src/modules/search/horoshop/photo-search-query.js');
 const { checkReferencePriority } = await import('../src/modules/search/horoshop/photo-mcp-images.js');
 const { checkPhotoMcpProductPage } = await import('../src/modules/search/horoshop/photo-mcp-product-page.js');
 const { photoMcpIssuer, photoMcpResource, photoMcpScope } = await import('../src/modules/search/horoshop/photo-mcp-oauth.service.js');
@@ -198,13 +199,21 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.ok(claimTool.description.includes(order));
     const referenceTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_submit_manufacturer');
     assert.ok(referenceTool.description.includes(order));
-    assert.match(referenceTool.description, /exact model, SKU or manufacturer code when available, colour, modification and included accessories/u);
+    assert.match(referenceTool.description, /brand and model, any explicit manufacturer part number, colour, power, current, port count/u);
+    assert.match(instructions, /target.searchQuery/u);
+    assert.match(instructions, /simplify to brand plus model/u);
+    assert.match(instructions, /Never require the internal Horoshop SKU/u);
+    assert.match(instructions, /Do not invent a cable requirement/u);
+    assert.match(claimTool.description, /recheck by a different subagent/u);
+    assert.match(claimTool.description, /workers 1–8 help worker 9/u);
+    assert.equal(referenceTool.inputSchema.properties.worker.maximum, 9);
     assert.ok(referenceTool.inputSchema.required.includes('checkedSources'));
     assert.deepEqual(referenceTool.inputSchema.properties.checkedSources.items.enum, expectedReferencePriority);
     const submitTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_submit_search_result');
     assert.match(submitTool.description, /If submitting Prom or null, explain which priority stores were checked/u);
     const target = { productId: ids.phone, modificationId: ids.black, reason: 'Exact variant and colour' };
     const selectionPage = (await read()).data;
+    assert.equal(selectionPage.targets[0].searchQuery, selectionPage.targets[0].title);
     assert.equal(selectionPage.targets[0].status, 'needs_source');
     assert.deepEqual(selectionPage.sourceDomains, ['rozetka.com.ua', 'allo.ua', 'comfy.ua', 'foxtrot.com.ua', 'prom.ua']);
     await assert.rejects(() => horoshopPhotoMcpService.selection(randomUUID(), selection.id), { status: 404 });
@@ -397,6 +406,150 @@ test('Codex OAuth discovers the MCP server, consents through Workspace, exchange
   }
 });
 
+test('photo search ignores packaging notes while retaining model and bundle details', () => {
+  const title = 'МЗП ZTE 33W (1 Type-C) + Кабель Type-C to Type-C White';
+  for (const note of ['(Тех.Пак)', '( тех. пак. )', '[ТЕХ-ПАК]', '(Технічне пакування)', '(тех. упак.)',
+    'техпак ', 'Тех. упаковка ', '(техническая упаковка)', '(Tech Pack)']) {
+    assert.equal(photoSearchQuery(note + title), title);
+    assert.equal(photoSearchQuery(title + ' ' + note), title);
+  }
+  assert.equal(photoSearchQuery('Hoco (Тех.Пак) C147A (EU) (20W) + Type-C'), 'Hoco C147A (EU) (20W) + Type-C');
+  assert.equal(photoSearchQuery('Proove Silicone Power 2 (Black) 30W'), 'Proove Silicone Power 2 (Black) 30W');
+  assert.equal(photoSearchQuery('Супертехпак  (2USB)   White'), 'Супертехпак (2USB) White');
+  assert.equal(photoSearchQuery('  (Тех.Пак)  '), '');
+});
+
+test('independent store rechecks recover matches and spare workers share only verified fallback work', async (context) => {
+  mockProductPages(context);
+  const photos = new HoroshopPhotoService({ databasePool: pool });
+  const fixture = await createPublicationFixture(photos, 3);
+  const id = fixture.selection.id;
+  const user = ids.admin;
+  const service = horoshopPhotoMcpService;
+  const search = service.search;
+  const title = '(Тех.Пак)МЗП Example C147A (EU) White';
+  const image = await sharp({ create: { width: 420, height: 420, channels: 3, background: 'black' } }).png().toBuffer();
+  context.mock.method(service, 'downloadReference', async () => image);
+  try {
+    await pool.query('UPDATE search_horoshop_modifications SET titles = $1::jsonb WHERE product_id = $2',
+      [JSON.stringify({ uk: title }), fixture.productId]);
+    const { id: searchId } = await search.start(user, id, 10);
+    const claim = (worker) => search.claim(user, id, searchId, worker);
+    const submit = (worker, task, sourceUrl = null) => search.submit(user, id, searchId, worker, task.claimId,
+      { sourceUrl, reason: sourceUrl ? 'Confirmed variant' : 'No clean image in the five stores' });
+    const [one, two, three] = await Promise.all([1, 2, 3].map(claim));
+    assert.equal(one.target.title, title);
+    assert.equal(one.target.searchQuery, 'МЗП Example C147A (EU) White');
+    const first = await submit(1, one);
+    assert.equal(first.nextStage, 'recheck');
+    assert.deepEqual(await submit(1, one), first);
+    assert.equal((await claim(1)).status, 'idle');
+    assert.equal((await claim(9)).status, 'idle');
+    const progress = await service.selection(user, id);
+    const waiting = progress.targets.find((item) => item.modificationId === one.target.modificationId);
+    assert.equal(waiting.status, 'needs_source');
+    assert.equal(waiting.searchAttempts, 0);
+    assert.equal(waiting.recheckExcludedWorker, 1);
+    await submit(2, two);
+    await submit(3, three);
+    assert.equal((await search.start(user, id, 10)).recheckCount, 3);
+    const match = await claim(2);
+    assert.equal(match.target.modificationId, one.target.modificationId);
+    assert.equal((await submit(2, match, 'https://comfy.ua/example-white.html')).targetStatus, 'queued');
+    const second = await claim(3);
+    assert.equal(second.target.modificationId, two.target.modificationId);
+    assert.equal((await submit(3, second)).nextStage, 'manufacturer');
+    const third = await claim(1);
+    assert.equal(third.role, 'recheck');
+    assert.equal((await submit(1, third)).nextStage, 'manufacturer');
+
+    const helper = await claim(4);
+    assert.equal(helper.role, 'manufacturer');
+    assert.deepEqual(helper.referencePriority, expectedReferencePriority);
+    assert.equal((await claim(4)).claimId, helper.claimId);
+    await assert.rejects(submit(4, helper), { code: 'PHOTO_MCP_SEARCH_CLAIM_INVALID' });
+    const researcher = await claim(9);
+    assert.notEqual(researcher.target.modificationId, helper.target.modificationId);
+    const active = await search.finish(user, id, searchId);
+    assert.equal(active.recheckCount, 0);
+    assert.equal(active.manufacturerCount, 2);
+    assert.equal(active.workers[3].role, 'manufacturer');
+    assert.equal((await claim(5)).status, 'idle');
+    const ref = { selectionId: id, searchId, worker: 4, claimId: helper.claimId, checkedSources: ['manufacturer'],
+      catalogUrl: 'https://example.org/product', imageUrl: 'https://example.org/image.png', reason: 'Same model' };
+    await search.release(user, id, searchId, 4);
+    const replacement = await claim(5);
+    assert.equal(replacement.target.modificationId, helper.target.modificationId);
+    await assert.rejects(search.manufacturer(user, ref), { code: 'PHOTO_MCP_SEARCH_CLAIM_INVALID' });
+    const accepted = await search.manufacturer(user, { ...ref, worker: 5, claimId: replacement.claimId });
+    assert.equal(accepted.nextStage, 'illustrator');
+    assert.equal((await claim(5)).status, 'idle');
+    assert.equal((await claim(10)).target.modificationId, helper.target.modificationId);
+  } finally {
+    await removePublicationFixture(fixture);
+  }
+});
+
+test('an old unclaimed store miss is rechecked once on resume and failed sources cannot loop', async (context) => {
+  mockProductPages(context);
+  const { photoService } = createDesktopHarness();
+  const { id } = await photoService.createSelection({ name: 'Resume previous session', entries: ['PHONE-1-BLACK'], userId: ids.admin });
+  const search = horoshopPhotoMcpService.search;
+  try {
+    const { id: searchId } = await search.start(ids.admin, id, 10);
+    const claim = (worker) => search.claim(ids.admin, id, searchId, worker);
+    const prior = await claim(1);
+    const { rows: [{ state }] } = await pool.query('SELECT state FROM search_horoshop_photo_mcp_searches WHERE selection_id = $1', [id]);
+    const task = Object.values(state.tasks)[0];
+    Object.assign(task, { stage: 'manufacturer', status: 'pending', claim: null, attempts: 1,
+      receipt: { claimId: prior.claimId, worker: 1, accepted: true, nextStage: 'manufacturer', sourceUrl: null } });
+    await pool.query('UPDATE search_horoshop_photo_mcp_searches SET state = $1::jsonb WHERE selection_id = $2', [JSON.stringify(state), id]);
+    assert.equal((await search.start(ids.admin, id, 10)).recheckCount, 1);
+    assert.equal((await claim(9)).status, 'idle');
+    assert.equal((await claim(1)).status, 'idle');
+    const reviewer = await claim(2);
+    assert.equal(reviewer.role, 'recheck');
+    const miss = await search.submit(ids.admin, id, searchId, 2, reviewer.claimId, { sourceUrl: null, reason: 'Checked alternate names' });
+    assert.equal(miss.nextStage, 'manufacturer');
+    const resumed = await search.start(ids.admin, id, 10);
+    assert.equal(resumed.recheckCount, 0);
+    assert.equal(resumed.manufacturerCount, 1);
+    assert.equal((await claim(9)).role, 'manufacturer');
+  } finally {
+    await photoService.deleteSelection(id);
+  }
+});
+
+test('the final parser retry requires a different worker and retains the three-source limit', async (context) => {
+  mockProductPages(context);
+  const { photoService } = createDesktopHarness();
+  const { id } = await photoService.createSelection({ name: 'Repeated rejects', entries: ['PHONE-1-BLACK'], userId: ids.admin });
+  const service = horoshopPhotoMcpService;
+  try {
+    const { id: searchId } = await service.search.start(ids.admin, id, 10);
+    const claim = (worker) => service.search.claim(ids.admin, id, searchId, worker);
+    for (let i = 1; i <= 3; i += 1) {
+      const worker = i === 3 ? 2 : 1;
+      if (i === 3) assert.equal((await claim(1)).status, 'idle');
+      const item = await claim(worker);
+      assert.equal(item.role, i === 3 ? 'recheck' : 'marketplace');
+      assert.equal(item.attemptedSources.length, i - 1);
+      await service.search.submit(ids.admin, id, searchId, worker, item.claimId, {
+        sourceUrl: `https://comfy.ua/example-black-${i}.html`, reason: 'Confirmed variant'
+      });
+      const [target] = (await service.selection(ids.admin, id)).targets;
+      await pool.query("UPDATE search_horoshop_photo_runs SET status = 'failed', error_message = 'No valid preview' WHERE id = $1",
+        [target.runId]);
+    }
+    const progress = await service.search.finish(ids.admin, id, searchId);
+    assert.equal(progress.manufacturerCount, 1);
+    assert.equal(progress.recheckCount, 0);
+    assert.equal((await claim(9)).attemptedSources.length, 3);
+  } finally {
+    await photoService.deleteSelection(id);
+  }
+});
+
 test('reference priority accepts each tier in order and rejects skipped or mislabelled platforms', () => {
   const cards = [
     'https://maker.example/phone', 'https://distributor.example/phone', 'https://shop.example/phone',
@@ -443,7 +596,17 @@ test('MCP routes an unsuitable store result through extended search and the illu
     assert.equal((await claim(10)).status, 'idle');
     const result = await call('submit_search_result', { searchId, worker: 1, claimId: store.claimId,
       sourceUrl: null, reason: 'Only packaging after checking five stores' });
-    assert.equal(result.nextStage, 'manufacturer');
+    assert.equal(result.nextStage, 'recheck');
+    assert.equal((await claim(1)).status, 'idle');
+    assert.equal((await claim(9)).status, 'idle');
+    assert.equal((await call('finish_search', { searchId })).recheckCount, 1);
+    const review = await claim(2);
+    assert.equal(review.role, 'recheck');
+    assert.equal(review.recheckExcludedWorker, 1);
+    assert.equal(review.target.modificationId, store.target.modificationId);
+    const second = await call('submit_search_result', { searchId, worker: 2, claimId: review.claimId,
+      sourceUrl: null, reason: 'Independently checked the model and variants. Only packaged photos.' });
+    assert.equal(second.nextStage, 'manufacturer');
     assert.equal((await claim(2)).status, 'idle');
     assert.equal((await call('finish_search', { searchId })).manufacturerCount, 1);
     const manufacturer = await claim(9);

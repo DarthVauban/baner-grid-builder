@@ -10,7 +10,34 @@ const processedStatuses = new Set(['queued', 'parsing', 'ready_for_review', 'tra
 const keyOf = (target) => targetKey(target.productId, target.modificationId);
 const roleOf = (worker) => worker === 9 ? 'manufacturer' : worker === 10 ? 'illustrator' : 'marketplace';
 const stageOf = (task) => task.stage || 'marketplace';
+const isStoreTask = (task) => ['marketplace', 'recheck'].includes(stageOf(task));
 const maxReferences = 2;
+
+function requestRecheck(task, worker) {
+  task.stage = 'recheck';
+  task.firstStoreWorker = worker;
+  task.status = 'pending';
+  task.claim = null;
+}
+
+// A worker keeps its number for the entire session. Its current claim determines
+// which tool may submit the result, including when it helps the reference queue.
+function nextTarget(targets, state, worker) {
+  const pending = targets.filter((target) => state.tasks[keyOf(target)].status === 'pending');
+  const find = (role) => pending.find((target) => stageOf(state.tasks[keyOf(target)]) === role);
+  if (worker >= 9) return find(roleOf(worker));
+  const store = find('marketplace');
+  if (store || !state.illustrations) return store;
+  const review = pending.find((target) => {
+    const task = state.tasks[keyOf(target)];
+    return stageOf(task) === 'recheck' && task.firstStoreWorker !== worker;
+  });
+  if (review) return review;
+  // Keep one item for the dedicated researcher when it is free.
+  const references = pending.filter((target) => stageOf(state.tasks[keyOf(target)]) === 'manufacturer');
+  const researcherBusy = Object.values(state.tasks).some((task) => task.claim?.worker === 9);
+  return references.length > 1 || researcherBusy ? references[0] : undefined;
+}
 
 function nextReference(task) {
   task.stage = 'manufacturer';
@@ -50,13 +77,22 @@ function reconcile(state, targets, normalizeSource, now) {
     const task = state.tasks[key] ??= emptyTask(target, normalizeSource);
     if (task.claim && task.claim.expiresAt <= now) releaseTask(task);
     const sourceUrl = normalizeSource(target.sourceUrl);
+    // Resume untouched, single-miss tasks from older sessions. Preserve any
+    // active leases, manual requests, completed research and illustration retries.
+    if (state.illustrations && task.stage === 'manufacturer' && task.status === 'pending'
+      && !task.firstStoreWorker && !task.attemptedReferences?.length && !target.manufacturerRequested
+      && task.receipt?.worker <= 8 && task.receipt.sourceUrl === null && task.receipt.nextStage === 'manufacturer') {
+      requestRecheck(task, task.receipt.worker);
+      task.receipt.nextStage = 'recheck';
+      task.receipt.recheckExcludedWorker = task.firstStoreWorker;
+    }
     if (state.illustrations && (target.manufacturerRequested || (target.sourceKind === 'generated' && target.status === 'needs_attention'))
-      && stageOf(task) === 'marketplace'
+      && isStoreTask(task)
       && !task.claim && task.status !== 'not_found') {
       nextReference(task);
       task.reason = target.reason;
     }
-    if (stageOf(task) !== 'marketplace' && processedStatuses.has(target.status)) {
+    if (!isStoreTask(task) && processedStatuses.has(target.status)) {
       task.status = 'found';
       task.claim = null;
       task.sourceUrl = target.sourceUrl;
@@ -69,6 +105,7 @@ function reconcile(state, targets, normalizeSource, now) {
     }
     if (task.status === 'pending' && processedStatuses.has(target.status)
       && (!sourceUrl || !task.attemptedSources.includes(sourceUrl))) {
+      if (stageOf(task) === 'recheck') task.stage = 'marketplace';
       task.status = 'found';
       task.sourceUrl = sourceUrl || target.sourceUrl;
     }
@@ -76,6 +113,9 @@ function reconcile(state, targets, normalizeSource, now) {
       && sourceUrl === normalizeSource(task.sourceUrl)) {
       if (!task.attemptedSources.includes(sourceUrl)) task.attemptedSources.push(sourceUrl);
       task.status = task.attempts < maximumSourceAttempts ? 'pending' : 'not_found';
+      if (state.illustrations && task.attempts === maximumSourceAttempts - 1 && task.receipt?.worker) {
+        requestRecheck(task, task.receipt.worker);
+      }
       if (task.status === 'not_found' && state.illustrations) nextReference(task);
       task.reason = target.reason;
     }
@@ -90,7 +130,7 @@ function describeSearch(row, state, targets) {
     const current = targets.find((target) => state.tasks[keyOf(target)]?.claim?.worker === id);
     const worker = state.workers[id];
     return {
-      id, role: roleOf(id),
+      id, role: current ? stageOf(state.tasks[keyOf(current)]) : roleOf(id),
       status: current ? 'searching' : worker ? 'idle' : 'waiting',
       currentTarget: current ? { title: current.title, sku: current.sku } : null,
       checked: worker?.checked ?? 0,
@@ -120,7 +160,7 @@ function describeSearch(row, state, targets) {
     id: row.search_id, status, startedAt: row.started_at, finishedAt: row.finished_at,
     workerLimit: row.worker_limit, activeWorkers: workers.filter((worker) => worker.status === 'searching').length,
     total: tasks.length, pendingCount, searchingCount, foundCount, notFoundCount,
-    manufacturerCount: stageCount('manufacturer'), illustratorCount: stageCount('illustrator'),
+    recheckCount: stageCount('recheck'), manufacturerCount: stageCount('manufacturer'), illustratorCount: stageCount('illustrator'),
     waitingParserCount, readyCount, receivedCount, preparedCount, attentionCount, workers
   };
 }
@@ -150,6 +190,7 @@ export class HoroshopPhotoMcpSearchService {
         ...target,
         searchStatus: task?.status ?? null,
         searchStage: task ? stageOf(task) : null,
+        recheckExcludedWorker: task?.stage === 'recheck' ? task.firstStoreWorker : null,
         searchWorker: task?.claim?.worker ?? null,
         searchReason: task?.reason ?? '',
         searchAttempts: task?.attempts ?? 0
@@ -200,7 +241,9 @@ export class HoroshopPhotoMcpSearchService {
       if (startLimit === 10 && !state.illustrations) {
         state.illustrations = true;
         for (const task of Object.values(state.tasks)) {
-          if (task.status === 'not_found') nextReference(task);
+          if (task.status !== 'not_found') continue;
+          if (task.receipt?.worker && !task.receipt.sourceUrl) requestRecheck(task, task.receipt.worker);
+          else nextReference(task);
         }
       }
       if (!row.finished_at) reconcile(state, selection.targets, this.normalizeSource, this.now());
@@ -243,13 +286,10 @@ export class HoroshopPhotoMcpSearchService {
       this.assertWorker(row, worker);
       state.workers[worker] ??= { checked: 0, found: 0 };
       const existing = selection.targets.find((target) => state.tasks[keyOf(target)].claim?.worker === worker);
-      const role = roleOf(worker);
-      const target = existing ?? selection.targets.find((item) => {
-        const task = state.tasks[keyOf(item)];
-        return task.status === 'pending' && stageOf(task) === role;
-      });
+      const target = existing ?? nextTarget(selection.targets, state, worker);
       if (!target) return { status: 'idle', target: null, search: describeSearch(row, state, selection.targets) };
       const task = state.tasks[keyOf(target)];
+      const role = stageOf(task);
       if (!task.claim) {
         task.status = 'searching';
         task.claim = { id: randomUUID(), worker, expiresAt: this.now() + claimDurationMs };
@@ -259,7 +299,8 @@ export class HoroshopPhotoMcpSearchService {
       return {
         status: 'claimed', claimId: task.claim.id, expiresAt: new Date(task.claim.expiresAt),
         target, role, attemptedSources: task.attemptedSources,
-        ...(worker === 9 ? { referencePriority, attemptedReferences: task.attemptedReferences || [] } : {}),
+        ...(role === 'recheck' ? { recheckExcludedWorker: task.firstStoreWorker } : {}),
+        ...(role === 'manufacturer' ? { referencePriority, attemptedReferences: task.attemptedReferences || [] } : {}),
         ...(worker === 10 ? { reference: task.reference } : {})
       };
     });
@@ -296,7 +337,7 @@ export class HoroshopPhotoMcpSearchService {
       this.assertWorker(row, worker);
       const target = selection.targets.find((item) => state.tasks[keyOf(item)].claim?.id === claimId);
       const task = target && state.tasks[keyOf(target)];
-      if (!task || task.claim.worker !== worker) {
+      if (!task || task.claim.worker !== worker || !isStoreTask(task)) {
         throw new AppError(409, 'PHOTO_MCP_SEARCH_CLAIM_INVALID', 'Ця позиція більше не закріплена за виконавцем.');
       }
       if (normalized && task.attemptedSources.includes(normalized)) {
@@ -304,6 +345,18 @@ export class HoroshopPhotoMcpSearchService {
       }
       if (task.status === 'submitting' && task.claim.sourceUrl !== normalized) {
         throw new AppError(409, 'PHOTO_MCP_SEARCH_SUBMITTING', 'Попереднє посилання ще передається до парсера.');
+      }
+      if (!normalized && state.illustrations && stageOf(task) === 'marketplace' && !processedStatuses.has(target.status)) {
+        // A single miss is internal to the search. Do not create a failed
+        // desktop candidate or consume one of the three parser attempts.
+        requestRecheck(task, worker);
+        task.reason = reason;
+        state.workers[worker].checked += 1;
+        task.receipt = {
+          claimId, worker, sourceUrl: null, accepted: true, nextStage: 'recheck',
+          recheckExcludedWorker: worker, targetStatus: target.status
+        };
+        return { receipt: task.receipt };
       }
       task.status = 'submitting';
       task.claim.sourceUrl = normalized;
@@ -340,6 +393,7 @@ export class HoroshopPhotoMcpSearchService {
         task.status = 'searching';
         return { accepted: false, reason: 'Парсер не прийняв посилання. Перевірте статус і спробуйте інше джерело.' };
       }
+      task.stage = 'marketplace';
       task.status = normalized || alreadyHandled ? 'found' : 'not_found';
       if (task.status === 'not_found' && state.illustrations) nextReference(task);
       task.sourceUrl = alreadyHandled ? target.sourceUrl : normalized || '';
@@ -384,7 +438,8 @@ export class HoroshopPhotoMcpSearchService {
         this.assertWorker(row, worker);
         const target = selection.targets.find((item) => state.tasks[keyOf(item)].claim?.id === claimId);
         const task = target && state.tasks[keyOf(target)];
-        if (!target?.runId || !state.illustrations || task.claim.worker !== worker || stageOf(task) !== roleOf(worker)) {
+        const expectedStage = worker === 10 ? 'illustrator' : 'manufacturer';
+        if (!target?.runId || !state.illustrations || task.claim.worker !== worker || stageOf(task) !== expectedStage) {
           throw new AppError(409, 'PHOTO_MCP_SEARCH_CLAIM_INVALID', 'Позицію вже оброблено або резервування закінчилося.');
         }
         if (!write) return { task, runId: target.runId };
@@ -409,6 +464,9 @@ export class HoroshopPhotoMcpSearchService {
   }
 
   async manufacturer(userId, args) {
+    if (!Number.isInteger(args.worker) || args.worker < 1 || args.worker > 9) {
+      throw new AppError(409, 'PHOTO_MCP_SEARCH_WORKER_INVALID', 'Потрібне завдання розширеного пошуку.');
+    }
     const { catalogUrl, imageUrl, checkedSources, reason, selectionId } = args;
     const catalog = catalogUrl && referenceUrl(catalogUrl);
     const photo = imageUrl && referenceUrl(imageUrl);
@@ -416,7 +474,7 @@ export class HoroshopPhotoMcpSearchService {
       throw new AppError(422, 'PHOTO_MCP_MANUFACTURER_INVALID', 'Вкажіть картку товару та її фото поза п’ятьма основними магазинами або два null.');
     }
     checkReferencePriority(catalog, checkedSources);
-    return this.withImageClaim(userId, args, 9, imageHash(JSON.stringify([catalog, photo, checkedSources])), async (task) => {
+    return this.withImageClaim(userId, args, args.worker, imageHash(JSON.stringify([catalog, photo, checkedSources])), async (task) => {
       if (!photo) return null;
       if (task.attemptedReferences?.includes(photo)) {
         throw new AppError(422, 'PHOTO_MCP_SEARCH_SOURCE_REPEATED', 'Потрібне інше вихідне фото.');

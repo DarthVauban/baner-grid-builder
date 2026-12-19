@@ -271,10 +271,12 @@ describe('HoroshopPhotoParserPage', () => {
       id: selection.id, name: selection.name,
       search: {
         id: 'search-1', status: 'searching', startedAt: '2026-08-20T08:00:00Z', finishedAt: null,
-        workerLimit: 10, activeWorkers: 2, total: 3, pendingCount: 0, searchingCount: 2, manufacturerCount: 0, illustratorCount: 1,
+        workerLimit: 10, activeWorkers: 4, total: 5, pendingCount: 0, searchingCount: 4, recheckCount: 1, manufacturerCount: 1, illustratorCount: 1,
         foundCount: 1, notFoundCount: 0, waitingParserCount: 0, readyCount: 1, receivedCount: 0, preparedCount: 1, attentionCount: 0,
         workers: [
           { id: 1, status: 'searching', currentTarget: { title: 'Example One Silver', sku: 'PHONE-1-SILVER' }, checked: 1, found: 1 },
+          { id: 2, role: 'manufacturer', status: 'searching', currentTarget: { title: 'White', sku: 'WHITE' }, checked: 2, found: 1 },
+          { id: 3, role: 'recheck', status: 'searching', currentTarget: { title: 'Red', sku: 'RED' }, checked: 1, found: 0 },
           { id: 9, role: 'manufacturer', status: 'idle', currentTarget: null, checked: 1, found: 1 },
           { id: 10, role: 'illustrator', status: 'searching', currentTarget: { title: 'Blue', sku: 'BLUE' }, checked: 0, found: 0 }
         ]
@@ -286,6 +288,12 @@ describe('HoroshopPhotoParserPage', () => {
         { productId: 'product-1', modificationId: 'modification-without-title', title: 'Example One Silver', sku: 'PHONE-1-SILVER',
           status: 'needs_source', sourceUrl: '', reason: '', previewCount: 0, previewErrorCount: 0, transferredCount: 0,
           searchStatus: 'searching', searchWorker: 1 },
+        { productId: 'product-1', modificationId: 'white', title: '(Тех.Пак)White', searchQuery: 'White', sku: 'WHITE',
+          status: 'needs_attention', sourceUrl: '', reason: '', previewCount: 0, previewErrorCount: 0, transferredCount: 0,
+          searchStatus: 'searching', searchStage: 'manufacturer', searchWorker: 2 },
+        { productId: 'product-1', modificationId: 'red', title: 'Red', sku: 'RED',
+          status: 'needs_source', sourceUrl: '', reason: '', previewCount: 0, previewErrorCount: 0, transferredCount: 0,
+          searchStatus: 'searching', searchStage: 'recheck', searchWorker: 3, recheckExcludedWorker: 1 },
         { productId: 'product-1', modificationId: 'modification-blue', title: 'Blue', sku: 'BLUE',
           status: 'needs_attention', sourceUrl: '', reason: '', previewCount: 0, previewErrorCount: 0, transferredCount: 0,
           searchStatus: 'searching', searchStage: 'illustrator', searchWorker: 10 }
@@ -298,7 +306,11 @@ describe('HoroshopPhotoParserPage', () => {
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_manufacturer'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Офіційний каталог виробника → офіційні дистриб’ютори → спеціалізовані інтернет-магазини → Alibaba → AliExpress → 1688 → інші міжнародні майданчики'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('У checkedSources переліч ключі з referencePriority'));
-    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('артикул за наявності, колір, модифікацію та комплектацію. Якщо хоча б одну з цих ознак із вибірки неможливо підтвердити, відхили картку'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('target.searchQuery'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('скороти запит до бренду й моделі'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Якщо кабель не вказаний, не вимагай його'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('recheckExcludedWorker'));
+    expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('claim.role=manufacturer'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_get_reference'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_submit_illustration'));
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('horoshop_photo_claim_search_target'));
@@ -311,7 +323,12 @@ describe('HoroshopPhotoParserPage', () => {
     expect(clipboard).toHaveBeenCalledWith(expect.stringContaining('Категорії, списки, результати пошуку'));
     expect(await screen.findByRole('progressbar', { name: 'Пошук джерел' })).toHaveAttribute('value', '1');
     expect(screen.getByRole('progressbar', { name: 'Фото підготовлено' })).toHaveAttribute('value', '1');
-    expect(screen.getByText('Субагенти активні').parentElement).toHaveTextContent('2 / 10');
+    expect(screen.getByText('Субагенти активні').parentElement).toHaveTextContent('4 / 10');
+    expect(screen.getByText('2 · Розширений пошук')).toBeVisible();
+    expect(screen.getByText('3 · Повторна перевірка')).toBeVisible();
+    expect(screen.getByText('Повторно перевіряє субагент 3')).toBeVisible();
+    expect(screen.getByText('(Тех.Пак)White')).toBeVisible();
+    expect(screen.getByText('Запит Google · White')).toBeVisible();
     expect(screen.getByText('9 · Розширений пошук')).toBeVisible();
     expect(screen.getByText('10 · Ілюстратор')).toBeVisible();
     expect(screen.getByText('Підготовка зображення на білому фоні')).toBeVisible();
