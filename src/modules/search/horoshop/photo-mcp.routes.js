@@ -13,10 +13,22 @@ const selectionId = z.string().uuid();
 const searchId = z.string().uuid();
 const worker = z.number().int().min(1).max(10);
 const imageClaim = { selectionId, searchId, claimId: z.string().uuid() };
+const matchRules = [
+  'Compare the actual product, ignoring word order, translations, abbreviations and packaging notes such as (Тех.Пак). Use target.searchQuery for all searches. Never require the internal Horoshop SKU on a store page.',
+  'Verify brand and model, any explicit manufacturer part number, colour, power, current, port count and types, variant and explicitly listed accessories. A series alias is acceptable only if the same model and variant are proven. Do not invent a cable requirement or assume a different bundle. Reject conflicting or ambiguous products, including unbranded lookalikes.'
+].join(' ');
+const storeWorkflow = [
+  'For marketplace and recheck claims, open https://www.google.com/search?q= plus the URL-encoded target.searchQuery in your own tab. Inspect the leading relevant results first. Submit the first verified priority match immediately.',
+  'If needed, simplify to brand plus model, check aliases and focus site: queries on the remaining stores. For recheck, independently verify the strongest candidates using an alternative query. Submit via horoshop_photo_submit_search_result. Never reuse rejected URLs.'
+].join(' ');
+const dispatchRules = [
+  'Follow claim.role on every claim. With workerLimit=10 a first store miss goes to recheck by a different subagent numbered 1–8. Monitor recheckCount and recheckExcludedWorker. Even for one item dispatch another eligible worker if needed.',
+  'When store work runs out, workers 1–8 help worker 9 on manufacturer claims in their own tabs. Keep the original worker number, use horoshop_photo_submit_manufacturer. Redispatch idle helpers for pending references. Only worker 10 illustrates.'
+].join(' ');
 const referenceInstructions = [
-  `Worker 9 searches Google in its own Chrome Browser Use tab in this order: ${referenceSources.map(({ label }) => label).join(' → ')}.`,
+  `For manufacturer claims, worker 9 and helpers search Google in their own Chrome Browser Use tabs in this order: ${referenceSources.map(({ label }) => label).join(' → ')}.`,
   'Move on only if no usable exact reference exists at the current priority. Check distributor authorization. For international sites use targeted site: queries and the exact model code, including local-language queries when useful.',
-  'Open the live individual product page after redirects. Confirm exact model, SKU or manufacturer code when available, colour, modification and included accessories. Reject any unconfirmed or conflicting variant detail or product code supplied by the selection. Confirm the image belongs to the selected variant and shows the unobstructed product. Never accept a similar item, ambiguous variants, snippets, search results or lists.',
+  'Open the live individual product page after redirects. Confirm the image belongs to the selected variant and shows the unobstructed product. Never accept a similar item, ambiguous variants, snippets, search results or lists.',
   'Submit the first verified page and direct image URL via horoshop_photo_submit_manufacturer. Include exact match evidence and why earlier sources failed. Set checkedSources to the ordered prefix of claim.referencePriority through the selected source. Use both URLs null only after checking the entire list. Report CAPTCHA and technical blockers instead of guessing or claiming absence.'
 ].join(' ');
 const sourcePriority = `Search Google for ${photoSourceDomains.slice(0, -1).join(', ')} in that order. Use ${photoSourceDomains.at(-1)} only after no exact live product card was confirmed on the four priority stores.`;
@@ -32,13 +44,14 @@ const source = z.object({
 
 const searchInstructions = [
   'Read every page of the selection. Verify Chrome Browser Use. Start with workerLimit=10 for the full workflow. Roles 1–8 search stores. With eight slots and at least eight positions start all eight in parallel. Reserve 9 for extended reference search and 10 for ImageGen editing. Start these roles as manufacturerCount and illustratorCount become positive, even while stores are busy. On smaller pools reuse freed slots with the same role numbers. Assign each worker selectionId, searchId and worker number.',
-  'Workers 1–8 must find at least one usable clean product photo, without boxes or advertising overlays. If no suitable exact store card exists after all five stores, submit null with evidence to queue role 9. The following Google workflow applies to store search.',
+  dispatchRules,
+  'Store claims require at least one usable clean product photo without boxes or advertising overlays. Only after all five stores fail, submit null with evidence. A second independent miss queues extended research.',
   browserMethod,
   'Each worker creates one new Chrome tab on https://www.google.com/, reports its tab ID to the coordinator, and reuses only that tab for the entire claim/search/submit loop. Wait until the workers are ready, then start them together. Never claim, navigate, or close existing user tabs or another worker’s tab. Close your own temporary tab when your work is completed.',
-  'Repeatedly claim one target. Start its search with the exact full product title as returned by the selection, navigating the worker tab to https://www.google.com/search?q= followed by the URL-encoded full title. Read the visible Google results in that tab.',
+  matchRules,
+  storeWorkflow,
   sourcePriority,
-  'As soon as an exact card is verified on a priority store, submit it. If the first Google results do not give a verified source, use focused Google queries for the remaining priority domains (site:domain plus model, variant and colour) before searching Prom. Try alternate brand spellings or model names when the exact title produces no reliable result.',
-  'Open the candidate in the same Chrome tab, inspect the actual rendered individual product card and its final URL after redirects, and verify exact model, SKU or manufacturer code when present, colour, modification and included accessories. An out-of-stock item is acceptable if its exact card and photos are accessible. Reject categories, search results, lists, other products, homepages, inaccessible pages and error pages. Search snippets, cached or stale snapshots alone are insufficient.',
+  'Open the candidate in the same Chrome tab and inspect the rendered individual product card and its final URL after redirects. An out-of-stock item is acceptable if its exact card and photos are accessible. Reject categories, search results, lists, other products, homepages, inaccessible pages and error pages. Search snippets, cached or stale snapshots alone are insufficient.',
   'Immediately submit the confirmed final product URL and concise match evidence, or null with a concise reason only after the permitted store search has failed to establish an exact match. For Prom or null, include which priority stores were checked. After acceptance, take the next claim in the same Chrome tab. For rejected parser sources, try a different product page.',
   'If Chrome Browser Use is unavailable, a tab is lost, Google displays a CAPTCHA or a technical failure interrupts the search, report the blocker to the coordinator and preserve or release the unfinished claim. Do not substitute a different search method or record a technical blocker as an exhaustively searched not-found result.',
   referenceInstructions,
@@ -64,7 +77,7 @@ function runTool(action) {
 }
 
 export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
-  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.4.0' }, { instructions: searchInstructions });
+  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.5.0' }, { instructions: searchInstructions });
   server.registerTool('horoshop_photo_selection', {
     description: `Read targets, sourceDomains in search priority order, overall search-session progress and live parser status for one owned Horoshop selection. ready_for_review means the desktop reported usable local previews. Follow nextOffset for larger selections. ${sourcePriority}`,
     inputSchema: { selectionId, offset: z.number().int().nonnegative().optional() },
@@ -83,24 +96,24 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   }, runTool(({ selectionId: id, sources }) => service.submitSources(userId, id, sources)));
   server.registerTool('horoshop_photo_start_search', {
-    description: 'Coordinator: start or resume with workerLimit=10 for 8 store roles, 9 extended reference search and 10 illustrator. These are logical roles, run only as many subagents as available and needed. Use 1–8 only for legacy store-only sessions. Monitor manufacturerCount and illustratorCount and dispatch those roles until all queues and the parser finish.',
+    description: `Coordinator: start or resume with workerLimit=10. Use limits 1–8 for legacy store-only sessions. Monitor manufacturerCount and illustratorCount until all queues and the parser finish. ${dispatchRules}`,
     inputSchema: { selectionId, workerLimit: worker },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
   }, runTool(({ selectionId: id, workerLimit }) => service.search.start(userId, id, workerLimit)));
   server.registerTool('horoshop_photo_claim_search_target', {
-    description: `Claim or renew one target. Workers 1–8 search for exact cards with clean product photos. ${browserMethod} Start with the exact full title and reuse your own Chrome tab. ${sourcePriority} ${referenceInstructions} Worker 10 calls horoshop_photo_get_reference and edits with ImageGen. Submit before claiming another. Idle applies only to your role.`,
+    description: `Claim or renew one target and reuse your own Chrome tab. ${dispatchRules} ${browserMethod} ${matchRules} ${storeWorkflow} ${sourcePriority} ${referenceInstructions} Worker 10 calls horoshop_photo_get_reference and edits with ImageGen. Submit before claiming another. Idle applies only to your worker.`,
     inputSchema: { selectionId, searchId, worker },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   }, runTool(({ selectionId: id, searchId: session, worker: slot }) => service.search.claim(userId, id, session, slot)));
   server.registerTool('horoshop_photo_submit_search_result', {
-    description: `Subagent: immediately queue the final individual product page verified in your own Chrome Browser Use tab, with a concise reason proving the exact match and successful opening after redirects. ${sourcePriority} If submitting Prom or null, explain which priority stores were checked. Cached snapshots and snippets alone are insufficient. Reject categories, search results, lists, other products and inaccessible pages. A live out-of-stock product card is acceptable. Use null only after completing the permitted store search. Report browser failures or CAPTCHA to the coordinator, retaining or releasing the claim. Continue claiming targets after accepted=true. If rejected, try an alternative without reusing previously tried URLs.`,
-    inputSchema: { selectionId, searchId, worker, claimId: z.string().uuid(), sourceUrl, reason },
+    description: `For marketplace or recheck claims only. Immediately submit the final live card verified in Chrome after redirects with evidence and a clean product photo. ${matchRules} ${sourcePriority} If submitting Prom or null, explain which priority stores were checked. Use null only after the simplified query and remaining stores failed. Report browser failures or CAPTCHA to the coordinator, retaining or releasing the claim. Continue claiming targets after accepted=true.`,
+    inputSchema: { selectionId, searchId, worker: worker.max(8), claimId: z.string().uuid(), sourceUrl, reason },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   }, runTool(({ selectionId: id, searchId: session, worker: slot, claimId, ...result }) =>
     service.search.submit(userId, id, session, slot, claimId, result)));
   server.registerTool('horoshop_photo_submit_manufacturer', {
-    description: `Worker 9 only. ${referenceInstructions} Use a direct JPEG/PNG/WebP URL. Do not reuse rejected images or the five stores assigned to workers 1–8.`,
-    inputSchema: { ...imageClaim, worker: z.literal(9), catalogUrl: z.string().min(1).max(2000).nullable(),
+    description: `Only for claim.role=manufacturer. Keep your assigned worker number. ${matchRules} ${referenceInstructions} Use a direct JPEG/PNG/WebP URL. Do not reuse rejected images or the five primary stores.`,
+    inputSchema: { ...imageClaim, worker: worker.max(9), catalogUrl: z.string().min(1).max(2000).nullable(),
       checkedSources: z.array(z.enum(referencePriority)).min(1).max(referencePriority.length)
         .describe('In order, starting at manufacturer and ending with the matching source. Include all entries when no match exists.'),
       imageUrl: z.string().min(1).max(2000).nullable(), reason },

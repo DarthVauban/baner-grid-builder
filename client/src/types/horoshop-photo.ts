@@ -172,7 +172,7 @@ export interface HoroshopPhotoDesktopPairing {
   device?: HoroshopPhotoDesktopDevice | null;
 }
 export type HoroshopPhotoSearchTargetStatus = 'pending' | 'searching' | 'submitting' | 'found' | 'not_found';
-export type HoroshopPhotoSearchRole = 'marketplace' | 'manufacturer' | 'illustrator';
+export type HoroshopPhotoSearchRole = 'marketplace' | 'recheck' | 'manufacturer' | 'illustrator';
 
 export interface HoroshopPhotoMcpOAuthRequest {
   id: string;
@@ -200,6 +200,7 @@ export interface HoroshopPhotoCodexSearch {
   total: number;
   pendingCount: number;
   searchingCount: number;
+  recheckCount: number;
   manufacturerCount?: number;
   illustratorCount?: number;
   foundCount: number;
@@ -240,6 +241,8 @@ export interface HoroshopPhotoCodexSelection {
     referenceUrl?: string;
     manufacturerRequested?: boolean;
     searchStage?: HoroshopPhotoSearchRole | null;
+    searchQuery?: string;
+    recheckExcludedWorker?: number | null;
     searchWorker?: number | null;
     searchReason?: string;
     searchAttempts?: number;

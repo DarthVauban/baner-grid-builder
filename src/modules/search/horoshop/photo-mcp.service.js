@@ -8,6 +8,7 @@ import { horoshopPhotoMcpOAuthService } from './photo-mcp-oauth.service.js';
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { checkPhotoMcpProductPage, isPhotoMcpProductPage } from './photo-mcp-product-page.js';
 import { downloadReference } from './photo-mcp-images.js';
+import { photoSearchQuery } from './photo-search-query.js';
 
 export const photoSourceDomains = ['rozetka.com.ua', 'allo.ua', 'comfy.ua', 'foxtrot.com.ua', 'prom.ua'];
 
@@ -133,7 +134,8 @@ export class HoroshopPhotoMcpService {
       }
       if (run?.status === 'success' || run?.status === 'partial') status = run.status === 'success' ? 'transferred' : 'partially_transferred';
       return {
-        ...target, status, runId: run?.id ?? null, sourceUrl: candidate?.sourceUrl || run?.source_url || '',
+        ...target, searchQuery: photoSearchQuery(target.title), status, runId: run?.id ?? null,
+        sourceUrl: candidate?.sourceUrl || run?.source_url || '',
         ...(candidate?.kind === 'generated' ? {
           sourceKind: 'generated', illustrationId: candidate.illustrationId, referenceUrl: candidate.referenceUrl
         } : {}),
