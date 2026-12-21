@@ -1515,7 +1515,7 @@ export class HoroshopPhotoService {
     const status = batchStatus(counts);
     await db.query(`
       UPDATE search_horoshop_photo_batches
-      SET status = $2,
+      SET status = $2::varchar,
           started_at = CASE WHEN $2 <> 'queued' THEN COALESCE(started_at, NOW()) ELSE started_at END,
           completed_at = CASE WHEN $2 = 'completed' THEN COALESCE(completed_at, NOW()) ELSE NULL END
       WHERE id = $1
