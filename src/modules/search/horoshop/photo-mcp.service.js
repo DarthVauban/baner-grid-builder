@@ -9,6 +9,7 @@ import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.
 import { checkPhotoMcpProductPage, isPhotoMcpProductPage } from './photo-mcp-product-page.js';
 import { downloadReference } from './photo-mcp-images.js';
 import { photoSearchQuery } from './photo-search-query.js';
+import { illustrationReviewPreviews } from './photo-review-previews.js';
 
 export const photoSourceDomains = ['rozetka.com.ua', 'allo.ua', 'comfy.ua', 'foxtrot.com.ua', 'prom.ua'];
 
@@ -102,10 +103,11 @@ export class HoroshopPhotoMcpService {
     const selection = await this.photos.selection(selectionId);
     const { rows } = await this.db.query(`
       SELECT run.id, run.status, run.source_url, run.codex_source, run.progress, run.error_message, run.error_details,
-             run.saved_count, run.lease_expires_at, draft.target_key
+             run.saved_count, run.lease_expires_at, draft.target_key, preview.updated_at AS preview_updated_at
       FROM search_horoshop_photo_runs AS run
       INNER JOIN search_horoshop_photo_batches AS batch ON batch.id = run.batch_id
       INNER JOIN search_horoshop_photo_drafts AS draft ON draft.id = run.draft_id
+      LEFT JOIN search_horoshop_photo_review_previews AS preview ON preview.run_id = run.id AND preview.device_id = run.device_id
       WHERE batch.selection_id = $1 AND batch.created_by = $2 AND run.executor = 'desktop'
       ORDER BY CASE WHEN run.status IN ('queued', 'running') THEN 0 ELSE 1 END,
                run.created_at DESC, run.id DESC
@@ -143,12 +145,61 @@ export class HoroshopPhotoMcpService {
           ? { manufacturerRequested: true } : {}),
         reason: run?.error_message || candidate?.reason || '',
         previewCount: status === 'ready_for_review' ? Number(run.progress.current || 0) : 0,
+        reviewPreviewUpdatedAt: status === 'ready_for_review' ? run.preview_updated_at ?? null : null,
         previewErrorCount: status === 'ready_for_review' ? Math.max(0, Number(run.progress.total || 0) - Number(run.progress.current || 0)) : 0,
         transferredCount: Number(run?.saved_count || 0)
       };
     });
     const result = { id: selection.id, name: selection.name, targets };
     return includeSearch ? this.search.decorate(result) : result;
+  }
+
+  async listSelections(userId, offset = 0) {
+    const connection = await this.photos.connection();
+    const { rows } = await this.db.query(`
+      SELECT selection.id, selection.name, selection.created_at, selection.updated_at,
+             COUNT(item.id)::INTEGER AS item_count
+      FROM search_horoshop_photo_selections AS selection
+      LEFT JOIN search_horoshop_photo_selection_items AS item ON item.selection_id = selection.id
+      WHERE selection.connection_id = $1 AND selection.generation = $2 AND selection.created_by = $3
+      GROUP BY selection.id, selection.name, selection.created_at, selection.updated_at
+      ORDER BY selection.updated_at DESC, selection.created_at DESC, selection.id
+      LIMIT 51 OFFSET $4
+    `, [connection.id, connection.generation, userId, offset]);
+    return {
+      selections: rows.slice(0, 50).map((row) => ({
+        id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at,
+        itemCount: Number(row.item_count || 0)
+      })),
+      nextOffset: rows.length > 50 ? offset + 50 : null
+    };
+  }
+
+  async reviewGallery(userId, selectionId, runId) {
+    const selection = await this.selection(userId, selectionId, { includeSearch: false });
+    const target = selection.targets.find((item) => item.runId === runId);
+    if (!target) throw new AppError(404, 'PHOTO_MCP_PREVIEW_NOT_FOUND', 'Ця позиція не належить поточній вибірці.');
+    const { rows: [row] } = await this.db.query(`
+      SELECT preview.payload, preview.updated_at
+      FROM search_horoshop_photo_review_previews AS preview
+      INNER JOIN search_horoshop_photo_runs AS run ON run.id = preview.run_id
+      INNER JOIN search_horoshop_photo_batches AS batch ON batch.id = run.batch_id
+      WHERE run.id = $1 AND batch.selection_id = $2 AND batch.created_by = $3
+        AND run.status = 'running' AND run.device_id = preview.device_id
+        AND run.lease_expires_at > NOW()
+    `, [runId, selectionId, userId]);
+    let gallery = row?.payload ?? null;
+    if (!gallery && target.sourceKind === 'generated' && ['queued', 'parsing', 'ready_for_review'].includes(target.status)) {
+      const { rows: [illustration] } = await this.db.query(`
+        SELECT reference_image, generated_image FROM search_horoshop_photo_illustrations
+        WHERE run_id = $1 AND selection_id = $2 AND id = $3
+      `, [runId, selectionId, target.illustrationId]);
+      if (illustration) gallery = await illustrationReviewPreviews(illustration.reference_image, illustration.generated_image);
+    }
+    return {
+      target: { title: target.title, sku: target.sku, status: target.status, sourceUrl: target.sourceUrl },
+      gallery, updatedAt: row?.updated_at ?? null
+    };
   }
 
   async submitSources(userId, selectionId, sources) {

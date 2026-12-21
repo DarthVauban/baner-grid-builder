@@ -59,6 +59,7 @@ const searchLabels: Record<HoroshopPhotoCodexSearch['status'], string> = {
   searching: 'Пошук джерел',
   waiting_for_parser: 'Очікуємо парсер',
   ready_to_finish: 'Результати готові',
+  paused: 'Призупинено',
   completed: 'Завершено'
 };
 
@@ -71,13 +72,13 @@ function elapsedTime(startedAt: string, end: number) {
 function SearchProgressDashboard({ search }: { search: HoroshopPhotoCodexSearch }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (search.finishedAt) return;
+    if (search.finishedAt || search.pausedAt) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, [search.finishedAt]);
+  }, [search.finishedAt, search.pausedAt]);
   const checked = search.foundCount + search.notFoundCount;
   const prepared = Math.min(search.total, search.preparedCount);
-  const end = search.finishedAt ? new Date(search.finishedAt).getTime() : now;
+  const end = search.finishedAt ? new Date(search.finishedAt).getTime() : search.pausedAt ? new Date(search.pausedAt).getTime() : now;
   return <section className="horoshop-photo-search" aria-label="Паралельний пошук Codex">
     <header className="horoshop-photo-search__header">
       <div><h3>Паралельний пошук</h3><span>{searchLabels[search.status]}</span></div>
@@ -110,9 +111,10 @@ function SearchProgressDashboard({ search }: { search: HoroshopPhotoCodexSearch 
           ? `${worker.id} · ${workerRoles[worker.role]}` : `Субагент ${worker.id}`}</span><b title="Знайдено / перевірено">{worker.found}/{worker.checked}</b></header>
         <strong>{worker.currentTarget?.title || (
           search.status === 'completed' ? (worker.status === 'waiting' ? 'Не залучався' : 'Завершив роботу')
-            : worker.status === 'waiting' ? 'Очікує запуску' : 'Очікує завдання'
+            : search.status === 'paused' ? 'Призупинено' : worker.status === 'waiting' ? 'Очікує запуску' : 'Очікує завдання'
         )}</strong>
         {worker.currentTarget?.sku && <small>{worker.currentTarget.sku}</small>}
+        {worker.activity && <small>{[worker.activity.domain, worker.activity.message].filter(Boolean).join(' · ')}</small>}
       </li>)}
     </ul>
   </section>;

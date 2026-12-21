@@ -192,9 +192,10 @@ export interface HoroshopPhotoMcpOAuthConnection {
 
 export interface HoroshopPhotoCodexSearch {
   id: string;
-  status: 'searching' | 'waiting_for_parser' | 'ready_to_finish' | 'completed';
+  status: 'searching' | 'waiting_for_parser' | 'ready_to_finish' | 'paused' | 'completed';
   startedAt: string;
   finishedAt: string | null;
+  pausedAt?: string | null;
   workerLimit: number;
   activeWorkers: number;
   total: number;
@@ -217,6 +218,7 @@ export interface HoroshopPhotoCodexSearch {
     currentTarget: { title: string; sku: string } | null;
     checked: number;
     found: number;
+    activity?: { phase: string; domain?: string; message?: string; updatedAt: string } | null;
   }[];
 }
 
@@ -233,6 +235,7 @@ export interface HoroshopPhotoCodexSelection {
     sourceUrl: string;
     reason: string;
     previewCount: number;
+    reviewPreviewUpdatedAt?: string | null;
     previewErrorCount: number;
     transferredCount: number;
     searchStatus?: HoroshopPhotoSearchTargetStatus | null;

@@ -5,6 +5,7 @@ import { createMediaAsset, ensureMediaFolder } from '../../media/media.service.j
 import { removeMediaImage } from '../../media/media.storage.js';
 import { convertPhotoParserImageToWebp } from '../../catalog/photo-parser.service.js';
 import { horoshopPhotoService } from './photo.service.js';
+import { prepareReviewPreviews } from './photo-review-previews.js';
 import {
   createPhotoDesktopCredential,
   generatePhotoDesktopPairingCode,
@@ -338,9 +339,12 @@ export class HoroshopPhotoDesktopService {
         SET status = 'queued', device_id = NULL, lease_expires_at = NULL,
             heartbeat_at = NULL, progress = '{}'::jsonb, started_at = NULL
         WHERE executor = 'desktop' AND status = 'running' AND device_id = $1
-        RETURNING draft_id
+        RETURNING id, draft_id
       `, [deviceId]);
       if (released.rows.length) {
+        await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = ANY($1::uuid[])', [
+          released.rows.map((row) => row.id)
+        ]);
         await client.query(`
           UPDATE search_horoshop_photo_drafts SET parse_status = 'queued', updated_at = NOW()
           WHERE id = ANY($1::uuid[])
@@ -371,10 +375,13 @@ export class HoroshopPhotoDesktopService {
             heartbeat_at = NULL, progress = '{}'::jsonb, started_at = NULL
         WHERE executor = 'desktop' AND status = 'running'
           AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()
-        RETURNING draft_id, batch_id
+        RETURNING id, draft_id, batch_id
       `);
       recovered = result.rows;
       if (recovered.length) {
+        await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = ANY($1::uuid[])', [
+          recovered.map((row) => row.id)
+        ]);
         await client.query(`
           UPDATE search_horoshop_photo_drafts SET parse_status = 'queued', updated_at = NOW()
           WHERE id = ANY($1::uuid[])
@@ -573,6 +580,9 @@ export class HoroshopPhotoDesktopService {
       if (!['queued', 'running'].includes(run.status)) {
         throw new AppError(409, 'PHOTO_DESKTOP_JOB_FINISHED', 'Завдання вже завершене.');
       }
+      if (run.status === 'queued') {
+        await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = $1', [runId]);
+      }
       const leaseExpiresAt = new Date(Date.now() + leaseTtlMs);
       await client.query(`
         UPDATE search_horoshop_photo_runs
@@ -641,6 +651,49 @@ export class HoroshopPhotoDesktopService {
     return { leaseExpiresAt };
   }
 
+  async saveReviewPreviews(device, runId, input) {
+    await this.assertLeasedJob(device, runId);
+    const payload = await prepareReviewPreviews(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const run = await this.assertLeasedJob(device, runId, client, { forUpdate: true });
+      if (payload.images.length && ((payload.sourceKind !== 'local-files' && payload.sourceUrl !== run.source_url)
+        || (payload.sourceKind === 'generated' && run.codex_source?.kind !== 'generated'))) {
+        throw new AppError(409, 'PHOTO_DESKTOP_SOURCE_CHANGED', 'Сторінка-джерело змінилася. Оновіть прев’ю.');
+      }
+      const leaseExpiresAt = new Date(Date.now() + leaseTtlMs);
+      if (payload.images.length) {
+        await client.query(`
+          INSERT INTO search_horoshop_photo_review_previews (run_id, device_id, payload)
+          VALUES ($1, $2, $3::jsonb)
+          ON CONFLICT (run_id) DO UPDATE SET
+            device_id = EXCLUDED.device_id, payload = EXCLUDED.payload, updated_at = NOW()
+        `, [runId, device.id, JSON.stringify(payload)]);
+      } else {
+        await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = $1', [runId]);
+      }
+      const progress = {
+        phase: payload.images.length ? 'photo_review' : 'parsing',
+        message: payload.images.length ? 'Фото готові до перегляду' : 'Очікуємо фото',
+        current: payload.images.length,
+        total: payload.total,
+        percentage: payload.images.length ? 100 : 0
+      };
+      await client.query(`
+        UPDATE search_horoshop_photo_runs SET progress = $2::jsonb, heartbeat_at = NOW(), lease_expires_at = $3
+        WHERE id = $1
+      `, [runId, JSON.stringify(progress), leaseExpiresAt]);
+      await client.query('COMMIT');
+      return { leaseExpiresAt, count: payload.images.length };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async saveSource(device, runId, { sourceUrl, adapterId = '' }) {
     const client = await this.pool.connect();
     let discarded = [];
@@ -650,6 +703,12 @@ export class HoroshopPhotoDesktopService {
       // Each submission re-uploads the current selection. Drop staging from a failed
       // attempt so photos deselected before retrying cannot enter the draft.
       discarded = await this.deleteUploadAssets(runId, client);
+      if (run.source_url !== sourceUrl || run.adapter_id !== adapterId) {
+        await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = $1', [runId]);
+      }
+      if (run.source_url !== sourceUrl) {
+        await client.query("UPDATE search_horoshop_photo_runs SET progress = '{}'::jsonb WHERE id = $1", [runId]);
+      }
       await client.query(`
         UPDATE search_horoshop_photo_runs SET source_url = $2, adapter_id = $3 WHERE id = $1
       `, [runId, sourceUrl, adapterId]);
@@ -860,6 +919,7 @@ export class HoroshopPhotoDesktopService {
       await client.query('BEGIN');
       run = await this.jobContext(runId, device.userId, client, { forUpdate: true });
       if (run.status === 'success' || run.status === 'partial') {
+        await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = $1', [runId]);
         redundantUploads = await this.deleteUploadAssets(runId, client);
         const saved = await client.query(`
           SELECT COUNT(*)::INTEGER AS count
@@ -912,6 +972,7 @@ export class HoroshopPhotoDesktopService {
         const message = normalizedErrors.length ? `Частину фотографій пропущено: ${normalizedErrors.length}` : '';
 
         replacedAssets = await this.photoService.replaceDraftAssets(run, prepared, { db: client });
+        await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = $1', [runId]);
         await client.query('DELETE FROM search_horoshop_photo_illustrations WHERE run_id = $1', [runId]);
         await client.query('DELETE FROM search_horoshop_photo_run_uploads WHERE run_id = $1', [runId]);
         const finalized = await client.query(`
@@ -973,6 +1034,7 @@ export class HoroshopPhotoDesktopService {
         ? errors.slice(0, 40)
         : [{ stage: 'desktop', sourceUrl: run.source_url || '', message: safeMessage }];
       uploads = await this.deleteUploadAssets(runId, client);
+      await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = $1', [runId]);
       await client.query('DELETE FROM search_horoshop_photo_illustrations WHERE run_id = $1', [runId]);
       const failed = await client.query(`
         UPDATE search_horoshop_photo_runs
@@ -1007,6 +1069,7 @@ export class HoroshopPhotoDesktopService {
       await client.query('BEGIN');
       run = await this.assertLeasedJob(device, runId, client, { forUpdate: true });
       uploads = await this.deleteUploadAssets(runId, client);
+      await client.query('DELETE FROM search_horoshop_photo_review_previews WHERE run_id = $1', [runId]);
       const released = await client.query(`
         UPDATE search_horoshop_photo_runs
         SET status = 'queued', device_id = NULL, lease_expires_at = NULL,

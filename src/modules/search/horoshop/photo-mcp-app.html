@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mobile Trend Workspace · Фото товарів</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f4f5f8; --surface: #fff; --ink: #20242b; --muted: #626b78;
+      --line: #dce0e6; --accent: #ffd500; --success: #18794e; --danger: #ae3036;
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --page: #18191d; --surface: #26282d; --ink: #f0f1f3; --muted: #bac0ca;
+        --line: #484c55; --success: #81d9a8; --danger: #ff9a9e; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink); }
+    button, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .48; }
+    button:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid #d5ad00; outline-offset: 2px; }
+    .shell { width: min(1500px, 100%); margin-inline: auto; padding: clamp(12px, 2.5vw, 30px); padding-bottom: 90px; }
+    .heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .logo { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px;
+      background: var(--accent); color: #161616; font-weight: 900; letter-spacing: -.08em; font-size: 21px; flex: none; }
+    .eyebrow { color: var(--muted); font-weight: 600; font-size: 12px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(20px, 2.7vw, 29px); letter-spacing: -.035em; font-weight: 730; }
+    h2 { font-size: 18px; font-weight: 690; letter-spacing: -.025em; }
+    h3 { font-size: 15px; }
+    .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 9px;
+      padding: 9px 13px; min-height: 38px; font-weight: 650; white-space: nowrap; }
+    .primary { background: var(--accent); color: #181818; border-color: var(--accent); }
+    .danger { color: var(--danger); }
+    .section { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 16px; margin-bottom: 14px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 9px; align-items: end; }
+    .selection { flex: 1 1 260px; min-width: 0; display: grid; gap: 5px; color: var(--muted); font-weight: 550; }
+    select { min-height: 38px; width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px;
+      background: var(--surface); color: var(--ink); }
+    .message { min-height: 23px; color: var(--muted); font-size: 13px; margin-top: 9px; }
+    .message.error { color: var(--danger); }
+    .section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 13px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .progress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 13px; }
+    .progress-title { display: flex; justify-content: space-between; gap: 6px; align-items: center; margin-bottom: 6px; font-weight: 600; }
+    progress { width: 100%; height: 9px; appearance: none; border: 0; border-radius: 100px; overflow: hidden; display: block; background: var(--line); }
+    progress::-webkit-progress-bar { background: var(--line); }
+    progress::-webkit-progress-value { background: #e7ba00; border-radius: 100px; }
+    progress.photos::-webkit-progress-value { background: var(--success); }
+    progress::-moz-progress-bar { background: #e7ba00; }
+    .counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .count { padding: 10px; border-radius: 9px; background: var(--page); min-width: 0; }
+    .count b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .workers { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+    .worker { border: 1px solid var(--line); border-radius: 9px; padding: 9px; min-width: 0; }
+    .worker header { display: flex; gap: 5px; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 650; }
+    .worker .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--muted); margin-right: 4px; }
+    .worker[data-active="true"] .dot { background: #e1b500; }
+    .worker[data-blocked="true"] .dot { background: var(--danger); }
+    .worker strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 6px; font-size: 13px; }
+    .worker small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+    .work-area { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .work-area > .section { min-width: 0; }
+    .table-scroll { max-height: 550px; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; }
+    th { background: var(--surface); position: sticky; top: 0; z-index: 1; font-size: 12px; color: var(--muted); }
+    td, th { border-bottom: 1px solid var(--line); padding: 9px 6px; vertical-align: middle; overflow-wrap: anywhere; }
+    th:nth-child(2) { width: 100px; } th:nth-child(3) { width: 65px; }
+    .row-btn { color: var(--ink); background: none; border: none; padding: 3px 0; text-align: left; width: 100%; font-weight: 650; }
+    tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+    .badge { font-size: 11px; padding: 4px 7px; border-radius: 7px; display: inline-block; background: var(--page); }
+    .badge.ready { color: var(--success); } .badge.problem { color: var(--danger); }
+    .filter { max-width: 190px; min-height: 33px; }
+    .detail-header { word-wrap: anywhere; margin-bottom: 10px; }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 8px; }
+    .reason { background: var(--page); color: var(--muted); border-radius: 9px; padding: 10px; margin-top: 12px; overflow-wrap: anywhere; }
+    .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 13px; }
+    .thumb { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px; color: var(--ink); text-align: left; min-width: 0; }
+    .thumb img { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; background: #fff; border-radius: 7px; }
+    .thumb span { display: block; padding: 5px 3px 1px; font-size: 12px; font-weight: 600; }
+    .empty { border: 1px dashed var(--line); border-radius: 9px; padding: 20px; color: var(--muted); text-align: center; margin-top: 12px; }
+    dialog { max-width: min(90vw, 740px); max-height: 85vh; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); padding: 14px; }
+    dialog::backdrop { background: #0008; }
+    dialog img { display: block; width: min(320px, 70vw); max-height: 55vh; object-fit: contain; background: #fff; margin: 12px auto; }
+    .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 770px) {
+      .work-area { grid-template-columns: 1fr; }
+      .workers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .table-scroll { max-height: 330px; }
+      .heading { flex-wrap: wrap; gap: 10px; }
+      .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 440px) {
+      .progress-grid { grid-template-columns: 1fr; gap: 12px; }
+      .workers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .section { padding: 12px; }
+      .btn { flex: 1; }
+    }
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header class="heading">
+    <div class="brand"><div class="logo" aria-hidden="true">MT</div><div>
+      <p class="eyebrow">Mobile Trend Workspace · Хорошоп</p>
+      <h1>Фото товарів</h1>
+    </div></div>
+    <button class="btn" id="open-workspace" disabled>Відкрити робочий простір ↗</button>
+  </header>
+  <section class="section" aria-label="Керування вибіркою">
+    <div class="toolbar">
+      <label class="selection">Вибірка товарів<select id="selection" disabled><option>Завантаження…</option></select></label>
+      <button class="btn" id="refresh" disabled>Оновити</button>
+      <button class="btn primary" id="start" disabled>Запустити пошук</button>
+      <button class="btn danger" id="pause" disabled>Зупинити пошук</button>
+    </div>
+    <p class="message" id="message" role="status" aria-live="polite">Підключаємося до робочого простору…</p>
+  </section>
+  <section class="section" aria-label="Прогрес обробки" id="status-panel">
+    <div class="section-heading"><h2>Прогрес обробки</h2><span id="elapsed" class="muted">—</span></div>
+    <div class="progress-grid">
+      <div><div class="progress-title"><span>Пошук джерел</span><strong id="found-label">0 / 0</strong></div><progress id="found-bar" value="0" max="1" aria-label="Пошук джерел"></progress><small class="muted" id="found-summary"></small></div>
+      <div><div class="progress-title"><span>Фотографії підготовлено</span><strong id="prepared-label">0 / 0</strong></div><progress class="photos" id="prepared-bar" value="0" max="1" aria-label="Фотографії підготовлено"></progress><small class="muted" id="prepared-summary"></small></div>
+    </div>
+    <div class="counts" id="counts"></div>
+    <div class="workers" id="workers" aria-label="Субагенти"></div>
+  </section>
+  <div class="work-area">
+    <section class="section">
+      <div class="section-heading"><h2>Товари <span id="total" class="muted"></span></h2>
+        <select id="filter" class="filter" aria-label="Фільтр товарів">
+          <option value="all">Усі позиції</option><option value="review">До перегляду</option>
+          <option value="search">У пошуку</option><option value="attention">Потребують уваги</option>
+          <option value="transferred">Передані</option>
+        </select>
+      </div>
+      <div class="table-scroll"><table><thead><tr><th>Назва й артикул</th><th>Статус</th><th>Фото</th></tr></thead><tbody id="products"></tbody></table></div>
+      <p class="empty" id="no-products">Оберіть вибірку товарів.</p>
+    </section>
+    <section class="section" aria-label="Перегляд товару" id="detail">
+      <h2>Матеріали товару</h2><p class="empty">Оберіть позицію в таблиці.</p>
+    </section>
+  </div>
+</main>
+<dialog id="zoom"><div class="dialog-head"><h3 id="zoom-title"></h3><button class="btn" id="close-zoom">Закрити</button></div><img id="zoom-image" alt=""></dialog>
+<script>
+  (() => {
+    'use strict';
+    const byId = (id) => document.getElementById(id);
+    const elements = { selection: byId('selection'), start: byId('start'), pause: byId('pause'),
+      refresh: byId('refresh'), filter: byId('filter'), message: byId('message'), products: byId('products'),
+      detail: byId('detail'), elapsed: byId('elapsed'), workers: byId('workers'), counts: byId('counts') };
+    const state = { selections: [], selectionId: null, requestedId: null, selection: null,
+      selectedKey: null, gallery: null, galleryKey: null, workspaceUrl: '', initialized: false,
+      refreshing: false, pendingRefresh: false, pendingList: false, lastListAt: 0, action: false, error: '', note: '', revision: 0 };
+    const pending = new Map();
+    let sequence = 0;
+    const labels = {
+      needs_source: 'Очікує пошуку', needs_attention: 'Потребує уваги', queued: 'У черзі',
+      parsing: 'Парсинг', ready_for_review: 'До перегляду', transferred: 'Передано',
+      partially_transferred: 'Частково передано', searching: 'Пошук',
+      waiting_for_parser: 'Очікуємо парсер', ready_to_finish: 'Готово', paused: 'Призупинено', completed: 'Завершено'
+    };
+    const roleLabels = { marketplace: 'Маркетплейси', recheck: 'Повторна перевірка', manufacturer: 'Розширений пошук', illustrator: 'Ілюстратор' };
+    const activityLabels = { searching: 'Пошук', verifying: 'Перевірка картки', illustrating: 'Генерація фото', blocked: 'Збій' };
+    const tool = (name, args = {}) => call('tools/call', { name, arguments: args });
+    const post = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+    function call(method, params) {
+      const id = ++sequence;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error('Робочий простір не відповів. Спробуйте оновити.')); }, 30_000);
+        pending.set(id, { resolve, reject, timer });
+        post({ id, method, params });
+      });
+    }
+    function readResult(result) {
+      let data = result?.structuredContent;
+      if (!data) {
+        const text = result?.content?.find((item) => item.type === 'text')?.text;
+        if (text) { try { data = JSON.parse(text); } catch { data = { message: text }; } }
+      }
+      if (result?.isError) throw new Error(data?.message || 'Не вдалося виконати дію.');
+      return data || {};
+    }
+    const make = (tag, text, cls) => {
+      const el = document.createElement(tag);
+      if (text != null) el.textContent = text;
+      if (cls) el.className = cls;
+      return el;
+    };
+    const keyOf = (target) => target.productId + ':' + (target.modificationId || 'product');
+    const selectedTarget = () => state.selection?.targets?.find((target) => keyOf(target) === state.selectedKey);
+    const isAttention = (target) => target.status === 'needs_attention' || target.status === 'partially_transferred' ||
+      target.searchStatus === 'not_found' || target.previewErrorCount > 0;
+    const targetLabel = (target) => target.searchStatus === 'searching' ? 'Пошук' : target.searchStatus === 'not_found' ? 'Не знайдено' : (labels[target.status] || 'Очікує');
+    function safeUrl(value) {
+      try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password ? url.href : null; }
+      catch { return null; }
+    }
+    function setMessage(detail, error = false) {
+      elements.message.textContent = detail || '';
+      elements.message.classList.toggle('error', error);
+    }
+    function authMessage(error) { return error?.message || 'Не вдалося з’єднатися з робочим простором.'; }
+    function renderSelector() {
+      elements.selection.replaceChildren();
+      if (!state.selections.length) elements.selection.append(make('option', 'Немає доступних вибірок'));
+      for (const selection of state.selections) {
+        const option = make('option', selection.name + ' · ' + selection.itemCount);
+        option.value = selection.id;
+        elements.selection.append(option);
+      }
+      elements.selection.value = state.selectionId || '';
+      renderControls();
+    }
+    function renderControls() {
+      const search = state.selection?.search;
+      const enabled = Boolean(state.initialized && state.selectionId && state.selection && !state.action);
+      elements.selection.disabled = !state.initialized || !state.selections.length || state.action;
+      elements.refresh.disabled = state.refreshing || state.action;
+      elements.start.disabled = !enabled || !state.selection.targets.length;
+      elements.start.textContent = search && search.status !== 'completed' ? 'Продовжити пошук' : 'Запустити пошук';
+      elements.pause.disabled = !enabled || !search || ['completed', 'paused', 'ready_to_finish'].includes(search.status);
+      byId('open-workspace').disabled = !safeUrl(state.workspaceUrl);
+      if (state.error) setMessage(state.error, true);
+      else if (state.note) setMessage(state.note);
+      else if (!state.selection) setMessage(state.selections.length ? 'Оберіть вибірку.' : 'Створіть вибірку у робочому просторі.');
+      else setMessage(state.selection.targets.length + ' позицій · ' + (labels[search?.status] || 'Очікує запуску'));
+    }
+    function renderElapsed() {
+      const search = state.selection?.search;
+      if (!search) { elements.elapsed.textContent = 'Очікує запуску'; return; }
+      const end = new Date(search.finishedAt || search.pausedAt || Date.now()).getTime();
+      const seconds = Math.max(0, Math.floor((end - Date.parse(search.startedAt)) / 1000));
+      const pad = (value) => String(value).padStart(2, '0');
+      const clock = pad(Math.floor(seconds / 3600)) + ':' + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60);
+      elements.elapsed.textContent = (labels[search.status] || '') + ' · ' + clock;
+    }
+    function renderProgress() {
+      const targets = state.selection?.targets || [];
+      const search = state.selection?.search;
+      // The completed search receipt is historical. The current target list
+      // still changes when the operator reviews, transfers or publishes photos.
+      const total = targets.length;
+      const ready = targets.filter((t) => t.status === 'ready_for_review').length;
+      const received = targets.filter((t) => t.transferredCount > 0).length;
+      const prepared = targets.filter((t) => t.status === 'ready_for_review' || t.transferredCount > 0).length;
+      const noMatch = targets.filter((t) => t.searchStatus === 'not_found').length;
+      const found = targets.filter((t) => t.searchStatus !== 'not_found' &&
+        (t.searchStatus === 'found' || Boolean(t.sourceUrl) && ['queued', 'parsing', 'ready_for_review', 'transferred', 'partially_transferred'].includes(t.status))).length;
+      for (const [id, value] of [['found', found + noMatch], ['prepared', prepared]]) {
+        byId(id + '-label').textContent = Math.min(value, total) + ' / ' + total;
+        byId(id + '-bar').max = total || 1;
+        byId(id + '-bar').value = Math.min(value, total);
+      }
+      byId('found-summary').textContent = found + ' джерел підтверджено · ' + noMatch + ' без збігу';
+      byId('prepared-summary').textContent = ready + ' до перегляду · ' + received + ' передано';
+      elements.counts.replaceChildren();
+      for (const [label, value] of [
+        ['Активні субагенти', (search?.activeWorkers ?? 0) + ' / ' + (search?.workerLimit ?? 10)],
+        ['Очікують пошуку', search && search.status !== 'completed' ? search.pendingCount : targets.filter((t) => t.status === 'needs_source').length],
+        ['У парсері', targets.filter((t) => ['queued', 'parsing'].includes(t.status)).length],
+        ['Потребують уваги', targets.filter(isAttention).length]
+      ]) {
+        const card = make('div', null, 'count');
+        card.append(make('b', value), make('span', label, 'muted'));
+        elements.counts.append(card);
+      }
+      elements.workers.replaceChildren();
+      for (const worker of search?.workers || []) {
+        const card = make('article', null, 'worker');
+        card.dataset.active = String(worker.status === 'searching');
+        card.dataset.blocked = String(worker.activity?.phase === 'blocked');
+        const head = make('header');
+        const name = make('span');
+        name.append(make('i', null, 'dot'), document.createTextNode(worker.id + ' · ' + (roleLabels[worker.role] || 'Пошук')));
+        head.append(name, make('span', worker.found + '/' + worker.checked));
+        const title = worker.currentTarget?.title || (search.status === 'paused' ? 'Призупинено'
+          : search.status === 'completed' ? 'Роботу завершено' : 'Очікує завдання');
+        const caption = [worker.activity?.domain, activityLabels[worker.activity?.phase], worker.activity?.message].filter(Boolean).join(' · ');
+        card.append(head, make('strong', title), make('small', caption || worker.currentTarget?.sku || ''));
+        card.title = [title, caption].filter(Boolean).join(' · ');
+        elements.workers.append(card);
+      }
+      renderElapsed();
+    }
+    function renderRows() {
+      const targets = state.selection?.targets || [];
+      const filter = elements.filter.value;
+      const visible = targets.filter((target) => filter === 'all'
+        || filter === 'review' && target.status === 'ready_for_review'
+        || filter === 'search' && (['pending', 'searching', 'submitting'].includes(target.searchStatus) || target.status === 'needs_source')
+        || filter === 'attention' && isAttention(target)
+        || filter === 'transferred' && target.transferredCount > 0);
+      const scroll = elements.products.closest('.table-scroll');
+      const scrollTop = scroll.scrollTop;
+      elements.products.replaceChildren();
+      for (const target of visible) {
+        const key = keyOf(target);
+        const row = make('tr');
+        row.dataset.selected = String(key === state.selectedKey);
+        const name = make('td');
+        const button = make('button', target.title, 'row-btn');
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(key === state.selectedKey));
+        button.addEventListener('click', () => selectTarget(key));
+        name.append(button, make('div', target.sku, 'muted'));
+        const status = make('td');
+        status.append(make('span', targetLabel(target), 'badge' + (isAttention(target) ? ' problem' : target.status === 'ready_for_review' ? ' ready' : '')));
+        const photo = make('td', (target.previewCount || target.transferredCount || 0) + (target.sourceKind === 'generated' ? ' · ШІ' : ''));
+        row.append(name, status, photo);
+        elements.products.append(row);
+      }
+      scroll.scrollTop = scrollTop;
+      byId('total').textContent = '(' + visible.length + ' / ' + targets.length + ')';
+      byId('no-products').hidden = visible.length > 0;
+      byId('no-products').textContent = targets.length ? 'За цим фільтром немає товарів.' : 'Оберіть вибірку товарів.';
+    }
+    async function openLink(value) {
+      const url = safeUrl(value);
+      if (!url) return;
+      try { await call('ui/open-link', { url }); }
+      catch (error) { state.note = ''; state.error = authMessage(error); renderControls(); }
+    }
+    function setDetail(target) {
+      elements.detail.replaceChildren(make('h2', 'Матеріали товару'));
+      if (!target) { elements.detail.append(make('p', 'Оберіть позицію в таблиці.', 'empty')); return; }
+      const heading = make('div', null, 'detail-header');
+      heading.append(make('p', target.sku, 'muted'), make('h3', target.title));
+      const meta = make('div', null, 'detail-meta');
+      meta.append(make('span', targetLabel(target), 'badge'));
+      if (safeUrl(target.sourceUrl)) {
+        const link = make('button', 'Сторінка джерела ↗', 'btn');
+        link.addEventListener('click', () => openLink(target.sourceUrl));
+        meta.append(link);
+      }
+      if (target.sourceKind === 'generated' && safeUrl(target.referenceUrl) && target.referenceUrl !== target.sourceUrl) {
+        const referenceLink = make('button', 'Вихідне джерело ↗', 'btn');
+        referenceLink.addEventListener('click', () => openLink(target.referenceUrl));
+        meta.append(referenceLink);
+      }
+      heading.append(meta);
+      elements.detail.append(heading);
+      if (target.searchReason || target.reason) elements.detail.append(make('p', target.reason || target.searchReason, 'reason'));
+      if (target.previewErrorCount) elements.detail.append(make('p', 'Не вдалося підготувати прев’ю: ' + target.previewErrorCount, 'reason'));
+      const gallery = state.gallery;
+      if (!gallery?.images?.length) {
+        const message = state.galleryLoading ? 'Завантаження мініатюр…' : state.galleryError
+          || (target.previewCount ? 'Парсер повідомив про готовність фото. Мініатюри ще не синхронізовано.' : 'Фото ще не доступні для перегляду.');
+        elements.detail.append(make('p', message, 'empty'));
+        return;
+      }
+      const container = make('div', null, 'gallery');
+      if (gallery.sourceKind === 'local-files') elements.detail.append(make('p', 'Локальні фото з парсера', 'muted'));
+      const thumbnail = (data, title, size) => {
+        if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return;
+        const item = make('button', null, 'thumb');
+        item.type = 'button';
+        const img = make('img');
+        img.src = 'data:image/webp;base64,' + data;
+        img.alt = title;
+        item.append(img, make('span', title), make('small', size || '', 'muted'));
+        item.addEventListener('click', () => {
+          byId('zoom-title').textContent = title;
+          byId('zoom-image').src = img.src;
+          byId('zoom-image').alt = title;
+          if (typeof byId('zoom').showModal === 'function') byId('zoom').showModal();
+        });
+        container.append(item);
+      };
+      if (gallery.reference) thumbnail(gallery.reference, 'Оригінал');
+      gallery.images.forEach((image, index) => thumbnail(image.data, gallery.sourceKind === 'generated' ? 'Згенероване фото' : 'Фото ' + (index + 1), image.width + ' × ' + image.height));
+      elements.detail.append(container, make('p', 'Ручний відбір та передавання фото доступні в десктопному Фото парсері.', 'muted'));
+    }
+    async function loadGallery(target) {
+      const revision = state.revision;
+      const signature = target ? [keyOf(target), target.runId, target.status, target.previewCount, target.reviewPreviewUpdatedAt, target.illustrationId].join('|') : null;
+      if (signature === state.galleryKey) { setDetail(target); return; }
+      state.galleryKey = signature;
+      state.gallery = null;
+      state.galleryError = '';
+      state.galleryLoading = Boolean(target?.runId && (target.previewCount || target.sourceKind === 'generated'));
+      setDetail(target);
+      if (!state.galleryLoading) return;
+      try {
+        const result = await tool('horoshop_photo_review_gallery', { selectionId: state.selectionId, runId: target.runId });
+        readResult(result);
+        if (state.revision !== revision || state.galleryKey !== signature) return;
+        state.gallery = result._meta?.gallery || null;
+      } catch (error) {
+        if (state.revision !== revision || state.galleryKey !== signature) return;
+        state.galleryError = authMessage(error);
+        state.galleryKey = null; // Allow the next refresh to retry.
+      } finally {
+        if (state.revision === revision && (state.galleryKey === signature || state.galleryKey === null) && state.selectedKey === keyOf(target)) {
+          state.galleryLoading = false;
+          setDetail(selectedTarget());
+        }
+      }
+    }
+    function selectTarget(key) {
+      state.selectedKey = key;
+      state.galleryKey = null;
+      renderRows();
+      void loadGallery(selectedTarget());
+    }
+    function chooseSelection(id) {
+      state.revision += 1;
+      state.selectionId = id || null;
+      state.selection = null;
+      state.selectedKey = null;
+      state.gallery = null;
+      state.galleryKey = null;
+      state.galleryLoading = false;
+      state.error = '';
+      state.note = '';
+      renderSelector(); renderProgress(); renderRows(); setDetail(null);
+      if (state.initialized) {
+        void call('ui/update-model-context', { content: id
+          ? [{ type: 'text', text: 'Mobile Trend Workspace, обрана вибірка Хорошоп: ' + id }] : [] }).catch(() => {});
+      }
+    }
+    async function loadSelections() {
+      const selections = [];
+      let offset = 0;
+      do {
+        const result = readResult(await tool('horoshop_photo_list_selections', { offset }));
+        state.workspaceUrl = result.workspaceUrl || state.workspaceUrl;
+        selections.push(...(result.selections || []));
+        offset = result.nextOffset ?? null;
+      } while (offset !== null);
+      state.selections = selections;
+      state.lastListAt = Date.now();
+      const preferred = state.requestedId || state.selectionId;
+      const id = selections.find((row) => row.id === preferred)?.id || selections[0]?.id || null;
+      state.requestedId = null;
+      if (id !== state.selectionId) chooseSelection(id);
+      else renderSelector();
+    }
+    async function refresh({ reloadList = false } = {}) {
+      if (!state.initialized) return;
+      if (state.refreshing || state.action) {
+        state.pendingRefresh = true;
+        state.pendingList ||= reloadList;
+        return;
+      }
+      state.refreshing = true;
+      renderControls();
+      try {
+        if (reloadList || Date.now() - state.lastListAt >= 30_000) await loadSelections();
+        const revision = state.revision;
+        if (!state.selectionId) return;
+        const result = await tool('horoshop_photo_workspace_snapshot', { selectionId: state.selectionId });
+        readResult(result);
+        if (revision !== state.revision) return;
+        if (!result._meta?.selection) throw new Error('Робочий простір не повернув стан вибірки.');
+        state.selection = result._meta.selection;
+        state.error = '';
+        if (!selectedTarget() && state.selectedKey) { state.selectedKey = null; state.galleryKey = null; state.gallery = null; }
+        renderProgress(); renderRows(); renderControls();
+        const target = selectedTarget();
+        if (target) void loadGallery(target);
+        else setDetail(null);
+      } catch (error) {
+        state.error = authMessage(error);
+      } finally {
+        state.refreshing = false;
+        renderControls();
+        if (state.pendingRefresh && !state.action) {
+          const reloadList = state.pendingList;
+          state.pendingRefresh = state.pendingList = false;
+          queueMicrotask(() => void refresh({ reloadList }));
+        }
+      }
+    }
+    elements.selection.addEventListener('change', () => {
+      chooseSelection(elements.selection.value);
+      void refresh();
+    });
+    elements.refresh.addEventListener('click', () => {
+      state.note = ''; state.error = '';
+      if (state.initialized) void refresh({ reloadList: true });
+      else void initialize();
+    });
+    elements.filter.addEventListener('change', renderRows);
+    elements.start.addEventListener('click', async () => {
+      const id = state.selectionId;
+      if (!id || state.action) return;
+      state.action = true;
+      state.note = ''; state.error = '';
+      renderControls();
+      try {
+        await call('ui/message', { role: 'user', content: [{ type: 'text', text:
+          'Підготуй фото для вибірки Хорошоп ' + id + ' за навичкою Mobile Trend Workspace «horoshop-photo-workflow». Запусти або продовж повний сценарій через MCP.' }] });
+        state.note = 'Завдання передано координатору Codex.';
+      } catch (error) { state.error = authMessage(error); }
+      finally { state.action = false; renderControls(); void refresh(); }
+    });
+    elements.pause.addEventListener('click', async () => {
+      const searchId = state.selection?.search?.id;
+      if (!searchId || !state.selectionId || state.action) return;
+      state.action = true;
+      state.note = ''; state.error = '';
+      renderControls();
+      try {
+        state.selection.search = readResult(await tool('horoshop_photo_pause_search', { selectionId: state.selectionId, searchId }));
+        state.note = 'Нові пошукові завдання призупинено. Результати збережено.';
+        renderProgress();
+      } catch (error) { state.error = authMessage(error); }
+      finally { state.action = false; renderControls(); void refresh(); }
+    });
+    byId('open-workspace').addEventListener('click', () => openLink(state.workspaceUrl));
+    byId('close-zoom').addEventListener('click', () => byId('zoom').close());
+    byId('zoom').addEventListener('close', () => byId('zoom-image').removeAttribute('src'));
+    window.addEventListener('message', (event) => {
+      if (event.source !== window.parent) return;
+      const msg = event.data;
+      if (msg?.jsonrpc !== '2.0') return;
+      if (pending.has(msg.id)) {
+        const request = pending.get(msg.id);
+        clearTimeout(request.timer); pending.delete(msg.id);
+        if (msg.error) request.reject(new Error(msg.error.message || 'Помилка MCP.'));
+        else request.resolve(msg.result);
+      } else if (msg.method === 'ui/notifications/tool-result') {
+        try {
+          const value = readResult(msg.params);
+          state.workspaceUrl = value.workspaceUrl || state.workspaceUrl;
+          if (value.selectionId) state.requestedId = value.selectionId;
+          if (state.initialized) void refresh({ reloadList: true });
+        } catch (error) { state.error = authMessage(error); renderControls(); }
+      }
+    });
+    async function initialize() {
+      try {
+        await call('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'Mobile Trend Workspace', version: '1.0.0' }, appCapabilities: {} });
+        post({ method: 'ui/notifications/initialized' });
+        state.initialized = true;
+        await refresh({ reloadList: true });
+      } catch (error) { state.error = authMessage(error); renderControls(); }
+    }
+    setInterval(() => { if (!document.hidden) void refresh(); }, 5_000);
+    setInterval(renderElapsed, 1_000);
+    void initialize();
+  })();
+</script>
+</body>
+</html>

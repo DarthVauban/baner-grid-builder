@@ -134,7 +134,8 @@ function describeSearch(row, state, targets) {
       status: current ? 'searching' : worker ? 'idle' : 'waiting',
       currentTarget: current ? { title: current.title, sku: current.sku } : null,
       checked: worker?.checked ?? 0,
-      found: worker?.found ?? 0
+      found: worker?.found ?? 0,
+      activity: worker?.activity ?? null
     };
   });
   const pendingCount = tasks.filter((task) => task.status === 'pending').length;
@@ -153,11 +154,11 @@ function describeSearch(row, state, targets) {
     state.tasks[keyOf(target)]?.status === 'not_found' || (target.status === 'needs_attention'
       && stageOf(state.tasks[keyOf(target)]) === 'marketplace')
     || target.status === 'partially_transferred' || target.previewErrorCount > 0).length;
-  const status = row.finished_at ? 'completed'
+  const status = row.finished_at ? 'completed' : state.pausedAt ? 'paused'
     : pendingCount || searchingCount ? 'searching'
       : waitingParserCount ? 'waiting_for_parser' : 'ready_to_finish';
   return {
-    id: row.search_id, status, startedAt: row.started_at, finishedAt: row.finished_at,
+    id: row.search_id, status, startedAt: row.started_at, finishedAt: row.finished_at, pausedAt: state.pausedAt ?? null,
     workerLimit: row.worker_limit, activeWorkers: workers.filter((worker) => worker.status === 'searching').length,
     total: tasks.length, pendingCount, searchingCount, foundCount, notFoundCount,
     recheckCount: stageCount('recheck'), manufacturerCount: stageCount('manufacturer'), illustratorCount: stageCount('illustrator'),
@@ -268,8 +269,41 @@ export class HoroshopPhotoMcpSearchService {
       throw new AppError(422, 'PHOTO_MCP_WORKER_LIMIT', 'Виберіть 1–8 для пошуку в магазинах або 10 для роботи з ілюстратором.');
     }
     const selection = await this.loadSelection(userId, selectionId);
-    return this.edit(selection, null, (row, state) => describeSearch(row, state, selection.targets), {
+    return this.edit(selection, null, (row, state) => {
+      state.pausedAt = null;
+      return describeSearch(row, state, selection.targets);
+    }, {
       startLimit: workerLimit
+    });
+  }
+
+  async pause(userId, selectionId, searchId) {
+    const selection = await this.loadSelection(userId, selectionId);
+    return this.edit(selection, searchId, (row, state) => {
+      if (!row.finished_at && !state.pausedAt) {
+        state.pausedAt = new Date(this.now()).toISOString();
+        // A submission already being committed retains its lease. Other work
+        // becomes claimable after resume, with a new reservation ID.
+        for (const task of Object.values(state.tasks)) {
+          if (task.claim && task.status !== 'submitting') releaseTask(task);
+        }
+      }
+      return describeSearch(row, state, selection.targets);
+    });
+  }
+
+  async report(userId, selectionId, searchId, worker, claimId, activity) {
+    const selection = await this.loadSelection(userId, selectionId);
+    return this.edit(selection, searchId, (row, state) => {
+      if (row.finished_at || state.pausedAt) return { accepted: false, status: row.finished_at ? 'completed' : 'paused' };
+      this.assertWorker(row, worker);
+      const task = Object.values(state.tasks).find((item) => item.claim?.id === claimId && item.claim.worker === worker);
+      if (!task) return { accepted: false, status: 'stale' };
+      state.workers[worker] ??= { checked: 0, found: 0 };
+      const now = this.now();
+      task.claim.expiresAt = now + claimDurationMs;
+      state.workers[worker].activity = { ...activity, updatedAt: new Date(now).toISOString() };
+      return { accepted: true };
     });
   }
 
@@ -284,6 +318,7 @@ export class HoroshopPhotoMcpSearchService {
     return this.edit(selection, searchId, (row, state) => {
       if (row.finished_at) return { status: 'completed', target: null };
       this.assertWorker(row, worker);
+      if (state.pausedAt) return { status: 'paused', target: null, search: describeSearch(row, state, selection.targets) };
       state.workers[worker] ??= { checked: 0, found: 0 };
       const existing = selection.targets.find((target) => state.tasks[keyOf(target)].claim?.worker === worker);
       const target = existing ?? nextTarget(selection.targets, state, worker);
@@ -293,6 +328,7 @@ export class HoroshopPhotoMcpSearchService {
       if (!task.claim) {
         task.status = 'searching';
         task.claim = { id: randomUUID(), worker, expiresAt: this.now() + claimDurationMs };
+        state.workers[worker].activity = null;
       } else {
         task.claim.expiresAt = this.now() + claimDurationMs;
       }
