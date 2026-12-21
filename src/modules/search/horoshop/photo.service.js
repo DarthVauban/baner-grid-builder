@@ -14,7 +14,7 @@ import { horoshopCatalogService } from './catalog.service.js';
 import { HoroshopClient } from './horoshop.client.js';
 import { resolveHoroshopPhotoSelection } from './photo-selection.js';
 import { HoroshopPhotoCleanupService } from './photo-cleanup.service.js';
-import { photoFeedDraftReady, queuePublishedPhotoFeeds, updatePhotoFeedSelections } from './photo-feed-selection.js';
+import { photoFeedDraftReady, queuePhotoFeeds, updatePhotoFeedSelections } from './photo-feed-selection.js';
 import {
   absoluteMediaUrl,
   contextualPublicationError,
@@ -566,6 +566,29 @@ export class HoroshopPhotoService {
     });
   }
 
+  async publishSelectionFeeds(selectionId, userId) {
+    const connection = await this.connection();
+    const db = await this.pool.connect();
+    try {
+      await db.query('BEGIN');
+      const selection = await this.assertSelection(selectionId, connection, { db, forUpdate: true });
+      const targets = await this.selectionTargetRows(db, selectionId, connection);
+      const feedOperationIds = await queuePhotoFeeds(db, connection, selectionId, selection.created_by, targets, {
+        requirePublished: false, actorId: userId
+      });
+      if (feedOperationIds.length) {
+        await db.query('UPDATE search_horoshop_photo_selections SET updated_at = NOW() WHERE id = $1', [selectionId]);
+      }
+      await db.query('COMMIT');
+      return { feedOperationIds };
+    } catch (error) {
+      await db.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+
   async editSelection(selectionId, connection, edit) {
     const db = await this.pool.connect();
     let orphanedMedia = [];
@@ -733,7 +756,7 @@ export class HoroshopPhotoService {
           .map(([key]) => key));
         const remainingTargets = activeTargets.size - publishedKeys.size;
         if (publishedKeys.size) {
-          feedOperationIds = await queuePublishedPhotoFeeds(client, connection, selectionId, selection.rows[0].created_by, targets);
+          feedOperationIds = await queuePhotoFeeds(client, connection, selectionId, selection.rows[0].created_by, targets);
         }
         if (!publishedKeys.size || remainingTargets > 0) {
           if (publishedKeys.size) {

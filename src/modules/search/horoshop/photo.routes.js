@@ -176,6 +176,11 @@ router.put('/selections/:id/feeds', requireToolAccess('horoshop_feeds'), asyncHa
   res.json({ data: { ...selection, canManageFeeds: true } });
 }));
 
+router.post('/selections/:id/feeds/publish', requireToolAccess('horoshop_feeds'), asyncHandler(async (req, res) => {
+  const { id } = parseInput(uuidParams, req.params);
+  res.status(202).json({ data: await horoshopPhotoService.publishSelectionFeeds(id, req.user.id) });
+}));
+
 router.delete('/selections/:id', asyncHandler(async (req, res) => {
   const { id } = parseInput(uuidParams, req.params);
   await horoshopPhotoService.deleteSelection(id);

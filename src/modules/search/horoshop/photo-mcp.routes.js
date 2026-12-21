@@ -139,12 +139,18 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
   }));
   server.registerTool('horoshop_photo_set_feeds', {
     title: 'Відмітити рекламні фіди',
-    description: 'Set Google Merchant and Facebook feed preferences for a parent product in an owned photo selection. Use input {productId, google?, facebook?} to change specified preferences, or {allWithPhotos:true} to mark both channels only for parents whose selected photo targets all have actual selected photos in Workspace. Desktop previews alone do not qualify. This schedules feed activation only after successful photo publication in Horoshop. Only use on explicit user request; false removes the pending preference, it does not disable an existing feed. Requires access to product feeds.',
+    description: 'Set Google Merchant and Facebook feed preferences for a parent product in an owned photo selection. Use input {productId, google?, facebook?} to change specified preferences, or {allWithPhotos:true} to mark both channels only for parents whose selected photo targets all have actual selected photos in Workspace. Desktop previews alone do not qualify. The marks are sent after successful photo publication in Horoshop or via the separate horoshop_photo_publish_feeds action. Only use on explicit user request; false removes the pending preference, it does not disable an existing feed. Requires access to product feeds.',
     inputSchema: { selectionId, input: photoFeedSelectionInput },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   }, runTool(({ selectionId: id, input }) => service.setSelectionFeeds(userId, id, input)));
+  server.registerTool('horoshop_photo_publish_feeds', {
+    title: 'Передати рекламні фіди',
+    description: 'Queue activation of all currently marked Google Merchant and Facebook preferences for an owned photo selection, independently of photo readiness or publication. Existing feeds in Horoshop are preserved. Queued marks are consumed and result includes feedOperationIds. Only call on an explicit request to publish advertising feeds. Requires access to product feeds.',
+    inputSchema: { selectionId },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id }) => service.publishSelectionFeeds(userId, id)));
   server.registerTool('horoshop_photo_feed_operations', {
-    title: 'Статус рекламних фідів після фото',
+    title: 'Статус рекламних фідів вибірки',
     description: 'Read the recent feed activation operations resulting from the user’s marked photo selections. Optionally filter by selectionId, including a completed and removed photo selection. Requires access to product feeds.',
     inputSchema: { selectionId: selectionId.optional() },
     annotations: { readOnlyHint: true, openWorldHint: false }

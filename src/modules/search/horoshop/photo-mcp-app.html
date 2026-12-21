@@ -122,12 +122,13 @@
       <button class="btn primary" id="start" disabled>Запустити пошук</button>
       <button class="btn danger" id="pause" disabled>Зупинити пошук</button>
       <button class="btn" id="mark-ready-feeds" hidden disabled>Google + Facebook для всіх із фото</button>
+      <button class="btn primary" id="publish-feeds" hidden disabled>Передати рекламні фіди</button>
     </div>
     <p class="message" id="message" role="status" aria-live="polite">Підключаємося до робочого простору…</p>
   </section>
   <section class="section" id="feed-history-panel" aria-label="Активація рекламних фідів" hidden>
-    <div class="section-heading"><h2>Рекламні фіди після фото</h2><button class="btn" id="open-feeds">Товарні фіди ↗</button></div>
-    <p class="muted">Відмітки застосовуються до всього товару після публікації фото вибраних модифікацій у Хорошоп.</p>
+    <div class="section-heading"><h2>Рекламні фіди</h2><button class="btn" id="open-feeds">Товарні фіди ↗</button></div>
+    <p class="muted">Передайте відмітки окремо або разом з публікацією фото. Дія охоплює всі модифікації товару.</p>
     <div id="feed-history"></div>
   </section>
   <section class="section" aria-label="Прогрес обробки" id="status-panel">
@@ -243,6 +244,11 @@
       byId('mark-ready-feeds').hidden = !feedEnabled;
       byId('mark-ready-feeds').disabled = !enabled || readyParents.size === 0;
       byId('mark-ready-feeds').textContent = 'Google + Facebook для всіх із фото (' + readyParents.size + ')';
+      const markedParents = new Set((state.selection?.targets || []).filter((target) => target.feeds?.google || target.feeds?.facebook)
+        .map((target) => target.productId));
+      byId('publish-feeds').hidden = !feedEnabled;
+      byId('publish-feeds').disabled = !enabled || state.refreshing || markedParents.size === 0;
+      byId('publish-feeds').textContent = 'Передати рекламні фіди (' + markedParents.size + ')';
       byId('feed-column').hidden = !feedEnabled;
       for (const input of elements.products.querySelectorAll('.feed-choices input')) input.disabled = !enabled;
       byId('open-workspace').disabled = !safeUrl(state.workspaceUrl);
@@ -375,6 +381,21 @@
       } catch (error) { state.error = authMessage(error); }
       finally { state.action = false; renderRows(); renderControls(); void refresh(); }
     }
+    async function publishFeeds() {
+      if (!state.selectionId || !state.selection?.canManageFeeds || state.action || state.refreshing) return;
+      state.action = true;
+      state.error = '';
+      state.note = '';
+      renderControls();
+      try {
+        const data = readResult(await tool('horoshop_photo_publish_feeds', { selectionId: state.selectionId }));
+        state.note = data.feedOperationIds?.length
+          ? 'Активацію рекламних фідів поставлено в чергу.'
+          : 'У вибірці немає відмічених рекламних фідів.';
+      } catch (error) { state.error = authMessage(error); return; }
+      finally { state.action = false; renderControls(); }
+      void refresh();
+    }
     function renderFeedHistory(error = '') {
       byId('feed-history-panel').hidden = !state.feedAccess;
       const container = byId('feed-history');
@@ -388,7 +409,7 @@
         line.append(make('strong', channels), make('span', (operation.confirmed || 0) + ' / ' + operation.total + ' · ' + (operationLabels[operation.status] || operation.status)));
         container.append(line);
       }
-      if (!state.feedOperations.length) container.append(make('p', 'Активацій після фото ще немає.', 'muted'));
+      if (!state.feedOperations.length) container.append(make('p', 'Операцій з рекламними фідами ще немає.', 'muted'));
     }
     async function refreshFeedHistory() {
       if (!state.feedAccess) { renderFeedHistory(); return; }
@@ -566,6 +587,7 @@
     });
     elements.filter.addEventListener('change', renderRows);
     byId('mark-ready-feeds').addEventListener('click', () => void changeFeeds({ allWithPhotos: true }));
+    byId('publish-feeds').addEventListener('click', () => void publishFeeds());
     byId('open-feeds').addEventListener('click', () => {
       if (safeUrl(state.workspaceUrl)) void openLink(new URL('/tools/horoshop-feeds', state.workspaceUrl).href);
     });

@@ -29,6 +29,7 @@ import type {
   HoroshopPhotoPublishResult,
   HoroshopPhotoSelection,
   HoroshopPhotoFeedInput,
+  HoroshopPhotoFeedPublication,
   HoroshopPhotoSelectionSummary
 } from '../types/horoshop-photo';
 import { jsonBody, queryString, request, requestNdjson } from './api-client';
@@ -156,6 +157,10 @@ export const horoshopApi = {
     setSelectionFeeds: (selectionId: string, input: HoroshopPhotoFeedInput) => request<HoroshopPhotoSelection>(
       `/api/search/horoshop/photos/selections/${encodeURIComponent(selectionId)}/feeds`,
       { method: 'PUT', body: jsonBody(input) }
+    ),
+    publishSelectionFeeds: (selectionId: string) => request<HoroshopPhotoFeedPublication>(
+      `/api/search/horoshop/photos/selections/${encodeURIComponent(selectionId)}/feeds/publish`,
+      { method: 'POST' }
     ),
     createSelection: (input: { name?: string; entries: string[] }) => request<HoroshopPhotoSelection>(
       '/api/search/horoshop/photos/selections',

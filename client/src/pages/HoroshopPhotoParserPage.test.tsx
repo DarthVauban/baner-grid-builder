@@ -208,15 +208,27 @@ describe('HoroshopPhotoParserPage', () => {
       else if ('productId' in input) { if (input.google !== undefined) feeds.google = input.google; if (input.facebook !== undefined) feeds.facebook = input.facebook; }
       return structuredClone(current);
     });
+    const publishFeeds = vi.spyOn(api.horoshopPhotos, 'publishSelectionFeeds').mockImplementation(async () => {
+      current.products[0].feeds = { google: false, facebook: false, eligible: false };
+      return { feedOperationIds: ['operation-1'] };
+    });
+    const publishPhotos = vi.spyOn(api.horoshopPhotos, 'publishSelection');
     renderPage();
     const bulk = await screen.findByRole('button', { name: /Google \+ Facebook для всіх із фото/ });
     expect(bulk).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Передати рекламні фіди (0)' })).toBeDisabled();
     const google = screen.getAllByRole('checkbox', { name: 'Google' });
     expect(google).toHaveLength(2);
     fireEvent.click(google[0]);
     await waitFor(() => expect(screen.getAllByRole('checkbox', { name: 'Google' }).every((checkbox) => (checkbox as HTMLInputElement).checked)).toBe(true));
     expect(update).toHaveBeenCalledWith(selection.id, { productId: 'product-1', google: true });
     expect(bulk).toBeDisabled();
+    const submit = await screen.findByRole('button', { name: 'Передати рекламні фіди (1)' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Передати рекламні фіди (0)' })).toBeDisabled());
+    expect(publishFeeds).toHaveBeenCalledWith(selection.id, expect.anything());
+    expect(publishPhotos).not.toHaveBeenCalled();
   });
 
   it('keeps MCP credentials in their own tab and preserves the selection form when switching back', async () => {

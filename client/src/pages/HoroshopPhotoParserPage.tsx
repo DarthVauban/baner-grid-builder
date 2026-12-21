@@ -424,10 +424,25 @@ export function HoroshopPhotoParserPage() {
     mutationFn: ({ id, mode }: { id: string; mode: HoroshopPhotoPublicationMode }) =>
       api.horoshopPhotos.publishSelection(id, mode, setPublishProgress)
   });
+  const publishSelectionFeeds = useMutation({
+    mutationFn: api.horoshopPhotos.publishSelectionFeeds,
+    onSuccess: (result) => showToast(result.feedOperationIds.length
+      ? 'Активацію рекламних фідів поставлено в чергу. Перевірте історію товарних фідів.'
+      : 'У вибірці немає відмічених рекламних фідів.', 'success'),
+    onError: (error) => showToast(error instanceof Error ? error.message : 'Не вдалося передати рекламні фіди.', 'error'),
+    onSettled: async (_result, _error, id) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selection', id] }),
+        queryClient.invalidateQueries({ queryKey: ['horoshop-feeds-history'] })
+      ]);
+    }
+  });
   const photoTargets = useMemo(() => flattenPhotoTargets(selection.data?.products || []), [selection.data?.products]);
   const canManageFeeds = selection.data?.canManageFeeds === true;
   const unmarkedReadyFeedProducts = (selection.data?.products || []).filter((product) => product.feeds?.eligible
     && (!product.feeds.google || !product.feeds.facebook)).length;
+  const markedFeedProducts = (selection.data?.products || []).filter((product) => product.feeds?.google || product.feeds?.facebook).length;
+  const feedBusy = setSelectionFeeds.isPending || publishSelectionFeeds.isPending;
   const targetPageCount = Math.max(1, Math.ceil(photoTargets.length / photoTargetPageSize));
   const visiblePhotoTargets = useMemo(() => {
     const offset = (targetPage - 1) * photoTargetPageSize;
@@ -1018,11 +1033,16 @@ export function HoroshopPhotoParserPage() {
       {!selectionId && !selection.isLoading && <div className="empty-state"><Icon name="productSelection" size={30} /><strong>Створіть першу вибірку</strong><span>Вставте назви або артикули товарів у поле вище.</span></div>}
       {selection.data && !photoTargets.length && <div className="empty-state"><Icon name="search" size={30} /><strong>У вибірці немає позицій</strong><button className="button button--danger button--small" type="button" onClick={() => void removeCurrentSelection()}><Icon name="delete" size={15} /> Видалити порожню вибірку</button></div>}
       {canManageFeeds && photoTargets.length > 0 && <div className="horoshop-photo-feed-toolbar">
-        <div><strong>Рекламні фіди</strong><small>Google та Facebook буде активовано для всього товару після публікації фото вибраних модифікацій.</small></div>
+        <div><strong>Рекламні фіди</strong><small>Передайте відмітки окремо або разом з публікацією фото. Дія охоплює всі модифікації товару.</small></div>
         <button className="button button--secondary button--small" type="button"
-          disabled={publishBusy || setSelectionFeeds.isPending || !unmarkedReadyFeedProducts}
+          disabled={publishBusy || feedBusy || !unmarkedReadyFeedProducts}
           onClick={() => setSelectionFeeds.mutate({ id: selectionId, input: { allWithPhotos: true } })}>
           Google + Facebook для всіх із фото ({unmarkedReadyFeedProducts})
+        </button>
+        <button className="button button--primary button--small" type="button"
+          disabled={publishBusy || feedBusy || !markedFeedProducts}
+          onClick={() => publishSelectionFeeds.mutate(selectionId)}>
+          {publishSelectionFeeds.isPending ? 'Передаємо фіди…' : `Передати рекламні фіди (${markedFeedProducts})`}
         </button>
         <Link to="/tools/horoshop-feeds" className="horoshop-photo-target__link">Товарні фіди <Icon name="openInNew" size={13} /></Link>
       </div>}
@@ -1031,7 +1051,7 @@ export function HoroshopPhotoParserPage() {
         target={target}
         key={target.key}
         busy={publishBusy || busyDraftIds.has(target.draft.id || target.key)}
-        feedControls={canManageFeeds && target.feeds && <fieldset className="horoshop-photo-feed-controls" disabled={publishBusy || setSelectionFeeds.isPending}>
+        feedControls={canManageFeeds && target.feeds && <fieldset className="horoshop-photo-feed-controls" disabled={publishBusy || feedBusy}>
           <legend>Фіди всього товару · {target.productTitle}</legend>
           <label><input type="checkbox" checked={target.feeds.google} onChange={(event) => setSelectionFeeds.mutate({
             id: selectionId, input: { productId: target.draft.productId, google: event.target.checked }
