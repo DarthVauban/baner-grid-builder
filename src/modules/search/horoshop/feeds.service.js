@@ -109,7 +109,7 @@ export class HoroshopFeedService {
       const credentials = decryptHoroshopCredentials(connection.encryptedCredentials);
       const client = this.clientFactory(connection.storeDomain);
       const token = await client.authenticate(credentials.login, credentials.password);
-      const remote = await this.readRemote(client, token, { includePhotos: Boolean(operation.photoSelectionId) });
+      const remote = await this.readRemote(client, token, { includePhotos: Boolean(operation.photoRequiresPublished) });
       const ready = [];
       let conflict = false;
       let unavailable = false;
@@ -126,7 +126,7 @@ export class HoroshopFeedService {
         } else if (item.status === 'writing' && sameFeedSnapshot(current.offers, item.target)) {
           await this.repository.setItem(item.id, 'succeeded', 'Результат підтверджено після повторної перевірки.', current.offers);
           await this.repository.cacheFeeds(connection, item);
-        } else if (operation.photoSelectionId && !current.hasPhotos) {
+        } else if (operation.photoRequiresPublished && !current.hasPhotos) {
           await this.repository.setItem(item.id, 'failed', 'Хорошоп не підтвердив наявність фото товару. Фіди не змінено.', current.offers);
         } else if (item.status === 'writing' && !sameFeedSnapshot(current.offers, item.before)) {
           // An interrupted batch may contain both written and unwritten variants.

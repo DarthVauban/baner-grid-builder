@@ -239,12 +239,12 @@ export class HoroshopFeedRepository {
   }
 
   async insertOperation(db, connection, actorId, action, items, {
-    status = 'draft', photoSelectionId = null, photoSelectionOwnerId = null
+    status = 'draft', photoSelectionId = null, photoSelectionOwnerId = null, photoRequiresPublished = Boolean(photoSelectionId)
   } = {}) {
     const created = await db.query(`INSERT INTO search_horoshop_feed_operations
-      (connection_id, generation, actor_user_id, action, status, photo_selection_id, photo_selection_owner_id)
-      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7) RETURNING id`,
-    [connection.id, connection.generation, actorId, JSON.stringify(action), status, photoSelectionId, photoSelectionOwnerId]);
+      (connection_id, generation, actor_user_id, action, status, photo_selection_id, photo_selection_owner_id, photo_requires_published)
+      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8) RETURNING id`,
+    [connection.id, connection.generation, actorId, JSON.stringify(action), status, photoSelectionId, photoSelectionOwnerId, photoRequiresPublished]);
     const id = created.rows[0].id;
     for (let offset = 0; offset < items.length; offset += 100) {
       const batch = items.slice(offset, offset + 100);
@@ -273,7 +273,7 @@ export class HoroshopFeedRepository {
     return {
       id: row.id, action: objectValue(row.action), status: row.status,
       errorMessage: row.error_message, actorUserId: row.actor_user_id,
-      ...(row.photo_selection_id ? { photoSelectionId: row.photo_selection_id } : {}),
+      ...(row.photo_selection_id ? { photoSelectionId: row.photo_selection_id, photoRequiresPublished: row.photo_requires_published } : {}),
       createdAt: row.created_at, startedAt: row.started_at, completedAt: row.completed_at,
       counts: countFeedItems(mapped), total: mapped.length, items: mapped
     };
@@ -311,7 +311,7 @@ export class HoroshopFeedRepository {
     }
     return result.rows.map((row) => ({
       id: row.id, action: objectValue(row.action), status: row.status,
-      ...(row.photo_selection_id ? { photoSelectionId: row.photo_selection_id } : {}),
+      ...(row.photo_selection_id ? { photoSelectionId: row.photo_selection_id, photoRequiresPublished: row.photo_requires_published } : {}),
       actorUserId: row.actor_user_id, createdAt: row.created_at, startedAt: row.started_at,
       completedAt: row.completed_at, total: byId.get(row.id)?.total || 0,
       confirmed: byId.get(row.id)?.confirmed || 0, problems: byId.get(row.id)?.problems || 0

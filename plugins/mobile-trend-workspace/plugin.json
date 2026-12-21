@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mobile-trend-workspace",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Підготовка фотографій товарів Хорошоп та керування відмітками рекламних фідів у Mobile Trend Workspace.",
   "author": { "name": "Mobile Trend" },
   "homepage": "https://mt-panel.sbs",
@@ -10,7 +10,7 @@
       "interface": {
         "displayName": "Mobile Trend Workspace",
         "shortDescription": "Інструменти Хорошоп",
-        "longDescription": "Обирайте вибірку товарів, запускайте паралельний пошук фото, переглядайте результати та відмічайте товари для фідів Google Merchant Center і Facebook після публікації фотографій.",
+        "longDescription": "Обирайте вибірку товарів, запускайте паралельний пошук фото, переглядайте результати та передавайте відмітки Google Merchant Center і Facebook окремо або разом з публікацією фотографій.",
         "developerName": "Mobile Trend",
         "category": "Productivity",
         "capabilities": ["Interactive"],

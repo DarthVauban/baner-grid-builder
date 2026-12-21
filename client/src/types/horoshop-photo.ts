@@ -82,6 +82,10 @@ export interface HoroshopPhotoFeedSelection {
 export type HoroshopPhotoFeedInput = { allWithPhotos: true }
   | { productId: string; google?: boolean; facebook?: boolean };
 
+export interface HoroshopPhotoFeedPublication {
+  feedOperationIds: string[];
+}
+
 export interface HoroshopPhotoSelection {
   id: string;
   name: string;

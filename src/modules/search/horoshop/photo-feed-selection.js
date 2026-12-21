@@ -79,21 +79,23 @@ export async function updatePhotoFeedSelections(db, selectionId, targets, input,
   }
 }
 
-// The feed queue and removal of published selection items commit together. A product
-// can only be queued once all its remaining selection targets were published.
-export async function queuePublishedPhotoFeeds(db, connection, selectionId, selectionOwnerId, targets) {
+// Photo publication queues only completed products. Direct feed publication uses
+// all marked products, with the requesting user recorded as the operation actor.
+export async function queuePhotoFeeds(db, connection, selectionId, selectionOwnerId, targets, {
+  requirePublished = true, actorId
+} = {}) {
   const groups = groupTargets(targets);
-  const completed = [...groups].filter(([, group]) => [...group.values()].every((target) => target.publish_status === 'published'))
+  const eligible = [...groups].filter(([, group]) => !requirePublished || [...group.values()].every((target) => target.publish_status === 'published'))
     .map(([id]) => id);
-  if (!completed.length) return [];
-  const completedParams = completed.map((_, index) => `$${index + 2}`).join(', ');
+  if (!eligible.length) return [];
+  const eligibleParams = eligible.map((_, index) => `$${index + 2}`).join(', ');
   const { rows } = await db.query(`SELECT * FROM search_horoshop_photo_feed_selections
-    WHERE selection_id = $1 AND product_id IN (${completedParams})`, [selectionId, ...completed]);
+    WHERE selection_id = $1 AND product_id IN (${eligibleParams})`, [selectionId, ...eligible]);
   if (!rows.length) return [];
   const repository = new HoroshopFeedRepository(db);
   const byAction = new Map();
   for (const row of rows) {
-    const key = `${row.marked_by || ''}:${row.google}:${row.facebook}`;
+    const key = `${actorId ?? row.marked_by ?? ''}:${row.google}:${row.facebook}`;
     const group = byAction.get(key) || [];
     group.push(row);
     byAction.set(key, group);
@@ -107,8 +109,8 @@ export async function queuePublishedPhotoFeeds(db, connection, selectionId, sele
       const products = await repository.productsByIds(connection, ids, db);
       if (products.length !== ids.length) throw new AppError(409, 'HOROSHOP_FEEDS_SELECTION_STALE', 'Деякі товари зникли з каталогу. Оновіть вибірку.');
       const items = feedOperationItems(products, action);
-      operations.push(await repository.insertOperation(db, connection, first.marked_by, action, items, {
-        status: 'queued', photoSelectionId: selectionId, photoSelectionOwnerId: selectionOwnerId
+      operations.push(await repository.insertOperation(db, connection, actorId ?? first.marked_by, action, items, {
+        status: 'queued', photoSelectionId: selectionId, photoSelectionOwnerId: selectionOwnerId, photoRequiresPublished: requirePublished
       }));
     }
   }

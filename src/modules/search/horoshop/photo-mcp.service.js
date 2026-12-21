@@ -157,7 +157,7 @@ export class HoroshopPhotoMcpService {
     return includeSearch ? this.search.decorate(result) : result;
   }
 
-  async setSelectionFeeds(userId, selectionId, input) {
+  async assertSelectionFeedAccess(userId, selectionId) {
     const connection = await this.photos.connection();
     const owner = await this.photos.assertSelection(selectionId, connection);
     if (owner.created_by !== userId) {
@@ -166,8 +166,17 @@ export class HoroshopPhotoMcpService {
     if (!await canManagePhotoFeeds(this.db, userId)) {
       throw new AppError(403, 'TOOL_ACCESS_DENIED', 'Немає доступу до інструмента товарних фідів Хорошоп.');
     }
+  }
+
+  async setSelectionFeeds(userId, selectionId, input) {
+    await this.assertSelectionFeedAccess(userId, selectionId);
     const selection = await this.photos.setSelectionFeeds(selectionId, input, userId);
     return { selectionId, products: selection.products.map(({ id, title, sku, feeds }) => ({ id, title, sku, feeds })) };
+  }
+
+  async publishSelectionFeeds(userId, selectionId) {
+    await this.assertSelectionFeedAccess(userId, selectionId);
+    return { selectionId, ...await this.photos.publishSelectionFeeds(selectionId, userId) };
   }
 
   async feedOperations(userId, selectionId) {

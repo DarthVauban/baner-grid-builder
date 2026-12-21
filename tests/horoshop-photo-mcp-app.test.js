@@ -69,6 +69,10 @@ test('workspace app opens an owned selection, displays live activity and thumbna
             if (args.input.allWithPhotos) feeds = { ...feeds, google: true, facebook: true };
             else { assert.equal(args.input.productId, firstId); feeds = { ...feeds, google: args.input.google ?? feeds.google }; }
             send(result({ selectionId: firstId, products: [{ id: firstId, feeds }] }));
+          } else if (name === 'horoshop_photo_publish_feeds') {
+            assert.equal(args.selectionId, firstId);
+            feeds = { ...feeds, google: false, facebook: false };
+            send(result({ selectionId: firstId, feedOperationIds: [runId] }));
           } else if (name === 'horoshop_photo_review_gallery') {
             send({ structuredContent: { count: 2 }, _meta: { gallery: { sourceKind: 'generated', reference: 'YWJj',
               images: [{ data: 'YWJj', width: 800, height: 800 }] } } });
@@ -89,6 +93,7 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     assert.ok(byId('workers').textContent.includes('rozetka.com.ua'));
     assert.equal(byId('prepared-label').textContent, '1 / 1');
     assert.equal(byId('mark-ready-feeds').disabled, true);
+    assert.equal(byId('publish-feeds').disabled, true);
     feeds = { ...feeds, eligible: true };
     await waitFor(() => !byId('refresh').disabled);
     byId('refresh').click();
@@ -100,6 +105,11 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     document.querySelector('.feed-choices input').click();
     await waitFor(() => calls.some((entry) => entry.params?.name === 'horoshop_photo_set_feeds' && entry.params.arguments.input.google === false));
     await waitFor(() => !byId('refresh').disabled);
+    assert.equal(byId('publish-feeds').disabled, false);
+    byId('publish-feeds').click();
+    await waitFor(() => document.querySelectorAll('.feed-choices input:checked').length === 0 && !byId('refresh').disabled);
+    assert.ok(calls.some((entry) => entry.params?.name === 'horoshop_photo_publish_feeds' && entry.params.arguments.selectionId === firstId));
+    assert.equal(byId('publish-feeds').disabled, true);
     assert.ok(byId('feed-history').textContent.includes('У черзі'));
     document.querySelector('.row-btn').click();
     await waitFor(() => document.querySelectorAll('.thumb').length === 2);
