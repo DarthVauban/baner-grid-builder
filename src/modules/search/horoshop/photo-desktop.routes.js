@@ -6,6 +6,7 @@ import { asyncHandler } from '../../../lib/async-handler.js';
 import { parseInput } from '../../../lib/validation.js';
 import { requirePhotoDesktopAuth } from '../../../middleware/photo-desktop-auth.js';
 import { horoshopPhotoDesktopService } from './photo-desktop.service.js';
+import { reviewPreviewsSchema } from './photo-review-previews.js';
 
 const router = Router();
 const idParams = z.object({ id: z.string().uuid() });
@@ -102,6 +103,12 @@ router.post('/jobs/:id/heartbeat', asyncHandler(async (req, res) => {
   const { id } = parseInput(idParams, req.params);
   const progress = parseInput(progressSchema, req.body);
   res.json({ data: await horoshopPhotoDesktopService.heartbeat(req.photoParserDevice, id, progress) });
+}));
+
+router.put('/jobs/:id/previews', asyncHandler(async (req, res) => {
+  const { id } = parseInput(idParams, req.params);
+  const input = parseInput(reviewPreviewsSchema, req.body);
+  res.json({ data: await horoshopPhotoDesktopService.saveReviewPreviews(req.photoParserDevice, id, input) });
 }));
 
 router.put('/jobs/:id/source', asyncHandler(async (req, res) => {

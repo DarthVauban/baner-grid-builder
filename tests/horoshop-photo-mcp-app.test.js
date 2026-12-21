@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync(new URL('../src/modules/search/horoshop/photo-mcp-app.html', import.meta.url), 'utf8');
+const firstId = '11111111-1111-4111-8111-111111111111';
+const secondId = '22222222-2222-4222-8222-222222222222';
+const searchId = '33333333-3333-4333-8333-333333333333';
+const runId = '44444444-4444-4444-8444-444444444444';
+
+function selection(id, paused = false) {
+  return {
+    id, name: 'Вибірка ' + id[0], targets: [{
+      productId: firstId, modificationId: secondId, runId, title: 'Hoco C143A White', sku: 'SKU-1',
+      status: 'ready_for_review', searchStatus: 'found', previewCount: 2, previewErrorCount: 0,
+      sourceUrl: 'https://rozetka.com.ua/ua/123/p123/', reviewPreviewUpdatedAt: '2026-12-21'
+    }],
+    search: {
+      id: searchId, status: paused ? 'paused' : 'searching', startedAt: '2026-12-21T08:00:00Z',
+      pausedAt: paused ? '2026-12-21T08:01:00Z' : null,
+      total: 1, foundCount: 1, notFoundCount: 0, preparedCount: 1, readyCount: 1,
+      receivedCount: 0, pendingCount: 0, waitingParserCount: 0, attentionCount: 0,
+      activeWorkers: 1, workerLimit: 10,
+      workers: [{ id: 1, status: 'searching', role: 'marketplace', currentTarget: { title: 'Hoco C143A White', sku: 'SKU-1' },
+        found: 1, checked: 1, activity: { domain: 'rozetka.com.ua', phase: 'verifying' } }]
+    }
+  };
+}
+
+async function waitFor(check) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail('UI did not reach the expected state');
+}
+
+test('workspace app opens an owned selection, displays live activity and thumbnails, and sends intentional start/pause actions', async () => {
+  const calls = [];
+  let paused = false;
+  const result = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data) }] });
+  const dom = new JSDOM(html, {
+    runScripts: 'dangerously',
+    beforeParse(window) {
+      window.postMessage = (message) => {
+        calls.push(message);
+        if (!message.id) return;
+        const send = (response) => window.dispatchEvent(new window.MessageEvent('message', {
+          source: window, data: { jsonrpc: '2.0', id: message.id, result: response }
+        }));
+        queueMicrotask(() => {
+          if (message.method === 'ui/initialize') { send({ hostCapabilities: {} }); return; }
+          if (['ui/message', 'ui/open-link', 'ui/update-model-context'].includes(message.method)) { send({}); return; }
+          const { name, arguments: args } = message.params;
+          if (name === 'horoshop_photo_list_selections') {
+            send(result({ selections: [{ id: firstId, name: 'Вибірка 1', itemCount: 1 }, { id: secondId, name: 'Вибірка 2', itemCount: 0 }],
+              nextOffset: null, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
+          } else if (name === 'horoshop_photo_workspace_snapshot') {
+            const current = args.selectionId === firstId ? selection(firstId, paused) : { id: secondId, targets: [], search: null };
+            send({ ...result({ id: current.id }), _meta: { selection: current } });
+          } else if (name === 'horoshop_photo_review_gallery') {
+            send({ structuredContent: { count: 2 }, _meta: { gallery: { sourceKind: 'generated', reference: 'YWJj',
+              images: [{ data: 'YWJj', width: 800, height: 800 }] } } });
+          } else if (name === 'horoshop_photo_pause_search') {
+            paused = true;
+            send(result(selection(firstId, true).search));
+          } else assert.fail('Unexpected tool: ' + name);
+        });
+      };
+    }
+  });
+  try {
+    const document = dom.window.document;
+    const byId = (id) => document.getElementById(id);
+    await waitFor(() => document.querySelector('.row-btn'));
+    assert.equal(byId('selection').value, firstId);
+    assert.ok(calls.some((entry) => entry.method === 'ui/update-model-context' && entry.params.content[0]?.text.includes(firstId)));
+    assert.ok(byId('workers').textContent.includes('rozetka.com.ua'));
+    assert.equal(byId('prepared-label').textContent, '1 / 1');
+    document.querySelector('.row-btn').click();
+    await waitFor(() => document.querySelectorAll('.thumb').length === 2);
+    assert.ok(byId('detail').textContent.includes('Оригінал'));
+    assert.ok(byId('detail').textContent.includes('Згенероване фото'));
+    byId('start').click();
+    await waitFor(() => calls.some((entry) => entry.method === 'ui/message'));
+    assert.ok(calls.find((entry) => entry.method === 'ui/message').params.content[0].text.includes(firstId));
+    await waitFor(() => !byId('pause').disabled);
+    byId('pause').click();
+    await waitFor(() => byId('elapsed').textContent.includes('Призупинено'));
+    assert.equal(byId('pause').disabled, true);
+    await waitFor(() => !byId('selection').disabled);
+    byId('selection').value = secondId;
+    byId('selection').dispatchEvent(new dom.window.Event('change'));
+    await waitFor(() => byId('message').textContent.includes('0 позицій') && !byId('refresh').disabled);
+    assert.equal(document.querySelectorAll('.thumb').length, 0);
+    assert.equal(byId('start').disabled, true);
+  } finally {
+    dom.window.close();
+  }
+});

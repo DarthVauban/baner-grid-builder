@@ -1,14 +1,17 @@
 import { Router, json } from 'express';
+import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { AppError } from '../../../lib/app-error.js';
 import { asyncHandler } from '../../../lib/async-handler.js';
 import { horoshopPhotoMcpService, photoSourceDomains } from './photo-mcp.service.js';
-import { photoMcpResourceMetadataUrl, photoMcpScope } from './photo-mcp-oauth.service.js';
+import { photoMcpIssuer, photoMcpResourceMetadataUrl, photoMcpScope } from './photo-mcp-oauth.service.js';
 import { maxImageBytes, referencePriority, referenceSources } from './photo-mcp-images.js';
 
 const router = Router();
+const workspaceAppUri = 'ui://mobile-trend-workspace/photos-v1';
+const workspaceAppHtml = readFileSync(new URL('./photo-mcp-app.html', import.meta.url), 'utf8');
 const selectionId = z.string().uuid();
 const searchId = z.string().uuid();
 const worker = z.number().int().min(1).max(10);
@@ -56,19 +59,20 @@ const searchInstructions = [
   'If Chrome Browser Use is unavailable, a tab is lost, Google displays a CAPTCHA or a technical failure interrupts the search, report the blocker to the coordinator and preserve or release the unfinished claim. Do not substitute a different search method or record a technical blocker as an exhaustively searched not-found result.',
   referenceInstructions,
   'Role 10 gets horoshop_photo_get_reference, inspects that image and edits it with ImageGen using that exact reference. Pure white #FFFFFF, product alone, remove packaging and promotional text. Preserve geometry, colour, ports, controls, accessories and factory markings. Never invent hidden details. Compare the result to the original and call horoshop_photo_submit_illustration. Use null for unsuitable references, never for unavailable tools. Pass image bytes programmatically, never print Base64.',
-  'Never duplicate a reservation. The coordinator monitors live preview status, redistributes released or expired work, starts replacement workers for rejected or unfinished sources when Chrome is available, and finishes only when the search and parser have reached terminal states or reports a concrete blocker. The human selects and sends photographs in Photo Parser.'
+  'Never duplicate a reservation. The coordinator monitors live preview status, redistributes released or expired work, starts replacement workers for rejected or unfinished sources when Chrome is available, and finishes only when the search and parser have reached terminal states or reports a concrete blocker. The human selects and sends photographs in Photo Parser.',
+  'The Mobile Trend Workspace app can list owned selections, report worker activity and pause the search. When claim or report returns paused or stale, stop claiming in this worker and tell the coordinator. Use horoshop_photo_report_search_progress with the current claim before starting a focused search, verifying an individual card, or illustrating. Report a concrete technical blocker before releasing the claim.'
 ].join(' ');
 
 function toolResult(data, isError = false) {
   return { content: [{ type: 'text', text: JSON.stringify(data) }], isError };
 }
 
-function runTool(action) {
+function runTool(action, format = toolResult) {
   return async (args) => {
     try {
       const result = await action(args);
       if (result.image) return { content: [{ type: 'image', mimeType: 'image/webp', data: result.image.toString('base64') }] };
-      return toolResult(result);
+      return format(result);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       return toolResult({ code: error.code, message: error.message }, true);
@@ -77,7 +81,49 @@ function runTool(action) {
 }
 
 export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
-  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.5.0' }, { instructions: searchInstructions });
+  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.6.0' }, { instructions: searchInstructions });
+  server.registerResource('mobile-trend-workspace-photos', workspaceAppUri, {
+    title: 'Mobile Trend Workspace · Фото товарів', mimeType: 'text/html;profile=mcp-app'
+  }, async () => ({
+    contents: [{
+      uri: workspaceAppUri, mimeType: 'text/html;profile=mcp-app', text: workspaceAppHtml,
+      _meta: {
+        ui: { csp: { connectDomains: [], resourceDomains: [] } },
+        'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'], preferredDisplayMode: 'fullscreen' }
+      }
+    }]
+  }));
+  server.registerTool('mobile_trend_workspace', {
+    title: 'Mobile Trend Workspace',
+    description: 'Open the interactive Horoshop photo workspace. Choose an owned selection, follow the agents, or preview photos in the Codex app.',
+    inputSchema: { selectionId: selectionId.optional() },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    _meta: {
+      ui: { resourceUri: workspaceAppUri },
+      'openai/ui': { entrypoints: [{ type: 'global' }, { type: 'thread' }] }
+    }
+  }, runTool(async ({ selectionId: id }) => {
+    if (id) await service.selection(userId, id, { includeSearch: false });
+    return { selectionId: id ?? null, workspaceUrl: new URL('/tools/horoshop-photo-parser', photoMcpIssuer).href };
+  }, (data) => ({ ...toolResult(data), structuredContent: data })));
+  server.registerTool('horoshop_photo_list_selections', {
+    title: 'Вибірки фото товарів',
+    description: 'List owned selections in the connected Horoshop catalog. Follow nextOffset. If there is one selection use it; if several exist, use the user-selected one.',
+    inputSchema: { offset: z.number().int().nonnegative().optional() },
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, runTool(async ({ offset = 0 }) => ({
+    ...await service.listSelections(userId, offset), workspaceUrl: new URL('/tools/horoshop-photo-parser', photoMcpIssuer).href
+  })));
+  server.registerTool('horoshop_photo_workspace_snapshot', {
+    title: 'Стан вибірки',
+    description: 'Read the complete owned selection and live progress for display in the interactive workspace.',
+    inputSchema: { selectionId },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    _meta: { ui: { visibility: ['app'] } }
+  }, runTool(({ selectionId: id }) => service.selection(userId, id), (data) => ({
+    ...toolResult({ id: data.id, name: data.name, total: data.targets.length }),
+    _meta: { selection: data }
+  })));
   server.registerTool('horoshop_photo_selection', {
     description: `Read targets, sourceDomains in search priority order, overall search-session progress and live parser status for one owned Horoshop selection. ready_for_review means the desktop reported usable local previews. Follow nextOffset for larger selections. ${sourcePriority}`,
     inputSchema: { selectionId, offset: z.number().int().nonnegative().optional() },
@@ -100,6 +146,33 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
     inputSchema: { selectionId, workerLimit: worker },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
   }, runTool(({ selectionId: id, workerLimit }) => service.search.start(userId, id, workerLimit)));
+  server.registerTool('horoshop_photo_pause_search', {
+    title: 'Призупинити пошук',
+    description: 'Pause an owned search. Release unfinished browser claims; in-flight submissions may complete. Prevent new claims until the coordinator resumes with start_search. Existing desktop previews are preserved.',
+    inputSchema: { selectionId, searchId },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id, searchId: session }) => service.search.pause(userId, id, session)));
+  server.registerTool('horoshop_photo_report_search_progress', {
+    description: 'Worker: report activity for the current claim when entering a store, verifying a card, illustrating, or hitting a technical blocker. This updates progress without submitting a source.',
+    inputSchema: {
+      selectionId, searchId, worker, claimId: z.string().uuid(),
+      phase: z.enum(['searching', 'verifying', 'illustrating', 'blocked']),
+      domain: z.string().trim().max(120).regex(/^[a-z0-9.-]*$/iu).optional(),
+      message: z.string().trim().max(240).optional()
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id, searchId: session, worker: slot, claimId, ...activity }) =>
+    service.search.report(userId, id, session, slot, claimId, activity)));
+  server.registerTool('horoshop_photo_review_gallery', {
+    title: 'Прев’ю фото товару',
+    description: 'Return the temporary thumbnail gallery for one owned desktop run, or original and generated illustration previews. The image bytes are for the interactive app only.',
+    inputSchema: { selectionId, runId: z.string().uuid() },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    _meta: { ui: { visibility: ['app'] } }
+  }, runTool(({ selectionId: id, runId }) => service.reviewGallery(userId, id, runId), ({ target, gallery, updatedAt }) => {
+    const data = { target, updatedAt, count: gallery?.images?.length ?? 0, sourceKind: gallery?.sourceKind ?? null };
+    return { ...toolResult(data), structuredContent: data, _meta: { gallery } };
+  }));
   server.registerTool('horoshop_photo_claim_search_target', {
     description: `Claim or renew one target and reuse your own Chrome tab. ${dispatchRules} ${browserMethod} ${matchRules} ${storeWorkflow} ${sourcePriority} ${referenceInstructions} Worker 10 calls horoshop_photo_get_reference and edits with ImageGen. Submit before claiming another. Idle applies only to your worker.`,
     inputSchema: { selectionId, searchId, worker },

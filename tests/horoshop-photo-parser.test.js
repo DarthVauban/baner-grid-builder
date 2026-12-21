@@ -188,11 +188,29 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.ok(instructions.includes(order));
     const list = await rpc('tools/list', {}).expect(200);
     assert.deepEqual(list.body.result.tools.map((tool) => tool.name), [
+      'mobile_trend_workspace', 'horoshop_photo_list_selections', 'horoshop_photo_workspace_snapshot',
       'horoshop_photo_selection', 'horoshop_photo_submit_sources', 'horoshop_photo_start_search',
+      'horoshop_photo_pause_search', 'horoshop_photo_report_search_progress', 'horoshop_photo_review_gallery',
       'horoshop_photo_claim_search_target', 'horoshop_photo_submit_search_result',
       'horoshop_photo_submit_manufacturer', 'horoshop_photo_get_reference', 'horoshop_photo_submit_illustration',
       'horoshop_photo_release_search_worker', 'horoshop_photo_finish_search'
     ]);
+    const appTool = list.body.result.tools.find((tool) => tool.name === 'mobile_trend_workspace');
+    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v1');
+    assert.deepEqual(appTool._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
+    const resources = await rpc('resources/list', {}).expect(200);
+    assert.equal(resources.body.result.resources[0].uri, appTool._meta.ui.resourceUri);
+    const appResource = await rpc('resources/read', { uri: appTool._meta.ui.resourceUri }).expect(200);
+    assert.equal(appResource.body.result.contents[0].mimeType, 'text/html;profile=mcp-app');
+    assert.ok(appResource.body.result.contents[0].text.includes('Mobile Trend Workspace'));
+    const selectionList = await call('horoshop_photo_list_selections', {});
+    assert.ok(selectionList.data.selections.some((row) => row.id === selection.id && row.itemCount === 1));
+    assert.deepEqual((await horoshopPhotoMcpService.listSelections(randomUUID())).selections, []);
+    const opened = await rpc('tools/call', { name: 'mobile_trend_workspace', arguments: { selectionId: selection.id } }).expect(200);
+    assert.equal(opened.body.result.structuredContent.selectionId, selection.id);
+    const snapshot = await rpc('tools/call', { name: 'horoshop_photo_workspace_snapshot', arguments: { selectionId: selection.id } }).expect(200);
+    assert.equal(snapshot.body.result._meta.selection.targets[0].modificationId, ids.black);
+    assert.equal(JSON.parse(snapshot.body.result.content[0].text).total, 1);
     const claimTool = list.body.result.tools.find((tool) => tool.name === 'horoshop_photo_claim_search_target');
     assert.match(claimTool.description, /Google through Codex Browser Use in Chrome/u);
     assert.match(claimTool.description, /reuse your own Chrome tab/u);
@@ -240,8 +258,35 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.equal(review.previewCount, 2);
     assert.equal(review.previewErrorCount, 1);
     assert.equal((await photoService.selection(selection.id)).products[0].modifications[0].draft.assets.length, 0);
+    const thumb = await sharp({ create: { width: 240, height: 180, channels: 3, background: 'red' } }).webp().toBuffer();
+    const previewInput = {
+      sourceKind: 'store', sourceUrl: job.codexSource.sourceUrl, total: 3,
+      images: [{ data: thumb.toString('base64'), width: 800, height: 600 }, { data: thumb.toString('base64'), width: 800, height: 600 }]
+    };
+    const previewEndpoint = `/api/desktop/photo-parser/jobs/${id}/previews`;
+    const putPreviews = (input) => request(app).put(previewEndpoint)
+      .set('Authorization', `Bearer ${claimed.accessToken}`).send(input);
+    await putPreviews({ ...previewInput, sourceUrl: 'https://comfy.ua/other.html' }).expect(409);
+    await putPreviews({ ...previewInput, images: [{ data: 'YWJj', width: 800, height: 600 }] }).expect(422);
+    await putPreviews(previewInput).expect(200);
+    assert.ok((await read()).data.targets[0].reviewPreviewUpdatedAt);
+    const galleryTool = () => rpc('tools/call', { name: 'horoshop_photo_review_gallery', arguments: { selectionId: selection.id, runId: id } }).expect(200);
+    const gallery = (await galleryTool()).body.result;
+    assert.equal(gallery.structuredContent.count, 2);
+    assert.equal(gallery._meta.gallery.images.length, 2);
+    assert.equal((await sharp(Buffer.from(gallery._meta.gallery.images[0].data, 'base64')).metadata()).width, 240);
+    assert.equal(JSON.parse(gallery.content[0].text).images, undefined);
+    await assert.rejects(() => horoshopPhotoMcpService.reviewGallery(randomUUID(), selection.id, id), { status: 404 });
+    assert.equal((await call('horoshop_photo_review_gallery', { selectionId: selection.id, runId: randomUUID() })).error, true);
+    await desktopService.saveSource(device, id, { sourceUrl: 'https://comfy.ua/other-black.html' });
+    assert.equal((await read()).data.targets[0].status, 'parsing');
+    assert.equal((await galleryTool()).body.result.structuredContent.count, 0);
+    await desktopService.saveSource(device, id, { sourceUrl: previewInput.sourceUrl });
+    await putPreviews(previewInput).expect(200);
 
     await desktopService.failJob(device, id, { message: 'Wrong colour' });
+    assert.equal((await galleryTool()).body.result.structuredContent.count, 0);
+    assert.equal((await pool.query('SELECT run_id FROM search_horoshop_photo_review_previews WHERE run_id = $1', [id])).rowCount, 0);
     assert.equal((await read()).data.targets[0].status, 'needs_attention');
     assert.deepEqual((await submit('https://comfy.ua/phone-black.html')).data.updated, []);
     await submit('https://allo.ua/ua/phones/other-black.html');
@@ -652,6 +697,11 @@ test('MCP routes an unsuitable store result through extended search and the illu
     const target = (await call('selection')).targets[0];
     assert.equal(target.sourceKind, 'generated');
     assert.equal(target.status, 'queued');
+    const generatedGallery = await horoshopPhotoMcpService.reviewGallery(ids.admin, selectionId, target.runId);
+    assert.equal(generatedGallery.gallery.sourceKind, 'generated');
+    assert.equal(generatedGallery.gallery.images.length, 1);
+    assert.ok(generatedGallery.gallery.reference);
+    assert.ok((await sharp(Buffer.from(generatedGallery.gallery.images[0].data, 'base64')).metadata()).width <= 320);
     const pairing = await desktopService.createPairing(ids.admin);
     const paired = await desktopService.claimPairing({ code: pairing.manualCode, deviceName: 'Illustration test' });
     device = await desktopService.authenticate(paired.accessToken);
@@ -758,7 +808,22 @@ test('eight MCP search workers share a durable queue, submit immediately, and re
 
     const claim = (worker) => call('claim_search_target', { searchId, worker });
     const workers = Array.from({ length: 8 }, (_, index) => index + 1);
+    const initialClaim = await claim(1);
+    const activity = { searchId, worker: 1, claimId: initialClaim.claimId, phase: 'verifying', domain: 'rozetka.com.ua', message: 'Checking product page' };
+    assert.deepEqual(await call('report_search_progress', activity), { accepted: true });
+    assert.equal((await call('selection', {})).search.workers[0].activity.domain, 'rozetka.com.ua');
+    const paused = await call('pause_search', { searchId });
+    assert.equal(paused.status, 'paused');
+    assert.equal(paused.pendingCount, 10);
+    assert.equal(paused.activeWorkers, 0);
+    assert.equal((await claim(1)).status, 'paused');
+    assert.deepEqual(await call('report_search_progress', activity), { accepted: false, status: 'paused' });
+    assert.equal((await call('finish_search', { searchId })).status, 'paused');
+    assert.equal((await call('start_search', { workerLimit: 8 })).id, searchId);
+    assert.equal((await call('selection', {})).search.pausedAt, null);
+    assert.deepEqual(await call('report_search_progress', activity), { accepted: false, status: 'stale' });
     const claims = await Promise.all(workers.map(claim));
+    assert.notEqual(claims[0].claimId, initialClaim.claimId);
     assert.equal(new Set(claims.map((item) => item.target.modificationId)).size, 8);
     assert.equal((await claim(1)).claimId, claims[0].claimId);
     const live = await call('selection', {});

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "mobile-trend-workspace": {
+      "type": "streamable-http",
+      "url": "https://mt-panel.sbs/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://mt-panel.sbs/mcp/oauth/authorize",
+            "tokenUrl": "https://mt-panel.sbs/mcp/oauth/token",
+            "registrationUrl": "https://mt-panel.sbs/mcp/oauth/register",
+            "authorizationServerBase": "https://mt-panel.sbs",
+            "resource": "https://mt-panel.sbs/mcp",
+            "client": { "mode": "dcr" },
+            "baseScopes": ["horoshop:photos"],
+            "defaultScopes": [],
+            "oidcEnabled": false
+          }
+        }
+      }
+    }
+  }
+}
