@@ -247,12 +247,23 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     await submit('https://allo.ua/ua/phones/other-black.html');
     job = await desktopService.claimJob(device, id);
     assert.equal(job.codexSource.sourceUrl, 'https://allo.ua/ua/phones/other-black.html');
+    const source = { sourceUrl: job.codexSource.sourceUrl, adapterId: 'allo' };
+    await desktopService.saveSource(device, id, source);
+    const discarded = await sharp({ create: { width: 800, height: 800, channels: 3, background: 'red' } }).webp().toBuffer();
+    await desktopService.uploadAsset(device, id, { buffer: discarded, sourceUrl: 'https://allo.ua/red.webp', sortOrder: 1 });
+    // The first transfer stopped before completion. Retry with only the first image checked.
+    await desktopService.claimJob(device, id);
+    await desktopService.saveSource(device, id, source);
     const buffer = await sharp({ create: { width: 800, height: 800, channels: 3, background: '#ab34ee' } }).webp().toBuffer();
     await desktopService.uploadAsset(device, id, { buffer, sourceUrl: 'https://allo.ua/black.webp', sortOrder: 0, originalName: 'black.webp' });
-    await desktopService.completeJob(device, id, { sourceUrl: job.codexSource.sourceUrl, foundCount: 1 });
+    const completed = await desktopService.completeJob(device, id, { ...source, foundCount: 2 });
+    assert.deepEqual(completed, { status: 'success', foundCount: 2, savedCount: 1, errors: [] });
+    const finalized = await pool.query('SELECT adapter_id, codex_source FROM search_horoshop_photo_runs WHERE id = $1', [id]);
+    assert.equal(finalized.rows[0].adapter_id, 'allo');
+    assert.equal(finalized.rows[0].codex_source.sourceUrl, source.sourceUrl);
     assert.equal((await read()).data.targets[0].status, 'transferred');
     const draft = (await photoService.selection(selection.id)).products[0].modifications[0].draft;
-    assert.equal(draft.assets.length, 1);
+    assert.deepEqual(draft.assets.map((asset) => asset.sourceUrl), ['https://allo.ua/black.webp']);
     assert.equal(draft.publishStatus, 'draft');
   } finally {
     if (device) await desktopService.revokeDevice(device.userId, device.id);
@@ -1779,6 +1790,9 @@ test('desktop accepts local files without a URL and keeps the selection in a man
     const url = `/api/desktop/photo-parser/jobs/${job.id}`;
     const auth = (call) => call.set('Authorization', `Bearer ${accessToken}`);
     const mode = { adapterId: 'local-files' };
+    await pool.query('UPDATE search_horoshop_photo_runs SET codex_source = $2::jsonb WHERE id = $1', [
+      job.id, JSON.stringify({ sourceUrl: 'https://comfy.ua/phone-blue.html' })
+    ]);
     const source = (input) => auth(request(app).put(`${url}/source`)).send(input);
     const upload = (buffer, sortOrder) => auth(request(app).post(`${url}/assets`))
       .query({ ...mode, sortOrder }).type('image/webp').send(buffer);
@@ -1793,6 +1807,8 @@ test('desktop accepts local files without a URL and keeps the selection in a man
     await upload(blue, 0).expect(201);
     await upload(await image('red'), 1).expect(201);
     await auth(request(app).post(`${url}/complete`)).send({ ...mode, foundCount: 2 }).expect(200);
+    const finalized = await pool.query('SELECT codex_source FROM search_horoshop_photo_runs WHERE id = $1', [job.id]);
+    assert.equal(finalized.rows[0].codex_source, null);
     const draft = (await photoService.selection(selection.id)).products[0].modifications[0].draft;
     assert.equal(draft.sourceKind, 'local-files');
     assert.equal(draft.sourceUrl, '');
@@ -1848,6 +1864,9 @@ test('desktop batch with two modifications advances from 50 to 100 percent witho
       foundCount: 1,
       errors: []
     });
+    const batch = await pool.query('SELECT status, completed_at FROM search_horoshop_photo_batches WHERE id = $1', [job.batchId]);
+    assert.equal(batch.rows[0].status, index === 0 ? 'queued' : 'completed');
+    assert.equal(Boolean(batch.rows[0].completed_at), index === 1);
     const progress = await photoService.loadBatch(job.batchId);
     if (index === 0) {
       assert.equal(progress.status, 'queued');

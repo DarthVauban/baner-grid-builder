@@ -647,10 +647,9 @@ export class HoroshopPhotoDesktopService {
     try {
       await client.query('BEGIN');
       const run = await this.assertLeasedJob(device, runId, client, { forUpdate: true });
-      // A new manual selection replaces only unfinished uploads, never the current draft.
-      if (adapterId === 'local-files' || run.adapter_id === 'local-files') {
-        discarded = await this.deleteUploadAssets(runId, client);
-      }
+      // Each submission re-uploads the current selection. Drop staging from a failed
+      // attempt so photos deselected before retrying cannot enter the draft.
+      discarded = await this.deleteUploadAssets(runId, client);
       await client.query(`
         UPDATE search_horoshop_photo_runs SET source_url = $2, adapter_id = $3 WHERE id = $1
       `, [runId, sourceUrl, adapterId]);
@@ -917,7 +916,7 @@ export class HoroshopPhotoDesktopService {
         await client.query('DELETE FROM search_horoshop_photo_run_uploads WHERE run_id = $1', [runId]);
         const finalized = await client.query(`
           UPDATE search_horoshop_photo_runs
-          SET status = $2, source_url = $3, adapter_id = $4, found_count = $5,
+          SET status = $2, source_url = $3, adapter_id = $4::varchar, found_count = $5,
               codex_source = CASE WHEN $4 = 'local-files' THEN NULL ELSE codex_source END,
               saved_count = $6, skipped_count = $7, error_message = $8,
               error_details = $9::jsonb, progress = '{"phase":"complete","percentage":100}'::jsonb,
