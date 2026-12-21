@@ -82,6 +82,10 @@
     .thumb img { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; background: #fff; border-radius: 7px; }
     .thumb span { display: block; padding: 5px 3px 1px; font-size: 12px; font-weight: 600; }
     .empty { border: 1px dashed var(--line); border-radius: 9px; padding: 20px; color: var(--muted); text-align: center; margin-top: 12px; }
+    .feed-choices { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 105px; }
+    .feed-choices label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; }
+    .feed-choices input { accent-color: var(--accent); margin: 0; }
+    .feed-operation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding: 8px 0; }
     dialog { max-width: min(90vw, 740px); max-height: 85vh; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); padding: 14px; }
     dialog::backdrop { background: #0008; }
     dialog img { display: block; width: min(320px, 70vw); max-height: 55vh; object-fit: contain; background: #fff; margin: 12px auto; }
@@ -117,8 +121,14 @@
       <button class="btn" id="refresh" disabled>Оновити</button>
       <button class="btn primary" id="start" disabled>Запустити пошук</button>
       <button class="btn danger" id="pause" disabled>Зупинити пошук</button>
+      <button class="btn" id="mark-ready-feeds" hidden disabled>Google + Facebook для всіх із фото</button>
     </div>
     <p class="message" id="message" role="status" aria-live="polite">Підключаємося до робочого простору…</p>
+  </section>
+  <section class="section" id="feed-history-panel" aria-label="Активація рекламних фідів" hidden>
+    <div class="section-heading"><h2>Рекламні фіди після фото</h2><button class="btn" id="open-feeds">Товарні фіди ↗</button></div>
+    <p class="muted">Відмітки застосовуються до всього товару після публікації фото вибраних модифікацій у Хорошоп.</p>
+    <div id="feed-history"></div>
   </section>
   <section class="section" aria-label="Прогрес обробки" id="status-panel">
     <div class="section-heading"><h2>Прогрес обробки</h2><span id="elapsed" class="muted">—</span></div>
@@ -138,7 +148,7 @@
           <option value="transferred">Передані</option>
         </select>
       </div>
-      <div class="table-scroll"><table><thead><tr><th>Назва й артикул</th><th>Статус</th><th>Фото</th></tr></thead><tbody id="products"></tbody></table></div>
+      <div class="table-scroll"><table><thead><tr><th>Назва й артикул</th><th>Статус</th><th>Фото</th><th id="feed-column" hidden>Фіди товару</th></tr></thead><tbody id="products"></tbody></table></div>
       <p class="empty" id="no-products">Оберіть вибірку товарів.</p>
     </section>
     <section class="section" aria-label="Перегляд товару" id="detail">
@@ -157,6 +167,8 @@
     const state = { selections: [], selectionId: null, requestedId: null, selection: null,
       selectedKey: null, gallery: null, galleryKey: null, workspaceUrl: '', initialized: false,
       refreshing: false, pendingRefresh: false, pendingList: false, lastListAt: 0, action: false, error: '', note: '', revision: 0 };
+    state.feedAccess = false;
+    state.feedOperations = [];
     const pending = new Map();
     let sequence = 0;
     const labels = {
@@ -225,6 +237,14 @@
       elements.start.disabled = !enabled || !state.selection.targets.length;
       elements.start.textContent = search && search.status !== 'completed' ? 'Продовжити пошук' : 'Запустити пошук';
       elements.pause.disabled = !enabled || !search || ['completed', 'paused', 'ready_to_finish'].includes(search.status);
+      const feedEnabled = state.selection?.canManageFeeds === true;
+      const readyParents = new Set((state.selection?.targets || []).filter((target) => target.feeds?.eligible
+        && (!target.feeds.google || !target.feeds.facebook)).map((target) => target.productId));
+      byId('mark-ready-feeds').hidden = !feedEnabled;
+      byId('mark-ready-feeds').disabled = !enabled || readyParents.size === 0;
+      byId('mark-ready-feeds').textContent = 'Google + Facebook для всіх із фото (' + readyParents.size + ')';
+      byId('feed-column').hidden = !feedEnabled;
+      for (const input of elements.products.querySelectorAll('.feed-choices input')) input.disabled = !enabled;
       byId('open-workspace').disabled = !safeUrl(state.workspaceUrl);
       if (state.error) setMessage(state.error, true);
       else if (state.note) setMessage(state.note);
@@ -313,12 +333,67 @@
         status.append(make('span', targetLabel(target), 'badge' + (isAttention(target) ? ' problem' : target.status === 'ready_for_review' ? ' ready' : '')));
         const photo = make('td', (target.previewCount || target.transferredCount || 0) + (target.sourceKind === 'generated' ? ' · ШІ' : ''));
         row.append(name, status, photo);
+        if (state.selection?.canManageFeeds === true && target.feeds) {
+          const cell = make('td');
+          const choices = make('div', null, 'feed-choices');
+          choices.title = 'Увесь товар: ' + target.productTitle;
+          for (const [channel, labelText] of [['google', 'Google'], ['facebook', 'Facebook']]) {
+            const label = make('label');
+            const checkbox = make('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = target.feeds[channel] === true;
+            checkbox.disabled = state.action;
+            checkbox.setAttribute('aria-label', labelText + ' — ' + target.title);
+            checkbox.addEventListener('change', () => void changeFeeds({ productId: target.productId, [channel]: checkbox.checked }));
+            label.append(checkbox, make('span', labelText));
+            choices.append(label);
+          }
+          cell.append(choices);
+          row.append(cell);
+        }
         elements.products.append(row);
       }
       scroll.scrollTop = scrollTop;
       byId('total').textContent = '(' + visible.length + ' / ' + targets.length + ')';
       byId('no-products').hidden = visible.length > 0;
       byId('no-products').textContent = targets.length ? 'За цим фільтром немає товарів.' : 'Оберіть вибірку товарів.';
+    }
+    async function changeFeeds(input) {
+      if (!state.selectionId || !state.selection?.canManageFeeds || state.action) return;
+      const id = state.selectionId;
+      state.action = true;
+      state.error = '';
+      state.note = '';
+      renderControls();
+      try {
+        const data = readResult(await tool('horoshop_photo_set_feeds', { selectionId: id, input }));
+        if (state.selectionId === id) {
+          const updated = new Map((data.products || []).map((product) => [product.id, product.feeds]));
+          for (const target of state.selection.targets) if (updated.has(target.productId)) target.feeds = updated.get(target.productId);
+          state.note = 'Відмітки рекламних фідів збережено.';
+        }
+      } catch (error) { state.error = authMessage(error); }
+      finally { state.action = false; renderRows(); renderControls(); void refresh(); }
+    }
+    function renderFeedHistory(error = '') {
+      byId('feed-history-panel').hidden = !state.feedAccess;
+      const container = byId('feed-history');
+      container.replaceChildren();
+      if (!state.feedAccess) return;
+      if (error) { container.append(make('p', error, 'muted')); return; }
+      const operationLabels = { queued: 'У черзі', running: 'Активація', completed: 'Підтверджено', partial: 'Частково', failed: 'Помилка', conflict: 'Потребує перевірки' };
+      for (const operation of state.feedOperations) {
+        const channels = [operation.action?.google === 'enable' ? 'Google' : '', operation.action?.facebook === 'enable' ? 'Facebook' : ''].filter(Boolean).join(' + ');
+        const line = make('div', null, 'feed-operation');
+        line.append(make('strong', channels), make('span', (operation.confirmed || 0) + ' / ' + operation.total + ' · ' + (operationLabels[operation.status] || operation.status)));
+        container.append(line);
+      }
+      if (!state.feedOperations.length) container.append(make('p', 'Активацій після фото ще немає.', 'muted'));
+    }
+    async function refreshFeedHistory() {
+      if (!state.feedAccess) { renderFeedHistory(); return; }
+      try { state.feedOperations = readResult(await tool('horoshop_photo_feed_operations')).operations || []; renderFeedHistory(); }
+      catch (error) { renderFeedHistory(authMessage(error)); }
     }
     async function openLink(value) {
       const url = safeUrl(value);
@@ -429,6 +504,7 @@
       let offset = 0;
       do {
         const result = readResult(await tool('horoshop_photo_list_selections', { offset }));
+        state.feedAccess = result.canManageFeeds === true;
         state.workspaceUrl = result.workspaceUrl || state.workspaceUrl;
         selections.push(...(result.selections || []));
         offset = result.nextOffset ?? null;
@@ -453,18 +529,20 @@
       try {
         if (reloadList || Date.now() - state.lastListAt >= 30_000) await loadSelections();
         const revision = state.revision;
-        if (!state.selectionId) return;
+        if (!state.selectionId) { await refreshFeedHistory(); return; }
         const result = await tool('horoshop_photo_workspace_snapshot', { selectionId: state.selectionId });
         readResult(result);
         if (revision !== state.revision) return;
         if (!result._meta?.selection) throw new Error('Робочий простір не повернув стан вибірки.');
         state.selection = result._meta.selection;
+        state.feedAccess = state.selection.canManageFeeds === true;
         state.error = '';
         if (!selectedTarget() && state.selectedKey) { state.selectedKey = null; state.galleryKey = null; state.gallery = null; }
         renderProgress(); renderRows(); renderControls();
         const target = selectedTarget();
         if (target) void loadGallery(target);
         else setDetail(null);
+        await refreshFeedHistory();
       } catch (error) {
         state.error = authMessage(error);
       } finally {
@@ -487,6 +565,10 @@
       else void initialize();
     });
     elements.filter.addEventListener('change', renderRows);
+    byId('mark-ready-feeds').addEventListener('click', () => void changeFeeds({ allWithPhotos: true }));
+    byId('open-feeds').addEventListener('click', () => {
+      if (safeUrl(state.workspaceUrl)) void openLink(new URL('/tools/horoshop-feeds', state.workspaceUrl).href);
+    });
     elements.start.addEventListener('click', async () => {
       const id = state.selectionId;
       if (!id || state.action) return;

@@ -8,6 +8,7 @@ import { asyncHandler } from '../../../lib/async-handler.js';
 import { horoshopPhotoMcpService, photoSourceDomains } from './photo-mcp.service.js';
 import { photoMcpIssuer, photoMcpResourceMetadataUrl, photoMcpScope } from './photo-mcp-oauth.service.js';
 import { maxImageBytes, referencePriority, referenceSources } from './photo-mcp-images.js';
+import { photoFeedSelectionInput } from './photo-feed-selection.js';
 
 const router = Router();
 const workspaceAppUri = 'ui://mobile-trend-workspace/photos-v1';
@@ -136,6 +137,18 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
       nextOffset: end < selection.targets.length ? end : null, sourceDomains: photoSourceDomains
     };
   }));
+  server.registerTool('horoshop_photo_set_feeds', {
+    title: 'Відмітити рекламні фіди',
+    description: 'Set Google Merchant and Facebook feed preferences for a parent product in an owned photo selection. Use input {productId, google?, facebook?} to change specified preferences, or {allWithPhotos:true} to mark both channels only for parents whose selected photo targets all have actual selected photos in Workspace. Desktop previews alone do not qualify. This schedules feed activation only after successful photo publication in Horoshop. Only use on explicit user request; false removes the pending preference, it does not disable an existing feed. Requires access to product feeds.',
+    inputSchema: { selectionId, input: photoFeedSelectionInput },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id, input }) => service.setSelectionFeeds(userId, id, input)));
+  server.registerTool('horoshop_photo_feed_operations', {
+    title: 'Статус рекламних фідів після фото',
+    description: 'Read the recent feed activation operations resulting from the user’s marked photo selections. Optionally filter by selectionId, including a completed and removed photo selection. Requires access to product feeds.',
+    inputSchema: { selectionId: selectionId.optional() },
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, runTool(({ selectionId: id }) => service.feedOperations(userId, id)));
   server.registerTool('horoshop_photo_submit_sources', {
     description: `Queue live-verified final HTTPS product page URLs for exact targets. ${browserMethod} ${sourcePriority} Confirm the rendered individual card and final URL after redirects. Reject category/search/list URLs, stale snapshots and inaccessible cards. Use null with a reason after the permitted store search failed. For failed or rejected jobs use a different product page. This action prepares previews locally for manual review.`,
     inputSchema: { selectionId, sources: z.array(source).min(1).max(25) },

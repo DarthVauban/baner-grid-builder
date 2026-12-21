@@ -10,6 +10,8 @@ import { checkPhotoMcpProductPage, isPhotoMcpProductPage } from './photo-mcp-pro
 import { downloadReference } from './photo-mcp-images.js';
 import { photoSearchQuery } from './photo-search-query.js';
 import { illustrationReviewPreviews } from './photo-review-previews.js';
+import { canManagePhotoFeeds } from './photo-feed-selection.js';
+import { HoroshopFeedRepository } from './feeds.repository.js';
 
 export const photoSourceDomains = ['rozetka.com.ua', 'allo.ua', 'comfy.ua', 'foxtrot.com.ua', 'prom.ua'];
 
@@ -117,7 +119,7 @@ export class HoroshopPhotoMcpService {
       if (!byTarget.has(row.target_key)) byTarget.set(row.target_key, row);
     }
     const targets = selection.products.flatMap((product) => {
-      const details = { productId: product.id, productTitle: product.title, productSku: product.sku };
+      const details = { productId: product.id, productTitle: product.title, productSku: product.sku, feeds: product.feeds };
       return product.commonDraft
         ? [{ ...details, modificationId: null, title: product.title, sku: product.sku }]
         : product.modifications.map((variant) => ({
@@ -150,8 +152,32 @@ export class HoroshopPhotoMcpService {
         transferredCount: Number(run?.saved_count || 0)
       };
     });
-    const result = { id: selection.id, name: selection.name, targets };
+    const result = { id: selection.id, name: selection.name, targets,
+      ...(includeSearch ? { canManageFeeds: await canManagePhotoFeeds(this.db, userId) } : {}) };
     return includeSearch ? this.search.decorate(result) : result;
+  }
+
+  async setSelectionFeeds(userId, selectionId, input) {
+    const connection = await this.photos.connection();
+    const owner = await this.photos.assertSelection(selectionId, connection);
+    if (owner.created_by !== userId) {
+      throw new AppError(404, 'HOROSHOP_PHOTO_SELECTION_NOT_FOUND', 'Вибірку товарів не знайдено.');
+    }
+    if (!await canManagePhotoFeeds(this.db, userId)) {
+      throw new AppError(403, 'TOOL_ACCESS_DENIED', 'Немає доступу до інструмента товарних фідів Хорошоп.');
+    }
+    const selection = await this.photos.setSelectionFeeds(selectionId, input, userId);
+    return { selectionId, products: selection.products.map(({ id, title, sku, feeds }) => ({ id, title, sku, feeds })) };
+  }
+
+  async feedOperations(userId, selectionId) {
+    if (!await canManagePhotoFeeds(this.db, userId)) {
+      throw new AppError(403, 'TOOL_ACCESS_DENIED', 'Немає доступу до інструмента товарних фідів Хорошоп.');
+    }
+    const connection = await this.photos.connection();
+    return { operations: await new HoroshopFeedRepository(this.db).history(connection, {
+      photoActorId: userId, photoSelectionId: selectionId
+    }) };
   }
 
   async listSelections(userId, offset = 0) {
@@ -171,7 +197,8 @@ export class HoroshopPhotoMcpService {
         id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at,
         itemCount: Number(row.item_count || 0)
       })),
-      nextOffset: rows.length > 50 ? offset + 50 : null
+      nextOffset: rows.length > 50 ? offset + 50 : null,
+      canManageFeeds: await canManagePhotoFeeds(this.db, userId)
     };
   }
 

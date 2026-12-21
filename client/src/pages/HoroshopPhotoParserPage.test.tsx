@@ -195,6 +195,30 @@ beforeEach(() => {
 });
 
 describe('HoroshopPhotoParserPage', () => {
+  it('shares parent feed marks and uses the server eligibility for the one-click action', async () => {
+    const current = structuredClone(selection);
+    current.canManageFeeds = true;
+    current.products[0].feeds = { google: false, facebook: false, eligible: false };
+    vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([summary]);
+    vi.spyOn(api.horoshopPhotos, 'selection').mockImplementation(async () => structuredClone(current));
+    vi.spyOn(api.horoshopPhotos, 'activeBatch').mockResolvedValue(null);
+    const update = vi.spyOn(api.horoshopPhotos, 'setSelectionFeeds').mockImplementation(async (_id, input) => {
+      const feeds = current.products[0].feeds!;
+      if ('allWithPhotos' in input && feeds.eligible) { feeds.google = true; feeds.facebook = true; }
+      else if ('productId' in input) { if (input.google !== undefined) feeds.google = input.google; if (input.facebook !== undefined) feeds.facebook = input.facebook; }
+      return structuredClone(current);
+    });
+    renderPage();
+    const bulk = await screen.findByRole('button', { name: /Google \+ Facebook для всіх із фото/ });
+    expect(bulk).toBeDisabled();
+    const google = screen.getAllByRole('checkbox', { name: 'Google' });
+    expect(google).toHaveLength(2);
+    fireEvent.click(google[0]);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: 'Google' }).every((checkbox) => (checkbox as HTMLInputElement).checked)).toBe(true));
+    expect(update).toHaveBeenCalledWith(selection.id, { productId: 'product-1', google: true });
+    expect(bulk).toBeDisabled();
+  });
+
   it('keeps MCP credentials in their own tab and preserves the selection form when switching back', async () => {
     vi.spyOn(api.horoshopPhotos, 'selections').mockResolvedValue([]);
     const credentials = vi.spyOn(api.horoshopPhotos, 'codexToken').mockResolvedValue({ expiresAt: null });
