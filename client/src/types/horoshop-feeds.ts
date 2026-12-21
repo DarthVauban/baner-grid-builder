@@ -35,6 +35,7 @@ export interface FeedOperationItem {
 }
 export interface FeedHistoryItem {
   id: string; action: FeedAction; status: FeedOperationStatus; actorUserId: string | null;
+  photoSelectionId?: string;
   createdAt: string; startedAt: string | null; completedAt: string | null;
   total: number; confirmed: number; problems: number;
 }

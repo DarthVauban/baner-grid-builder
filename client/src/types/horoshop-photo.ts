@@ -70,7 +70,17 @@ export interface HoroshopPhotoSelectionProduct {
   canonicalUrl: string;
   commonDraft: HoroshopPhotoDraft | null;
   modifications: HoroshopPhotoModification[];
+  feeds?: HoroshopPhotoFeedSelection;
 }
+
+export interface HoroshopPhotoFeedSelection {
+  google: boolean;
+  facebook: boolean;
+  eligible: boolean;
+}
+
+export type HoroshopPhotoFeedInput = { allWithPhotos: true }
+  | { productId: string; google?: boolean; facebook?: boolean };
 
 export interface HoroshopPhotoSelection {
   id: string;
@@ -81,6 +91,7 @@ export interface HoroshopPhotoSelection {
     unmatched: string[];
   };
   products: HoroshopPhotoSelectionProduct[];
+  canManageFeeds?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -134,6 +145,7 @@ export interface HoroshopPhotoPublishResult {
   }>;
   selectionCleared?: boolean;
   remainingTargets?: number;
+  feedOperationIds?: string[];
 }
 
 export interface HoroshopPhotoPublication {

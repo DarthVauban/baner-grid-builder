@@ -19,6 +19,7 @@ const { HoroshopCatalogRepository } = await import('../src/modules/search/horosh
 const { HoroshopCatalogService } = await import('../src/modules/search/horoshop/catalog.service.js');
 const { resolveHoroshopPhotoSelection } = await import('../src/modules/search/horoshop/photo-selection.js');
 const { HoroshopPhotoService } = await import('../src/modules/search/horoshop/photo.service.js');
+const { HoroshopFeedService } = await import('../src/modules/search/horoshop/feeds.service.js');
 const { HoroshopPhotoDesktopService } = await import('../src/modules/search/horoshop/photo-desktop.service.js');
 const { horoshopPhotoMcpService } = await import('../src/modules/search/horoshop/photo-mcp.service.js');
 const { photoSearchQuery } = await import('../src/modules/search/horoshop/photo-search-query.js');
@@ -189,7 +190,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     const list = await rpc('tools/list', {}).expect(200);
     assert.deepEqual(list.body.result.tools.map((tool) => tool.name), [
       'mobile_trend_workspace', 'horoshop_photo_list_selections', 'horoshop_photo_workspace_snapshot',
-      'horoshop_photo_selection', 'horoshop_photo_submit_sources', 'horoshop_photo_start_search',
+      'horoshop_photo_selection', 'horoshop_photo_set_feeds', 'horoshop_photo_feed_operations', 'horoshop_photo_submit_sources', 'horoshop_photo_start_search',
       'horoshop_photo_pause_search', 'horoshop_photo_report_search_progress', 'horoshop_photo_review_gallery',
       'horoshop_photo_claim_search_target', 'horoshop_photo_submit_search_result',
       'horoshop_photo_submit_manufacturer', 'horoshop_photo_get_reference', 'horoshop_photo_submit_illustration',
@@ -1539,6 +1540,76 @@ test('publishing one draft removes it from the current selection and leaves the 
     assert.equal((await service.publishDraft(second.id, options)).selectionCleared, true);
     assert.deepEqual(imported, fixture.modifications.map((item) => item.sku));
   } finally {
+    await removePublicationFixture(fixture);
+  }
+});
+
+test('photo feed marks qualify only selected workspace photos and queue both channels for the entire parent after publication', async () => {
+  const service = new HoroshopPhotoService({
+    databasePool: pool,
+    publicOrigin: 'https://panel.example',
+    catalogService: { runExclusiveExternalWrite: (operation) => operation() },
+    clientFactory: () => ({ async authenticate() { return 'token'; }, async importCatalog() { return {}; } })
+  });
+  const fixture = await createPublicationFixture(service, 2);
+  const selectionId = fixture.selection.id;
+  const [first, second] = fixture.drafts;
+  const marks = async (input) => (await service.setSelectionFeeds(selectionId, input, ids.admin)).products[0].feeds;
+  const operations = async () => (await pool.query('SELECT * FROM search_horoshop_feed_operations WHERE photo_selection_id = $1', [selectionId])).rows;
+  const options = { selectionId, mode: 'append', userId: ids.admin };
+  try {
+    assert.deepEqual(await marks({ allWithPhotos: true }), { google: false, facebook: false, eligible: false });
+    await addPublicationAsset(fixture, first.id);
+    assert.deepEqual(await marks({ productId: fixture.productId, google: true }), { google: true, facebook: false, eligible: false });
+    assert.deepEqual(await marks({ allWithPhotos: true }), { google: true, facebook: false, eligible: false });
+    const secondAsset = await addPublicationAsset(fixture, second.id);
+    await service.selectAssets(second.id, []);
+    assert.deepEqual(await marks({ allWithPhotos: true }), { google: true, facebook: false, eligible: false });
+    await service.selectAssets(second.id, [secondAsset.photoAssetId]);
+    const marked = await horoshopPhotoMcpService.setSelectionFeeds(ids.admin, selectionId, { allWithPhotos: true });
+    assert.deepEqual(marked.products[0].feeds, { google: true, facebook: true, eligible: true });
+    assert.equal((await operations()).length, 0);
+
+    const partial = await service.publishDraft(first.id, options);
+    assert.equal(partial.remainingTargets, 1);
+    assert.equal(partial.feedOperationIds, undefined);
+    assert.deepEqual((await service.selection(selectionId)).products[0].feeds, { google: true, facebook: true, eligible: true });
+    assert.equal((await operations()).length, 0);
+
+    const final = await service.publishDraft(second.id, options);
+    assert.equal(final.selectionCleared, true);
+    assert.equal(final.feedOperationIds.length, 1);
+    const [operation] = await operations();
+    assert.equal(operation.id, final.feedOperationIds[0]);
+    assert.equal(operation.status, 'queued');
+    assert.deepEqual(operation.action, { google: 'enable', facebook: 'enable' });
+    const { rows: [item] } = await pool.query('SELECT * FROM search_horoshop_feed_operation_items WHERE operation_id = $1', [operation.id]);
+    assert.equal(item.product_id, fixture.productId);
+    assert.deepEqual(item.articles, fixture.modifications.map((modification) => modification.sku).sort());
+    const history = await horoshopPhotoMcpService.feedOperations(ids.admin, selectionId);
+    assert.equal(history.operations[0].id, operation.id);
+    let imports = [];
+    const marketplaces = new Map(fixture.modifications.map((modification) => [modification.sku, 'Other feed']));
+    const feedService = new HoroshopFeedService({ clientFactory: () => ({
+      async authenticate() { return 'token'; },
+      async exportCatalog(_token, _offset, _limit, _articles, options) {
+        return { nextOffset: null, products: fixture.modifications.map((modification) => ({
+          article: modification.sku, parent_article: fixture.productSku,
+          export_to_marketplace: marketplaces.get(modification.sku),
+          ...(options.includedParams.includes('images') ? { images: ['https://photo-shop.example/published.webp'] } : {})
+        })) };
+      },
+      async importCatalog(_token, products) {
+        imports = products;
+        for (const product of products) marketplaces.set(product.article, product.export_to_marketplace);
+      }
+    }) });
+    await feedService.processOperation(operation.id, await feedService.repository.connection());
+    assert.equal(imports.length, 2);
+    for (const item of imports) assert.deepEqual(item.export_to_marketplace.split(';').sort(), ['Facebook Feed', 'Google Feed for Merchant Center', 'Other feed']);
+    assert.equal((await feedService.operation(operation.id)).status, 'completed');
+  } finally {
+    await pool.query('DELETE FROM search_horoshop_feed_operations WHERE photo_selection_id = $1', [selectionId]);
     await removePublicationFixture(fixture);
   }
 });

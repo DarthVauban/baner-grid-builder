@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Tabs } from '@base-ui/react/tabs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -18,6 +18,8 @@ import type {
   HoroshopPhotoDesktopDevice,
   HoroshopPhotoDesktopPairing,
   HoroshopPhotoDraft,
+  HoroshopPhotoFeedInput,
+  HoroshopPhotoFeedSelection,
   HoroshopPhotoPublicationMode,
   HoroshopPhotoPublishProgress,
   HoroshopPhotoPublishResult,
@@ -143,6 +145,7 @@ function DraftRow({
   imageUrl,
   canonicalUrl,
   draft,
+  feedControls,
   busy,
   onAssetsChange,
   onPublish,
@@ -153,6 +156,7 @@ function DraftRow({
   imageUrl: string;
   canonicalUrl: string;
   draft: HoroshopPhotoDraft;
+  feedControls?: ReactNode;
   busy: boolean;
   onAssetsChange: (ids: string[]) => void;
   onPublish: () => void;
@@ -185,6 +189,7 @@ function DraftRow({
         <Icon name="delete" size={16} />
       </button>
     </div>
+    {feedControls}
     {draft.errorMessage && <p className="horoshop-photo-target__error">{draft.errorMessage}</p>}
     {draft.currentImages.length > 0 && <details className="horoshop-photo-current">
       <summary>Поточні фото у Хорошопі: {draft.currentImages.length}</summary>
@@ -207,6 +212,8 @@ interface PhotoTarget {
   imageUrl: string;
   canonicalUrl: string;
   draft: HoroshopPhotoDraft;
+  feeds?: HoroshopPhotoFeedSelection;
+  productTitle: string;
 }
 
 function targetTitle(title: string, sku: string, fallbackTitle = '') {
@@ -228,6 +235,8 @@ function flattenPhotoTargets(products: HoroshopPhotoSelectionProduct[]) {
         sku: modification.sku,
         imageUrl: modification.imageUrl || product.imageUrl,
         canonicalUrl: product.canonicalUrl,
+        feeds: product.feeds,
+        productTitle: product.title,
         draft: modification.draft
       });
       continue;
@@ -238,6 +247,8 @@ function flattenPhotoTargets(products: HoroshopPhotoSelectionProduct[]) {
       sku: product.sku,
       imageUrl: product.imageUrl,
       canonicalUrl: product.canonicalUrl,
+      feeds: product.feeds,
+      productTitle: product.title,
       draft: product.commonDraft
     });
   }
@@ -254,12 +265,14 @@ function selectionHasActiveDrafts(selection: HoroshopPhotoSelection | undefined)
 function ProductTarget({
   target,
   busy,
+  feedControls,
   onAssetsChange,
   onPublish,
   onRemove
 }: {
   target: PhotoTarget;
   busy: boolean;
+  feedControls?: ReactNode;
   onAssetsChange: (draft: HoroshopPhotoDraft, ids: string[]) => void;
   onPublish: (draft: HoroshopPhotoDraft) => void;
   onRemove: () => void;
@@ -270,6 +283,7 @@ function ProductTarget({
     imageUrl={target.imageUrl}
     canonicalUrl={target.canonicalUrl}
     draft={target.draft}
+    feedControls={feedControls}
     busy={busy}
     onAssetsChange={(ids) => onAssetsChange(target.draft, ids)}
     onPublish={() => onPublish(target.draft)}
@@ -352,7 +366,7 @@ export function HoroshopPhotoParserPage() {
     queryKey: ['horoshop-photo-selection', selectionId],
     queryFn: ({ signal }) => api.horoshopPhotos.selection(selectionId, signal),
     enabled: Boolean(selectionId),
-    refetchInterval: (query) => selectionHasActiveDrafts(query.state.data) ? 1_000 : false,
+    refetchInterval: (query) => selectionHasActiveDrafts(query.state.data) ? 1_000 : 5_000,
     refetchIntervalInBackground: true
   });
   const activeBatch = useQuery({
@@ -399,11 +413,21 @@ export function HoroshopPhotoParserPage() {
   const syncCatalog = useMutation({ mutationFn: api.horoshopPhotos.syncCatalog });
   const createDesktopPairing = useMutation({ mutationFn: api.horoshopPhotos.createDesktopPairing });
   const parseSelection = useMutation({ mutationFn: api.horoshopPhotos.parseSelection });
+  const setSelectionFeeds = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: HoroshopPhotoFeedInput }) => api.horoshopPhotos.setSelectionFeeds(id, input),
+    onMutate: ({ id }) => queryClient.cancelQueries({ queryKey: ['horoshop-photo-selection', id] }),
+    onSuccess: (updated) => queryClient.setQueryData(['horoshop-photo-selection', updated.id], updated),
+    onError: (error) => showToast(error instanceof Error ? error.message : 'Не вдалося оновити відмітки фідів.', 'error'),
+    onSettled: (_result, _error, { id }) => queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selection', id] })
+  });
   const publishSelection = useMutation({
     mutationFn: ({ id, mode }: { id: string; mode: HoroshopPhotoPublicationMode }) =>
       api.horoshopPhotos.publishSelection(id, mode, setPublishProgress)
   });
   const photoTargets = useMemo(() => flattenPhotoTargets(selection.data?.products || []), [selection.data?.products]);
+  const canManageFeeds = selection.data?.canManageFeeds === true;
+  const unmarkedReadyFeedProducts = (selection.data?.products || []).filter((product) => product.feeds?.eligible
+    && (!product.feeds.google || !product.feeds.facebook)).length;
   const targetPageCount = Math.max(1, Math.ceil(photoTargets.length / photoTargetPageSize));
   const visiblePhotoTargets = useMemo(() => {
     const offset = (targetPage - 1) * photoTargetPageSize;
@@ -720,7 +744,7 @@ export function HoroshopPhotoParserPage() {
       } else {
         await refreshSelectionMembership(selectionId);
       }
-      showToast('Фотографії передано у Хорошоп.', 'success');
+      showToast(`Фотографії передано у Хорошоп.${result.feedOperationIds?.length ? ' Активацію рекламних фідів поставлено в чергу.' : ''}`, 'success');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Не вдалося передати фотографії.', 'error');
     } finally {
@@ -749,6 +773,7 @@ export function HoroshopPhotoParserPage() {
     let selectionCleared = false;
     try {
       const result = await publishSelection.mutateAsync({ id: publishingSelectionId, mode: publicationMode });
+      if (result.feedOperationIds?.length) showToast('Активацію рекламних фідів поставлено в чергу. Перевірте історію товарних фідів.', 'success');
       selectionCleared = result.selectionCleared === true;
       if (selectionCleared) clearSelectionFromUi(publishingSelectionId);
       if (publishResultHasFailures(result)) {
@@ -992,11 +1017,30 @@ export function HoroshopPhotoParserPage() {
       {selection.isLoading && <div className="task-list-state"><span className="loading-screen__pulse" /><p>Завантажуємо вибірку…</p></div>}
       {!selectionId && !selection.isLoading && <div className="empty-state"><Icon name="productSelection" size={30} /><strong>Створіть першу вибірку</strong><span>Вставте назви або артикули товарів у поле вище.</span></div>}
       {selection.data && !photoTargets.length && <div className="empty-state"><Icon name="search" size={30} /><strong>У вибірці немає позицій</strong><button className="button button--danger button--small" type="button" onClick={() => void removeCurrentSelection()}><Icon name="delete" size={15} /> Видалити порожню вибірку</button></div>}
+      {canManageFeeds && photoTargets.length > 0 && <div className="horoshop-photo-feed-toolbar">
+        <div><strong>Рекламні фіди</strong><small>Google та Facebook буде активовано для всього товару після публікації фото вибраних модифікацій.</small></div>
+        <button className="button button--secondary button--small" type="button"
+          disabled={publishBusy || setSelectionFeeds.isPending || !unmarkedReadyFeedProducts}
+          onClick={() => setSelectionFeeds.mutate({ id: selectionId, input: { allWithPhotos: true } })}>
+          Google + Facebook для всіх із фото ({unmarkedReadyFeedProducts})
+        </button>
+        <Link to="/tools/horoshop-feeds" className="horoshop-photo-target__link">Товарні фіди <Icon name="openInNew" size={13} /></Link>
+      </div>}
       <TargetPager page={targetPage} pageCount={targetPageCount} total={photoTargets.length} onChange={setTargetPage} />
       {visiblePhotoTargets.map((target) => <ProductTarget
         target={target}
         key={target.key}
         busy={publishBusy || busyDraftIds.has(target.draft.id || target.key)}
+        feedControls={canManageFeeds && target.feeds && <fieldset className="horoshop-photo-feed-controls" disabled={publishBusy || setSelectionFeeds.isPending}>
+          <legend>Фіди всього товару · {target.productTitle}</legend>
+          <label><input type="checkbox" checked={target.feeds.google} onChange={(event) => setSelectionFeeds.mutate({
+            id: selectionId, input: { productId: target.draft.productId, google: event.target.checked }
+          })} /> Google</label>
+          <label><input type="checkbox" checked={target.feeds.facebook} onChange={(event) => setSelectionFeeds.mutate({
+            id: selectionId, input: { productId: target.draft.productId, facebook: event.target.checked }
+          })} /> Facebook</label>
+          <small>{target.feeds.eligible ? 'Фото готові до передачі' : 'Очікує готовності фото'}</small>
+        </fieldset>}
         onAssetsChange={(draft, ids) => void updateAssets(draft, ids)}
         onPublish={(draft) => void publishDraft(draft)}
         onRemove={() => void removeTarget(target)}

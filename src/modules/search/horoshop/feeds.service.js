@@ -5,7 +5,7 @@ import { horoshopCatalogService } from './catalog.service.js';
 import { HoroshopClient, horoshopCatalogExportPageSize } from './horoshop.client.js';
 import { resolveCatalogEntries } from './catalog-selection.domain.js';
 import { HoroshopFeedRepository } from './feeds.repository.js';
-import { maximumFeedSelection, remoteFeedGroups, sameFeedSnapshot, matchesKnownFeedSnapshot, targetMarketplaces } from './feeds.domain.js';
+import { feedOperationItems, maximumFeedSelection, remoteFeedGroups, sameFeedSnapshot, matchesKnownFeedSnapshot, targetMarketplaces } from './feeds.domain.js';
 
 const externalWriteLockId = 72914213;
 
@@ -53,7 +53,7 @@ export class HoroshopFeedService {
     return { started, integration: await this.catalogService.status() };
   }
 
-  async readRemote(client, token) {
+  async readRemote(client, token, { includePhotos = false } = {}) {
     const products = [];
     const offsets = new Set();
     const fingerprints = new Set();
@@ -62,14 +62,14 @@ export class HoroshopFeedService {
       if (offsets.has(offset)) throw new AppError(502, 'HOROSHOP_FEEDS_EXPORT_INVALID', 'Хорошоп повторює сторінку каталогу.');
       offsets.add(offset);
       const result = await client.exportCatalog(token, offset, horoshopCatalogExportPageSize, null,
-        { includedParams: ['export_to_marketplace'] });
+        { includedParams: includePhotos ? ['export_to_marketplace', 'images', 'gallery_common'] : ['export_to_marketplace'] });
       const fingerprint = createHash('sha256').update(JSON.stringify(result.products)).digest('hex');
       if (result.products.length && fingerprints.has(fingerprint)) {
         throw new AppError(502, 'HOROSHOP_FEEDS_EXPORT_INVALID', 'Хорошоп повторює товари в експорті.');
       }
       fingerprints.add(fingerprint);
       products.push(...result.products);
-      if (result.nextOffset === null) return remoteFeedGroups(products);
+      if (result.nextOffset === null) return remoteFeedGroups(products, { includePhotos });
       offset = result.nextOffset;
     }
     throw new AppError(502, 'HOROSHOP_FEEDS_EXPORT_LIMIT', 'Каталог перевищує межу безпечного експорту.');
@@ -84,23 +84,7 @@ export class HoroshopFeedService {
     }
     const products = await this.repository.productsByIds(connection, ids);
     if (products.length !== ids.length) throw new AppError(409, 'HOROSHOP_FEEDS_SELECTION_STALE', 'Деякі товари зникли з каталогу. Оновіть вибірку.');
-    const seen = new Set();
-    const parents = new Set();
-    const items = products.map((product) => {
-      const articles = (product.modifications.length ? product.modifications.map((offer) => offer.sku) : [product.sku]).sort();
-      if (!product.sku || parents.has(product.sku) || !articles.length || new Set(articles).size !== articles.length
-        || articles.some((article) => !article || seen.has(article))) {
-        throw new AppError(409, 'HOROSHOP_FEEDS_ARTICLES', `Артикули товару «${product.title}» відсутні або перетинаються. Оновіть каталог.`);
-      }
-      parents.add(product.sku);
-      articles.forEach((article) => seen.add(article));
-      const before = product.modifications.length ? product.modifications.map((offer) => ({
-        article: offer.sku, marketplaces: offer.marketplaces
-      })) : [{ article: product.sku, marketplaces: product.marketplaces }];
-      return { productId: product.id, externalId: product.externalId, article: product.sku,
-        title: product.title, articles, before,
-        target: before.map((offer) => ({ article: offer.article, marketplaces: targetMarketplaces(offer.marketplaces, action) })) };
-    });
+    const items = feedOperationItems(products, action);
     if ((await this.repository.connection()).generation !== connection.generation) {
       throw new AppError(409, 'HOROSHOP_FEEDS_CONNECTION_CHANGED', 'Підключення до Хорошопа змінилося.');
     }
@@ -125,7 +109,7 @@ export class HoroshopFeedService {
       const credentials = decryptHoroshopCredentials(connection.encryptedCredentials);
       const client = this.clientFactory(connection.storeDomain);
       const token = await client.authenticate(credentials.login, credentials.password);
-      const remote = await this.readRemote(client, token);
+      const remote = await this.readRemote(client, token, { includePhotos: Boolean(operation.photoSelectionId) });
       const ready = [];
       let conflict = false;
       let unavailable = false;
@@ -142,6 +126,8 @@ export class HoroshopFeedService {
         } else if (item.status === 'writing' && sameFeedSnapshot(current.offers, item.target)) {
           await this.repository.setItem(item.id, 'succeeded', 'Результат підтверджено після повторної перевірки.', current.offers);
           await this.repository.cacheFeeds(connection, item);
+        } else if (operation.photoSelectionId && !current.hasPhotos) {
+          await this.repository.setItem(item.id, 'failed', 'Хорошоп не підтвердив наявність фото товару. Фіди не змінено.', current.offers);
         } else if (item.status === 'writing' && !sameFeedSnapshot(current.offers, item.before)) {
           // An interrupted batch may contain both written and unwritten variants.
           // Never replay it: doing so could overwrite an independent store edit.

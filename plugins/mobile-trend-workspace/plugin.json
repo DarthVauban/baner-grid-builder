@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mobile-trend-workspace",
-  "version": "0.1.0",
-  "description": "Робота з інструментами Хорошоп у Mobile Trend Workspace. Перша версія підтримує підготовку фотографій товарів.",
+  "version": "0.2.0",
+  "description": "Підготовка фотографій товарів Хорошоп та керування відмітками рекламних фідів у Mobile Trend Workspace.",
   "author": { "name": "Mobile Trend" },
   "homepage": "https://mt-panel.sbs",
   "extensions": {
@@ -10,14 +10,14 @@
       "interface": {
         "displayName": "Mobile Trend Workspace",
         "shortDescription": "Інструменти Хорошоп",
-        "longDescription": "Обирайте вибірку товарів, запускайте паралельний пошук фото, стежте за субагентами й переглядайте результати парсингу в Codex.",
+        "longDescription": "Обирайте вибірку товарів, запускайте паралельний пошук фото, переглядайте результати та відмічайте товари для фідів Google Merchant Center і Facebook після публікації фотографій.",
         "developerName": "Mobile Trend",
         "category": "Productivity",
         "capabilities": ["Interactive"],
         "logo": "./assets/logo.svg",
         "composerIcon": "./assets/logo.svg",
         "brandColor": "#FFD500",
-        "defaultPrompt": ["Підготуй фото для поточної вибірки Хорошоп.", "Відкрий Mobile Trend Workspace та покажи прогрес фото товарів."]
+        "defaultPrompt": ["Підготуй фото для поточної вибірки Хорошоп.", "Відкрий Mobile Trend Workspace та покажи прогрес фото товарів.", "Відміть Google і Facebook для всіх товарів вибірки з готовими фото в робочому просторі."]
       }
     }
   }

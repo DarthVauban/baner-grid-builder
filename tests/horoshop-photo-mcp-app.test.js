@@ -39,6 +39,7 @@ async function waitFor(check) {
 test('workspace app opens an owned selection, displays live activity and thumbnails, and sends intentional start/pause actions', async () => {
   const calls = [];
   let paused = false;
+  let feeds = { google: false, facebook: false, eligible: false };
   const result = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data) }] });
   const dom = new JSDOM(html, {
     runScripts: 'dangerously',
@@ -55,10 +56,19 @@ test('workspace app opens an owned selection, displays live activity and thumbna
           const { name, arguments: args } = message.params;
           if (name === 'horoshop_photo_list_selections') {
             send(result({ selections: [{ id: firstId, name: 'Вибірка 1', itemCount: 1 }, { id: secondId, name: 'Вибірка 2', itemCount: 0 }],
-              nextOffset: null, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
+              nextOffset: null, canManageFeeds: true, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
           } else if (name === 'horoshop_photo_workspace_snapshot') {
             const current = args.selectionId === firstId ? selection(firstId, paused) : { id: secondId, targets: [], search: null };
+            current.canManageFeeds = true;
+            if (current.targets.length) current.targets[0].feeds = { ...feeds };
             send({ ...result({ id: current.id }), _meta: { selection: current } });
+          } else if (name === 'horoshop_photo_feed_operations') {
+            send(result({ operations: [{ id: runId, action: { google: 'enable', facebook: 'enable' }, status: 'queued', total: 1, confirmed: 0 }] }));
+          } else if (name === 'horoshop_photo_set_feeds') {
+            assert.equal(args.selectionId, firstId);
+            if (args.input.allWithPhotos) feeds = { ...feeds, google: true, facebook: true };
+            else { assert.equal(args.input.productId, firstId); feeds = { ...feeds, google: args.input.google ?? feeds.google }; }
+            send(result({ selectionId: firstId, products: [{ id: firstId, feeds }] }));
           } else if (name === 'horoshop_photo_review_gallery') {
             send({ structuredContent: { count: 2 }, _meta: { gallery: { sourceKind: 'generated', reference: 'YWJj',
               images: [{ data: 'YWJj', width: 800, height: 800 }] } } });
@@ -78,6 +88,19 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     assert.ok(calls.some((entry) => entry.method === 'ui/update-model-context' && entry.params.content[0]?.text.includes(firstId)));
     assert.ok(byId('workers').textContent.includes('rozetka.com.ua'));
     assert.equal(byId('prepared-label').textContent, '1 / 1');
+    assert.equal(byId('mark-ready-feeds').disabled, true);
+    feeds = { ...feeds, eligible: true };
+    await waitFor(() => !byId('refresh').disabled);
+    byId('refresh').click();
+    await waitFor(() => !byId('mark-ready-feeds').disabled);
+    byId('mark-ready-feeds').click();
+    await waitFor(() => document.querySelectorAll('.feed-choices input:checked').length === 2);
+    assert.ok(calls.some((entry) => entry.params?.name === 'horoshop_photo_set_feeds' && entry.params.arguments.input.allWithPhotos === true));
+    await waitFor(() => !document.querySelector('.feed-choices input').disabled);
+    document.querySelector('.feed-choices input').click();
+    await waitFor(() => calls.some((entry) => entry.params?.name === 'horoshop_photo_set_feeds' && entry.params.arguments.input.google === false));
+    await waitFor(() => !byId('refresh').disabled);
+    assert.ok(byId('feed-history').textContent.includes('У черзі'));
     document.querySelector('.row-btn').click();
     await waitFor(() => document.querySelectorAll('.thumb').length === 2);
     assert.ok(byId('detail').textContent.includes('Оригінал'));

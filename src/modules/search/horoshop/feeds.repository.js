@@ -175,7 +175,7 @@ export class HoroshopFeedRepository {
     return limit === null ? matching : matching.slice(0, limit);
   }
 
-  async productsByIds(connection, ids) {
+  async productsByIds(connection, ids, db = this.pool) {
     if (!ids.length) return [];
     const products = [];
     const modifications = [];
@@ -184,10 +184,10 @@ export class HoroshopFeedRepository {
       const values = [connection.id, connection.generation, ...batch];
       const matches = batch.map((_, index) => `$${index + 3}`).join(', ');
       const [parents, children] = await Promise.all([
-        this.pool.query(`SELECT id, external_id, sku, titles, brand, category_external_id, availability,
+        db.query(`SELECT id, external_id, sku, titles, brand, category_external_id, availability,
           source_data, primary_image_url, canonical_url FROM search_horoshop_products
           WHERE connection_id = $1 AND generation = $2 AND active = TRUE AND id IN (${matches})`, values),
-        this.pool.query(`SELECT id, product_id, sku, titles, source_data FROM search_horoshop_modifications
+        db.query(`SELECT id, product_id, sku, titles, source_data FROM search_horoshop_modifications
           WHERE connection_id = $1 AND generation = $2 AND active = TRUE AND product_id IN (${matches})
           ORDER BY sku, id`, values)
       ]);
@@ -229,30 +229,37 @@ export class HoroshopFeedRepository {
     const db = await this.pool.connect();
     try {
       await db.query('BEGIN');
-      const created = await db.query(`INSERT INTO search_horoshop_feed_operations
-        (connection_id, generation, actor_user_id, action)
-        VALUES ($1, $2, $3, $4::jsonb) RETURNING id`,
-      [connection.id, connection.generation, actorId, JSON.stringify(action)]);
-      const id = created.rows[0].id;
-      for (let offset = 0; offset < items.length; offset += 100) {
-        const batch = items.slice(offset, offset + 100);
-        const values = [];
-        const rows = batch.map((item) => {
-          const start = values.length + 1;
-          values.push(id, item.productId, item.externalId, item.article,
-            item.title, JSON.stringify(item.articles), JSON.stringify(item.before), JSON.stringify(item.target));
-          return `($${start}, $${start + 1}, $${start + 2}, $${start + 3}, $${start + 4}, $${start + 5}::jsonb, $${start + 6}::jsonb, $${start + 7}::jsonb)`;
-        });
-        await db.query(`INSERT INTO search_horoshop_feed_operation_items
-          (operation_id, product_id, external_id, article, title, articles, before_value, target_value)
-          VALUES ${rows.join(', ')}`, values);
-      }
+      const id = await this.insertOperation(db, connection, actorId, action, items);
       await db.query('COMMIT');
       return this.operation(id, connection);
     } catch (error) {
       await db.query('ROLLBACK');
       throw error;
     } finally { db.release(); }
+  }
+
+  async insertOperation(db, connection, actorId, action, items, {
+    status = 'draft', photoSelectionId = null, photoSelectionOwnerId = null
+  } = {}) {
+    const created = await db.query(`INSERT INTO search_horoshop_feed_operations
+      (connection_id, generation, actor_user_id, action, status, photo_selection_id, photo_selection_owner_id)
+      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7) RETURNING id`,
+    [connection.id, connection.generation, actorId, JSON.stringify(action), status, photoSelectionId, photoSelectionOwnerId]);
+    const id = created.rows[0].id;
+    for (let offset = 0; offset < items.length; offset += 100) {
+      const batch = items.slice(offset, offset + 100);
+      const values = [];
+      const rows = batch.map((item) => {
+        const start = values.length + 1;
+        values.push(id, item.productId, item.externalId, item.article,
+          item.title, JSON.stringify(item.articles), JSON.stringify(item.before), JSON.stringify(item.target));
+        return `($${start}, $${start + 1}, $${start + 2}, $${start + 3}, $${start + 4}, $${start + 5}::jsonb, $${start + 6}::jsonb, $${start + 7}::jsonb)`;
+      });
+      await db.query(`INSERT INTO search_horoshop_feed_operation_items
+        (operation_id, product_id, external_id, article, title, articles, before_value, target_value)
+        VALUES ${rows.join(', ')}`, values);
+    }
+    return id;
   }
 
   async operation(id, connection) {
@@ -266,16 +273,28 @@ export class HoroshopFeedRepository {
     return {
       id: row.id, action: objectValue(row.action), status: row.status,
       errorMessage: row.error_message, actorUserId: row.actor_user_id,
+      ...(row.photo_selection_id ? { photoSelectionId: row.photo_selection_id } : {}),
       createdAt: row.created_at, startedAt: row.started_at, completedAt: row.completed_at,
       counts: countFeedItems(mapped), total: mapped.length, items: mapped
     };
   }
 
-  async history(connection) {
+  async history(connection, { photoActorId, photoSelectionId } = {}) {
+    const values = [connection.id, connection.generation];
+    const photoScope = [];
+    if (photoActorId) {
+      values.push(photoActorId);
+      photoScope.push(`AND photo_selection_id IS NOT NULL AND (actor_user_id = $${values.length} OR photo_selection_owner_id = $${values.length})`);
+    }
+    if (photoSelectionId) {
+      values.push(photoSelectionId);
+      photoScope.push(`AND photo_selection_id = $${values.length}`);
+    }
     const result = await this.pool.query(`SELECT * FROM search_horoshop_feed_operations
       WHERE connection_id = $1 AND generation = $2 AND status <> 'draft'
+      ${photoScope.join(' ')}
       ORDER BY created_at DESC LIMIT 50`,
-    [connection.id, connection.generation]);
+    values);
     if (!result.rows.length) return [];
     const ids = result.rows.map((row) => row.id);
     const totals = await this.pool.query(`SELECT operation_id, status, COUNT(*)::integer AS total
@@ -292,6 +311,7 @@ export class HoroshopFeedRepository {
     }
     return result.rows.map((row) => ({
       id: row.id, action: objectValue(row.action), status: row.status,
+      ...(row.photo_selection_id ? { photoSelectionId: row.photo_selection_id } : {}),
       actorUserId: row.actor_user_id, createdAt: row.created_at, startedAt: row.started_at,
       completedAt: row.completed_at, total: byId.get(row.id)?.total || 0,
       confirmed: byId.get(row.id)?.confirmed || 0, problems: byId.get(row.id)?.problems || 0

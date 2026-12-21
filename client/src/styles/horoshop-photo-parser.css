@@ -133,6 +133,14 @@
 .horoshop-photo-target__source > div { display: grid; grid-template-columns: minmax(150px,1fr) auto auto; gap: 7px; }
 .horoshop-photo-target__source input { min-width: 0; min-height: 36px; font-size: 11px; }
 .horoshop-photo-target__states { display: flex; align-items: flex-end; gap: 5px; flex-direction: column; }
+.horoshop-photo-feed-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.horoshop-photo-feed-toolbar > div { flex: 1 1 240px; display: grid; gap: 4px; }
+.horoshop-photo-feed-toolbar small, .horoshop-photo-feed-controls small { color: var(--muted); }
+.horoshop-photo-feed-controls { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 9px; margin: 0; padding: 8px 12px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; }
+.horoshop-photo-feed-controls legend { color: var(--muted); font-size: 12px; padding: 0 4px; }
+.horoshop-photo-feed-controls label { display: flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.horoshop-photo-feed-controls input { accent-color: var(--primary, #ffd500); width: 16px; height: 16px; margin: 0; }
+.horoshop-photo-feed-controls small { margin-inline-start: auto; font-size: 12px; }
 .horoshop-photo-status,
 .horoshop-photo-publish-status { width: max-content; display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 8px; font-size: 8px; font-weight: 900; text-transform: uppercase; }
 .horoshop-photo-status { color: #697386; background: #f0f2f6; }

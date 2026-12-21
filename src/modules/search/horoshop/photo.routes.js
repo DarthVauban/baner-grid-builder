@@ -5,7 +5,8 @@ import { AppError } from '../../../lib/app-error.js';
 import { asyncHandler } from '../../../lib/async-handler.js';
 import { parseInput } from '../../../lib/validation.js';
 import { requireAuth } from '../../../middleware/auth.js';
-import { requireToolAccess } from '../../access/access.service.js';
+import { getUserToolAccess, requireToolAccess } from '../../access/access.service.js';
+import { photoFeedSelectionInput } from './photo-feed-selection.js';
 import { horoshopCatalogService } from './catalog.service.js';
 import { horoshopPhotoDesktopService } from './photo-desktop.service.js';
 import { horoshopPhotoMcpService } from './photo-mcp.service.js';
@@ -71,6 +72,11 @@ const activeBatchQuerySchema = z.object({ selectionId: z.string().uuid().optiona
 
 function publicAppOrigin() {
   return env.APP_ORIGIN || env.mobilePublicOrigin;
+}
+
+async function withFeedAccess(req, selection) {
+  const tools = await getUserToolAccess(req.user);
+  return { ...selection, canManageFeeds: tools.includes('horoshop_feeds') };
 }
 
 router.use(requireAuth, requireToolAccess('horoshop_photo_parser'));
@@ -148,20 +154,26 @@ router.delete('/desktop/devices/:id', asyncHandler(async (req, res) => {
 
 router.post('/selections', asyncHandler(async (req, res) => {
   const input = parseInput(selectionInputSchema, req.body);
-  res.status(201).json({ data: await horoshopPhotoService.createSelection({ ...input, userId: req.user.id }) });
+  res.status(201).json({ data: await withFeedAccess(req, await horoshopPhotoService.createSelection({ ...input, userId: req.user.id })) });
 }));
 
 router.post('/selections/from-filter', asyncHandler(async (req, res) => {
   const input = parseInput(filteredSelectionSchema, req.body);
-  res.status(201).json({ data: await horoshopPhotoService.createFilteredSelection({
+  res.status(201).json({ data: await withFeedAccess(req, await horoshopPhotoService.createFilteredSelection({
     ...input,
     userId: req.user.id
-  }) });
+  })) });
 }));
 
 router.get('/selections/:id', asyncHandler(async (req, res) => {
   const { id } = parseInput(uuidParams, req.params);
-  res.json({ data: await horoshopPhotoService.selection(id) });
+  res.json({ data: await withFeedAccess(req, await horoshopPhotoService.selection(id)) });
+}));
+
+router.put('/selections/:id/feeds', requireToolAccess('horoshop_feeds'), asyncHandler(async (req, res) => {
+  const { id } = parseInput(uuidParams, req.params);
+  const selection = await horoshopPhotoService.setSelectionFeeds(id, parseInput(photoFeedSelectionInput, req.body), req.user.id);
+  res.json({ data: { ...selection, canManageFeeds: true } });
 }));
 
 router.delete('/selections/:id', asyncHandler(async (req, res) => {
@@ -173,18 +185,18 @@ router.delete('/selections/:id', asyncHandler(async (req, res) => {
 router.post('/selections/:id/items', asyncHandler(async (req, res) => {
   const { id } = parseInput(uuidParams, req.params);
   const input = parseInput(selectionItemSchema, req.body);
-  res.json({ data: await horoshopPhotoService.addSelectionItem(id, input) });
+  res.json({ data: await withFeedAccess(req, await horoshopPhotoService.addSelectionItem(id, input)) });
 }));
 
 router.delete('/selections/:id/items/:itemId', asyncHandler(async (req, res) => {
   const { id, itemId } = parseInput(selectionItemParams, req.params);
-  res.json({ data: await horoshopPhotoService.removeSelectionItem(id, itemId) });
+  res.json({ data: await withFeedAccess(req, await horoshopPhotoService.removeSelectionItem(id, itemId)) });
 }));
 
 router.delete('/selections/:id/targets', asyncHandler(async (req, res) => {
   const { id } = parseInput(uuidParams, req.params);
   const { productId, modificationId } = parseInput(selectionTargetSchema, req.body);
-  res.json({ data: await horoshopPhotoService.removeSelectionTarget(id, productId, modificationId) });
+  res.json({ data: await withFeedAccess(req, await horoshopPhotoService.removeSelectionTarget(id, productId, modificationId)) });
 }));
 
 router.put('/drafts', asyncHandler(async (req, res) => {
