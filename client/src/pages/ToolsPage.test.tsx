@@ -161,24 +161,45 @@ describe('ToolsPage catalog', () => {
     expect(screen.queryByRole('link', { name: /Кнопки форм/u })).not.toBeInTheDocument();
   });
 
-  it('groups the product selection builder under Horoshop tools', async () => {
+  it('shows separate promotional and global selection links under Horoshop API tools', async () => {
     vi.spyOn(api.users, 'toolCatalog').mockResolvedValue({
-      tools: [{
-        toolId: 'product_selection',
-        granted: true,
-        accessible: true,
-        blockedByTwoFactor: false,
-        requiresTwoFactor: false
-      }],
+      tools: [
+        { toolId: 'product_selection', granted: true, accessible: true, blockedByTwoFactor: false, requiresTwoFactor: false },
+        { toolId: 'horoshop_selections', granted: true, accessible: true, blockedByTwoFactor: false, requiresTwoFactor: false }
+      ],
       twoFactorEnabled: true
     });
 
     renderPage();
 
     await expandCategory('Керування Хорошопом через API');
-    const tile = await screen.findByRole('link', { name: /Вибірка товарів/u });
-    expect(tile).toHaveAttribute('href', '/tools/product-selection');
+    expect(screen.getByRole('link', { name: /Акційні вибірки/u })).toHaveAttribute('href', '/tools/product-selection');
+    expect(screen.getByRole('link', { name: /Вибірки товарів Хорошоп/u })).toHaveAttribute('href', '/tools/horoshop-selections');
     expect(screen.queryByText('Інструменти робочого простору')).not.toBeInTheDocument();
+  });
+
+  it('explains missing library access to photo users without exposing a link', async () => {
+    vi.spyOn(api.users, 'toolCatalog').mockResolvedValue({
+      tools: [
+        { toolId: 'horoshop_photo_parser', granted: true, accessible: true, blockedByTwoFactor: false, requiresTwoFactor: false },
+        { toolId: 'horoshop_selections', granted: false, accessible: false, blockedByTwoFactor: false, requiresTwoFactor: false }
+      ],
+      twoFactorEnabled: true
+    });
+    renderPage();
+    await expandCategory('Керування Хорошопом через API');
+    expect(screen.getByText('Вибірки товарів Хорошоп').closest('article')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(/Попросіть адміністратора надати доступ/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Вибірки товарів Хорошоп/ })).toBeNull();
+  });
+
+  it('offers a reload when an accessible server tool is missing from the current client', async () => {
+    vi.spyOn(api.users, 'toolCatalog').mockResolvedValue({
+      tools: [{ toolId: 'future_tool' as never, granted: true, accessible: true, blockedByTwoFactor: false, requiresTwoFactor: false }],
+      twoFactorEnabled: true
+    });
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Оновити сторінку' })).toBeVisible();
   });
 
   it('keeps workspace and API categories separate from the widget section', async () => {

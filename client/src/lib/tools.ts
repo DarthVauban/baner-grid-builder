@@ -74,9 +74,9 @@ export const tools: ToolDefinition[] = [
   {
     id: 'horoshop_selections',
     name: 'Вибірки товарів Хорошоп',
-    description: 'Збережені списки товарів і модифікацій для роботи з інструментами Хорошопа.',
+    description: 'Глобальні вибірки для фото, фідів та інших інструментів. Зберігайте списки й діліться ними з колегами.',
     path: '/tools/horoshop-selections',
-    icon: 'productSelection',
+    icon: 'viewList',
     category: 'horoshop_api'
   },
   {
@@ -261,13 +261,18 @@ export const tools: ToolDefinition[] = [
   },
   {
     id: 'product_selection',
-    name: 'Вибірка товарів',
-    description: 'Вибірки із синхронізованого каталогу Хорошоп, async-картки, кнопки купівлі та косметична стара ціна на сторінці товару.',
+    name: 'Акційні вибірки',
+    description: 'Товарні блоки для вітрини Хорошопа з акційними цінами, картками товарів і кнопками купівлі.',
     path: '/tools/product-selection',
     icon: 'productSelection',
     category: 'horoshop_api'
   }
 ];
+
+export const horoshopSelectionDestinations = tools.filter(({ id }) => [
+  'horoshop_photo_parser', 'horoshop_feeds', 'horoshop_product_fields',
+  'horoshop_popularity', 'horoshop_related_products', 'horoshop_stickers'
+].includes(id));
 
 export const workspaceSections: WorkspaceSectionDefinition[] = [
   {

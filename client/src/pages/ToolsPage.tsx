@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { api } from '../lib/api';
-import { horoshopWidgetTools, toolCategories, tools, workspaceSections } from '../lib/tools';
+import { horoshopSelectionDestinations, horoshopWidgetTools, toolCategories, tools, workspaceSections } from '../lib/tools';
 import { SmartSearchEntry } from '../search/SmartSearchEntry';
 
 export function ToolsPage() {
@@ -38,13 +38,17 @@ export function ToolsPage() {
     await catalog.refetch({ cancelRefetch: true });
   };
   const accessByTool = new Map(catalog.data?.tools.map((item) => [item.toolId, item]));
+  const showSelectionAccessHint = accessByTool.get('horoshop_selections')?.granted === false &&
+    horoshopSelectionDestinations.some(({ id }) => accessByTool.get(id)?.granted);
+  const newerCatalog = catalog.data?.tools.some((item) => item.granted && !tools.some(({ id }) => id === item.toolId));
   const visibleTools = [
     ...tools.map((tool) => ({ ...tool, accessToolId: tool.id, key: tool.id })),
     ...workspaceSections.map((tool) => ({ ...tool, key: tool.id }))
   ]
     .filter((tool) => !['chat', 'store_map'].includes(tool.id))
     .filter((tool) => tool.showInTools !== false)
-    .filter((tool) => accessByTool.get(tool.accessToolId)?.granted);
+    .filter((tool) => accessByTool.get(tool.accessToolId)?.granted ||
+      (tool.id === 'horoshop_selections' && showSelectionAccessHint));
   const visibleCategories = toolCategories
     .filter((category) => category.id !== 'horoshop_widgets')
     .map((category) => ({
@@ -64,9 +68,14 @@ export function ToolsPage() {
 
       <SmartSearchEntry />
 
+      {newerCatalog && <div className="task-list-state" role="status">
+        <p>У каталозі з’явилися нові інструменти. Оновіть сторінку, щоб їх побачити.</p>
+        <button className="button button--secondary" type="button" onClick={() => window.location.reload()}>Оновити сторінку</button>
+      </div>}
+
       {catalog.isLoading && <div className="task-list-state"><span className="loading-screen__pulse" /><p>{showRecovery ? 'Завантаження триває довше, ніж зазвичай.' : 'Завантажуємо інструменти…'}</p>{showRecovery && <button className="button button--secondary task-list-state__action" type="button" onClick={() => void restartCatalog()}>Перезапустити завантаження</button>}</div>}
       {catalog.isError && <div className="task-list-state task-list-state--error"><p>Не вдалося завантажити доступні інструменти.</p><button className="button button--secondary task-list-state__action" type="button" onClick={() => void restartCatalog()}>Спробувати ще</button></div>}
-      {!catalog.isLoading && !catalog.isError && !visibleTools.length && <div className="task-list-state"><span className="task-list-state__icon"><Icon name="tools" size={28} /></span><h2>Немає доступних інструментів</h2><p>Зверніться до адміністратора, щоб отримати потрібні доступи.</p></div>}
+      {!catalog.isLoading && !catalog.isError && !newerCatalog && !visibleTools.length && <div className="task-list-state"><span className="task-list-state__icon"><Icon name="tools" size={28} /></span><h2>Немає доступних інструментів</h2><p>Зверніться до адміністратора, щоб отримати потрібні доступи.</p></div>}
 
       {visibleTools.length > 0 && (
         <section className="tools-catalog" aria-label="Доступні інструменти">
@@ -88,11 +97,13 @@ export function ToolsPage() {
               <div className="tool-category__menu">
                 {category.tools.map((tool) => {
                   const state = accessByTool.get(tool.accessToolId);
+                  const description = !state?.granted ? 'Попросіть адміністратора надати доступ до вибірок.'
+                    : state.blockedByTwoFactor ? 'Потрібно увімкнути 2FA у профілі.' : tool.description;
                   const content = (
                     <>
                       <span className="tool-catalog-card__icon"><Icon name={tool.icon} size={21} /></span>
-                      <span><strong>{tool.name}</strong><small>{state?.blockedByTwoFactor ? 'Потрібно увімкнути 2FA у профілі.' : tool.description}</small></span>
-                      <span className="tool-catalog-card__arrow"><Icon name={state?.blockedByTwoFactor ? 'security' : 'arrow'} size={17} /></span>
+                      <span><strong>{tool.name}</strong><small>{description}</small></span>
+                      <span className="tool-catalog-card__arrow"><Icon name={state?.accessible ? 'arrow' : 'security'} size={17} /></span>
                     </>
                   );
 

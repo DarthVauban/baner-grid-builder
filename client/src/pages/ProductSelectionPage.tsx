@@ -189,7 +189,7 @@ export function ProductSelectionPage() {
         queryClient.invalidateQueries({ queryKey: ['product-selections'] }),
         queryClient.invalidateQueries({ queryKey: ['product-selection', saved.id] })
       ]);
-      showToast('Вибірку товарів збережено.', 'success');
+      showToast('Акційну вибірку збережено.', 'success');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Не вдалося зберегти вибірку.', 'error');
     }
@@ -197,7 +197,7 @@ export function ProductSelectionPage() {
 
   async function remove() {
     if (!selectedId || !await confirm({
-      title: 'Видалити вибірку товарів?',
+      title: 'Видалити акційну вибірку?',
       message: 'Асинхронний код цієї вибірки перестане повертати картки товарів.',
       confirmLabel: 'Видалити', tone: 'danger'
     })) return;
@@ -241,7 +241,7 @@ export function ProductSelectionPage() {
 
   return <div className="product-selection-page">
     <header className="product-selection-header">
-      <div className="product-selection-header__copy"><p className="eyebrow">Інструменти Хорошоп</p><h1>Вибірка товарів</h1><p>Зберіть товарний блок із каталогу, перевірте його вигляд і отримайте готовий асинхронний код для Хорошопа.</p></div>
+      <div className="product-selection-header__copy"><p className="eyebrow">Інструменти Хорошоп</p><h1>Акційні вибірки</h1><p>Зберіть товарний блок із каталогу, перевірте його вигляд і отримайте готовий асинхронний код для Хорошопа.</p></div>
       <button className="button button--primary" type="button" onClick={createNew}><Icon name="add" size={18} /> Нова вибірка</button>
     </header>
 

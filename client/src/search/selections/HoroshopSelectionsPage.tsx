@@ -4,14 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useConfirmDialog } from '../../dialogs/ConfirmDialogContext';
 import { useToast } from '../../toast/ToastContext';
 import { api } from '../../lib/api';
-import { tools } from '../../lib/tools';
+import { horoshopSelectionDestinations } from '../../lib/tools';
 import type { SelectionDetails, SelectionSummary } from '../../types/horoshop-selections';
 import { SelectionBuilder, SelectionRows } from './SelectionBuilder';
 import '../../styles/horoshop-selections.css';
 
 const library = api.horoshopSelections;
-const destinations = tools.filter(({ id }) => ['horoshop_photo_parser', 'horoshop_feeds', 'horoshop_product_fields',
-  'horoshop_popularity', 'horoshop_related_products', 'horoshop_stickers'].includes(id));
 
 function info(item: SelectionSummary) {
   return [item.mode === 'fixed' ? 'Фіксована' : 'Динамічна', item.owned ? 'Моя' : item.owner,
@@ -62,7 +60,7 @@ function Contents({ item, edit, copy, close, refresh }: {
       {item.partialProductCount > 0 && <p className="gs-note">Частково вибрано товарів · {item.partialProductCount}.
         Для фото буде враховано лише вибрані позиції. В інших інструментах дія охопить усі модифікації товару.</p>}
       {item.itemCount > 0 && <div className="gs-actions"><b>Відкрити в інструменті</b>
-        {destinations.filter((tool) => access.data?.includes(tool.id)).map((tool) =>
+        {horoshopSelectionDestinations.filter((tool) => access.data?.includes(tool.id)).map((tool) =>
           <Link key={tool.id} className="button button--secondary" to={tool.path + '?globalSelection=' + item.id}>{tool.name}</Link>)}
       </div>}
       {item.owned && <details><summary>Доступ · {item.sharedWith.length || 'Лише я'}</summary>
@@ -112,7 +110,7 @@ export function HoroshopSelectionsPage() {
   const error = list.error || pin.error || open.error || detail.error;
   return <div className="gs-page">
     <header className="gs-heading">
-      <div><p className="eyebrow">Керування Хорошопом через API</p><h1>Вибірки товарів</h1>
+      <div><p className="eyebrow">Керування Хорошопом через API</p><h1>Вибірки товарів Хорошоп</h1>
         <p>Збережіть список один раз і використовуйте його в різних інструментах.</p></div>
       {!builder && <div className="gs-actions">
         {id && <button className="gs-link" type="button" onClick={() => setId('')}>До списку</button>}

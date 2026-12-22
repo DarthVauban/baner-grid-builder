@@ -29,7 +29,7 @@ export function DashboardPage() {
           <span className="section-card__icon"><Icon name="tools" /></span>
           <div>
             <h2>Робочі інструменти</h2>
-            <p>Конструктор банерів, вибірка товарів і таблиці вже працюють у новому інтерфейсі.</p>
+            <p>Конструктор банерів, акційні вибірки та інструменти Хорошопа.</p>
           </div>
           <Link className="text-link" to="/tools">Відкрити інструменти <Icon name="arrow" size={15} /></Link>
         </article>

@@ -35,6 +35,7 @@ describe('ProductSelectionPage editor layout', () => {
   it('separates the builder into readable workflow tabs', async () => {
     renderPage();
 
+    expect(await screen.findByRole('heading', { name: 'Акційні вибірки' })).toBeInTheDocument();
     expect(await screen.findByText('Вигляд товарного блоку')).toBeInTheDocument();
     expect(screen.queryByText('Заголовок блоку')).not.toBeInTheDocument();
     expect(screen.queryByText('Каталог Хорошопа')).not.toBeInTheDocument();

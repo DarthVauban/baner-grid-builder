@@ -29,13 +29,39 @@ async function mockAnalytics(page: Page) {
   }));
 }
 
+test('the Horoshop catalog separates global product selections from promotional selections', async ({ page, request }) => {
+  await request.post('/__e2e/horoshop-feeds/reset', { data: {} });
+  try {
+    await login(page);
+    await page.goto('/tools');
+    const group = page.locator('details.tool-category').filter({ hasText: 'Керування Хорошопом через API' });
+    await group.locator('summary').click();
+    const library = group.getByRole('link', { name: /Вибірки товарів Хорошоп/ });
+    const promotions = group.getByRole('link', { name: /Акційні вибірки/ });
+    await expect(library).toBeVisible();
+    await expect(library).toHaveAttribute('href', '/tools/horoshop-selections');
+    await expect(promotions).toBeVisible();
+    await expect(promotions).toHaveAttribute('href', '/tools/product-selection');
+    await library.click();
+    await expect(page.getByRole('heading', { name: 'Вибірки товарів Хорошоп' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Створити вибірку' })).toBeVisible();
+    await expect(page.getByText(/Створіть першу вибірку за списком/)).toBeVisible();
+    // pg-mem cannot resolve the correlated alias in the existing promotional list query.
+    await page.route(/\/api\/product-selections(?:\?.*)?$/, (route) => route.fulfill({ json: { data: [] } }));
+    await page.goto('/tools/product-selection');
+    await expect(page.getByRole('heading', { name: 'Акційні вибірки' })).toBeVisible();
+  } finally {
+    await request.post('/__e2e/horoshop-feeds/clear');
+  }
+});
+
 test('analytics keeps the tool chooser separate and the detailed dashboard readable', async ({ page }) => {
   await login(page);
   await mockAnalytics(page);
   await page.goto('/analytics/product-selections');
 
   await expect(page.getByRole('heading', { name: 'Аналітика' })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Вибірки товарів/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Акційні вибірки/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Попап-банери/ })).toBeVisible();
   await expect(page.getByText('Динаміка вибірок')).toBeVisible();
   await expect(page.getByText('Воронка взаємодії')).toBeVisible();
