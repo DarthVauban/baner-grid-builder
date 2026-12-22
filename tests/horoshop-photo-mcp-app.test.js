@@ -56,9 +56,13 @@ test('workspace app opens an owned selection, displays live activity and thumbna
           const { name, arguments: args } = message.params;
           if (name === 'horoshop_photo_list_selections') {
             send(result({ selections: [{ id: firstId, name: 'Вибірка 1', itemCount: 1 }, { id: secondId, name: 'Вибірка 2', itemCount: 0 }],
-              nextOffset: null, canUseSelections: true, canManageFeeds: true, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
+              nextOffset: null, canUseSelections: true, canUseParameters: true, canManageFeeds: true, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
           } else if (name === 'horoshop_selections_list') {
             send(result({ items: [{ id: runId, name: 'Мої аксесуари', isNew: true, itemCount: 1 }], nextOffset: null }));
+          } else if (name === 'horoshop_parameters_list') {
+            assert.deepEqual({ ...args }, { selectionId: runId, offset: 0, live: true });
+            send(result({ name: 'Мої аксесуари', items: [{ sku: 'SKU-1', title: 'Hoco',
+              fields: [{ label: 'Колір', value: 'Білий', editable: true }] }], total: 1, nextOffset: null }));
           } else if (name === 'horoshop_selections_apply') {
             assert.deepEqual({ ...args }, { selectionId: runId, tool: 'photos' });
             send(result({ photoSelectionId: firstId, resumed: true }));
@@ -141,9 +145,17 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     assert.equal(byId('apply-selection').disabled, true);
     picker.value = runId;
     picker.dispatchEvent(new dom.window.Event('change'));
+    assert.equal(byId('show-parameters').hidden, false);
+    byId('show-parameters').click();
+    await waitFor(() => byId('parameter-rows').textContent.includes('Колір — Білий'));
+    assert.equal(byId('parameter-next').disabled, true);
+    byId('edit-parameters').click();
+    await waitFor(() => calls.some((entry) => entry.method === 'ui/open-link' &&
+      entry.params.url === 'https://mt-panel.sbs/tools/horoshop-modification-parameters?globalSelection=' + runId));
     byId('apply-selection').click();
     await waitFor(() => byId('selection').value === firstId && !byId('refresh').disabled);
     assert.equal(byId('library').hidden, true);
+    assert.equal(byId('parameter-panel').hidden, true);
   } finally {
     dom.window.close();
   }

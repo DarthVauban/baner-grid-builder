@@ -58,7 +58,7 @@ function Contents({ item, edit, copy, close, refresh }: {
       {item.mode === 'dynamic' && <small>Склад перераховується за фільтрами за даними синхронізованого каталогу.</small>}
       {item.unavailableCount > 0 && <p role="status">Недоступні в каталозі позиції пропущено · {item.unavailableCount}</p>}
       {item.partialProductCount > 0 && <p className="gs-note">Частково вибрано товарів · {item.partialProductCount}.
-        Для фото буде враховано лише вибрані позиції. В інших інструментах дія охопить усі модифікації товару.</p>}
+        Для фото й модифікованих параметрів буде враховано лише вибрані позиції. В інших інструментах дія охопить усі модифікації товару.</p>}
       {item.itemCount > 0 && <div className="gs-actions"><b>Відкрити в інструменті</b>
         {horoshopSelectionDestinations.filter((tool) => access.data?.includes(tool.id)).map((tool) =>
           <Link key={tool.id} className="button button--secondary" to={tool.path + '?globalSelection=' + item.id}>{tool.name}</Link>)}
@@ -87,6 +87,7 @@ function Contents({ item, edit, copy, close, refresh }: {
 export function HoroshopSelectionsPage() {
   const client = useQueryClient();
   const { showToast } = useToast();
+  const confirm = useConfirmDialog();
   const [id, setId] = useState('');
   const [builder, setBuilder] = useState<{ initial?: SelectionDetails; sources?: SelectionSummary[] }>();
   const [merge, setMerge] = useState<string[]>([]);
@@ -107,7 +108,28 @@ export function HoroshopSelectionsPage() {
   const rows = (list.data ?? []).filter((row) => (tab === 'Усі' || (tab === 'Мої' ? row.owned : !row.owned)) &&
     (row.name + ' ' + row.owner).toLowerCase().includes(search.trim().toLowerCase()));
   const sources = (list.data ?? []).filter((row) => merge.includes(row.id));
-  const error = list.error || pin.error || open.error || detail.error;
+  const remove = useMutation({
+    mutationFn: async (items: SelectionSummary[]) => {
+      for (const row of items) {
+        await library.remove(row.id, row.revision);
+        client.removeQueries({ queryKey: ['horoshop-selection', row.id] });
+        setMerge((current) => current.filter((value) => value !== row.id));
+      }
+      return items.length;
+    },
+    onSuccess: (count) => showToast('Видалено вибірок — ' + count, 'success'),
+    onSettled: refresh
+  });
+  async function removeOwned(items: SelectionSummary[]) {
+    if (!items.length || !items.every((item) => item.owned)) return;
+    if (await confirm({
+      title: items.length === 1 ? 'Видалити «' + items[0].name + '»?' : 'Видалити вибірки (' + items.length + ')?',
+      tone: 'danger', confirmLabel: 'Видалити',
+      message: 'Вибірки зникнуть у всіх учасників. Черги фото й товари в Хорошопі залишаться.' +
+        (items.length > 1 ? ' Обрано ' + items.map((item) => '«' + item.name + '»').join(', ') + '.' : '')
+    })) remove.mutate(items);
+  }
+  const error = list.error || pin.error || open.error || detail.error || remove.error;
   return <div className="gs-page">
     <header className="gs-heading">
       <div><p className="eyebrow">Керування Хорошопом через API</p><h1>Вибірки товарів Хорошоп</h1>
@@ -115,7 +137,7 @@ export function HoroshopSelectionsPage() {
       {!builder && <div className="gs-actions">
         {id && <button className="gs-link" type="button" onClick={() => setId('')}>До списку</button>}
         <button className="button button--secondary" type="button" onClick={refresh}>Оновити</button>
-        {!id && <button className="button button--primary" disabled={open.isPending} type="button" onClick={() => setBuilder({})}>Створити вибірку</button>}
+        {!id && <button className="button button--primary" disabled={open.isPending || remove.isPending} type="button" onClick={() => setBuilder({})}>Створити вибірку</button>}
       </div>}
     </header>
     {error && <p role="alert">{error.message}</p>}
@@ -124,7 +146,7 @@ export function HoroshopSelectionsPage() {
       setMerge([]); setBuilder(undefined); refresh(); showToast('Вибірку «' + item.name + '» збережено.', 'success');
     }} /> : id ? detail.data && <Contents item={detail.data} key={id + detail.data.revision} refresh={refresh}
       close={() => setId('')} edit={() => setBuilder({ initial: detail.data })} copy={() => setBuilder({ sources: [detail.data!] })} />
-    : <section className="gs-panel">
+    : <fieldset className="gs-panel gs-library" disabled={remove.isPending || open.isPending}>
       <div className="gs-heading">
         <div className="gs-tabs">{['Усі', 'Мої', 'Надані мені'].map((label) =>
           <button key={label} type="button" aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}</div>
@@ -133,6 +155,8 @@ export function HoroshopSelectionsPage() {
       {merge.length > 0 && <div className="gs-actions">
         <button type="button" className="button button--secondary" disabled={!sources.length} onClick={() => setBuilder({ sources })}>
           {sources.length > 1 ? 'Об’єднати у нову вибірку (' + sources.length + ')' : 'Створити копію'}</button>
+        {sources.length > 1 && sources.every((row) => row.owned) &&
+          <button type="button" className="gs-link gs-danger" onClick={() => void removeOwned(sources)}>Видалити вибрані ({sources.length})</button>}
         <button type="button" className="gs-link" onClick={() => setMerge([])}>Скасувати вибір</button>
       </div>}
       {list.isLoading ? <p role="status">Завантажуємо вибірки…</p> : !rows.length && !error &&
@@ -144,9 +168,13 @@ export function HoroshopSelectionsPage() {
           <span><b>{row.name}</b>{row.isNew && <em>Нова</em>}<small>{info(row)}</small></span>
           <span>{row.productCount} товарів · {row.modificationCount} модифікацій<small>З фото {row.withPhotos} із {row.itemCount}</small></span>
         </button>
-        <button className="gs-link" type="button" disabled={pin.isPending} aria-pressed={row.pinned} onClick={() => pin.mutate(row)}>
-          {row.pinned ? 'Відкріпити' : 'Закріпити'}</button>
+        <div className="gs-row-actions">
+          <button className="gs-link" type="button" disabled={pin.isPending} aria-pressed={row.pinned} onClick={() => pin.mutate(row)}>
+            {row.pinned ? 'Відкріпити' : 'Закріпити'}</button>
+          {row.owned && <button type="button" className="gs-link gs-danger" aria-label={'Видалити вибірку ' + row.name}
+            onClick={() => void removeOwned([row])}>Видалити</button>}
+        </div>
       </article>)}</div>
-    </section>}
+    </fieldset>}
   </div>;
 }

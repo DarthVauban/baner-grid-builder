@@ -21,10 +21,10 @@ const selection: SelectionDetails = {
   }]
 };
 
-function mount(view: ReactNode) {
+function mount(view: ReactNode, items = [selection]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(['tool-access'], ['horoshop_selections', 'horoshop_feeds']);
-  vi.spyOn(api.horoshopSelections, 'list').mockResolvedValue([selection]);
+  vi.spyOn(api.horoshopSelections, 'list').mockResolvedValue(items);
   return render(<QueryClientProvider client={client}><MemoryRouter><ToastProvider><ConfirmDialogProvider>
     {view}
   </ConfirmDialogProvider></ToastProvider></MemoryRouter></QueryClientProvider>);
@@ -55,7 +55,7 @@ describe('Horoshop selection library', () => {
     const shared = { ...selection, owned: false, isNew: false };
     const open = vi.spyOn(api.horoshopSelections, 'open').mockResolvedValue(shared);
     mount(<HoroshopSelectionsPage />);
-    const row = await screen.findByRole('button', { name: /Новинки/ });
+    const row = await screen.findByRole('button', { name: /^Новинки/ });
     expect(open).not.toHaveBeenCalled();
     fireEvent.click(row);
     expect(await screen.findByText('Phone Black')).toBeInTheDocument();
@@ -65,6 +65,24 @@ describe('Horoshop selection library', () => {
     expect(screen.getByText('Створити копію')).toBeInTheDocument();
     expect(screen.queryByText('Редагувати')).toBeNull();
     expect(screen.queryByText('Видалити')).toBeNull();
+  });
+
+  it('deletes owned lists from the library only after confirmation and preserves shared lists', async () => {
+    const remove = vi.spyOn(api.horoshopSelections, 'remove').mockResolvedValue({ deleted: true });
+    mount(<HoroshopSelectionsPage />, [
+      selection, { ...selection, id: 'second', name: 'Старі' }, { ...selection, id: 'shared', name: 'Чужі', owned: false }
+    ]);
+    await screen.findByText('Чужі');
+    expect(screen.queryByLabelText('Видалити вибірку Чужі')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Видалити вибірку Новинки'));
+    fireEvent.click(screen.getByText('Скасувати'));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Вибрати Новинки'));
+    fireEvent.click(screen.getByLabelText('Вибрати Старі'));
+    fireEvent.click(screen.getByText('Видалити вибрані (2)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Видалити' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+    expect(remove.mock.calls).toEqual([['selection-1', 1], ['second', 1]]);
   });
 
   it('saves the exact previewed modification as a fixed selection by default', async () => {

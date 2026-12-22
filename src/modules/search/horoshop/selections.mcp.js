@@ -58,7 +58,7 @@ export function registerSelectionTools(server, userId, runTool) {
     inputSchema: { selectionId, revision: selectionRevision }, annotations: { ...write, destructiveHint: true }
   }, runTool(({ selectionId: id, revision }) => selections.remove(userId, id, revision)));
   server.registerTool('horoshop_selections_apply', {
-    title: 'Відкрити в інструменті', description: 'Apply an explicitly selected global list. photos creates or resumes a personal working copy and returns photoSelectionId for horoshop_photo_* tools. Other tools resolve unique parent IDs; partialProductCount indicates expanded groups. No external publication.',
+    title: 'Відкрити в інструменті', description: 'Apply an explicitly selected global list. photos creates or resumes a personal working copy and returns photoSelectionId for horoshop_photo_* tools. parameters keeps individual modifications and returns the selectionId and revision for horoshop_parameters_list. Other tools resolve unique parent IDs; partialProductCount indicates expanded groups. No external publication.',
     inputSchema: { selectionId, tool: selectionTool, fresh: z.boolean().optional().describe('Only for photos on explicit request. Keep the old queue and create a fresh snapshot.') }, annotations: write
   }, runTool(({ selectionId: id, tool, fresh }) => selections.apply(userId, id, tool, fresh)));
 }

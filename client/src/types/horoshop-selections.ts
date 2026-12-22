@@ -1,7 +1,7 @@
 import type { FeedState } from './horoshop-feeds';
 
 export type SelectionMode = 'fixed' | 'dynamic';
-export type SelectionTool = 'photos' | 'fields' | 'popularity' | 'stickers' | 'feeds' | 'related';
+export type SelectionTool = 'parameters' | 'photos' | 'fields' | 'popularity' | 'stickers' | 'feeds' | 'related';
 
 export interface SelectionFilters {
   search?: string;
@@ -91,6 +91,11 @@ export interface SelectionOptions {
 export interface ProductSelectionResult extends SelectionCounts {
   productIds: string[];
   articles: string[];
+}
+
+export interface ParameterSelectionResult extends SelectionCounts {
+  selectionId: string;
+  revision: number;
 }
 
 export interface PhotoSelectionResult {

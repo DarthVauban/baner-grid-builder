@@ -1,0 +1,42 @@
+.mp-page { min-width: 0; }
+.mp-empty { text-align: center; justify-items: center; padding: 48px 18px; }
+.mp-empty svg { color: var(--brand-dark); }
+.mp-page .mp-actions { border-color: var(--brand); }
+.mp-page .mp-source:not(.gs-item) { display: flex; align-items: center; cursor: pointer; }
+.mp-row, .mp-change {
+  display: grid;
+  grid-template-columns: minmax(220px, 32%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  overflow-wrap: anywhere;
+}
+.mp-product { display: flex; gap: 14px; align-items: center; min-width: 0; }
+.mp-product img, .mp-product > svg {
+  width: 60px;
+  height: 60px;
+  flex-shrink: 0;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+}
+.mp-product > svg { color: var(--muted); padding: 15px; background: var(--surface-soft); }
+.mp-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(205px, 100%), 1fr)); gap: 14px; }
+.mp-page .mp-input:not(.gs-item) { display: flex; flex-direction: column; gap: 5px; }
+.mp-input small { font-weight: 400; font-size: 12px; }
+.mp-input .gs-link { margin-left: 8px; padding: 0; }
+.mp-page .mp-input.is-changed input { border-color: var(--brand); background-color: var(--brand-soft); }
+.mp-extra { margin-top: 10px; padding: 10px 0; font-size: 13px; color: var(--muted); }
+.mp-extra summary { color: var(--brand-dark); }
+.mp-values { display: grid; gap: 12px; }
+.mp-change { grid-template-columns: minmax(160px, 1fr) minmax(175px, 1fr) minmax(120px, .65fr); padding: 12px 0 0; }
+.mp-pair del { color: var(--muted); }
+.mp-pair strong { color: var(--brand-dark); }
+.mp-ok { color: var(--success); }
+@media (max-width: 850px) {
+  .mp-row, .mp-change { grid-template-columns: 1fr; gap: 10px; }
+  .mp-product img, .mp-product > svg { width: 45px; height: 45px; }
+  .mp-page .mp-actions .gs-actions { flex-direction: column-reverse; align-items: stretch; width: 100%; }
+}

@@ -2,6 +2,7 @@ import type { HoroshopCatalogSyncStatus, HoroshopIntegration } from '../types/in
 import { horoshopStickers } from './api-horoshop-stickers';
 import { horoshopPopularity } from './api-horoshop-popularity';
 import { horoshopSelections } from './api-horoshop-selections';
+import { horoshopParameters } from './api-horoshop-parameters';
 import { horoshopFeeds } from './api-horoshop-feeds';
 import { horoshopProductFields } from './api-horoshop-product-fields';
 import type { HoroshopCatalogFeed, HoroshopCatalogParams } from '../types/horoshop-catalog';
@@ -45,6 +46,7 @@ export const horoshopApi = {
   horoshopPopularity,
   horoshopFeeds,
   horoshopSelections,
+  horoshopParameters,
   horoshopProductFields,
   horoshopCatalog: {
     selection: (productIds: string[], filters: HoroshopCatalogParams, signal?: AbortSignal) => request<HoroshopCatalogFeed>(

@@ -41,6 +41,7 @@ export const shareSelectionInput = z.union([
   z.object({ revokeUserId: uuid }).strict()
 ]);
 export const selectionToolIds = {
+  parameters: 'horoshop_modification_parameters',
   photos: 'horoshop_photo_parser', feeds: 'horoshop_feeds', stickers: 'horoshop_stickers',
   popularity: 'horoshop_popularity', fields: 'horoshop_product_fields', related: 'horoshop_related_products'
 };

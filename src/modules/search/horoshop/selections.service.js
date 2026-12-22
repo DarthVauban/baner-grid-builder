@@ -263,6 +263,15 @@ async function pin(userId, id, pinned) {
   return { pinned };
 }
 
+export async function parameterSelection(userId, id) {
+  const ctx = await context(pool, userId, 'parameters');
+  const row = await accessible(ctx, id);
+  const data = await catalog(ctx, scopeOf([row]));
+  const items = selectionItems(row, data);
+  checkSize(items.length);
+  return { connection: ctx.connection, id, revision: row.revision, name: row.name, items };
+}
+
 async function apply(userId, id, tool, fresh = false) {
   return transaction(async (db) => {
     const ctx = await context(db, userId, tool);
@@ -277,6 +286,9 @@ async function apply(userId, id, tool, fresh = false) {
     const items = selectionItems(row, data);
     if (!items.length) throw new AppError(422, 'SELECTION_EMPTY', 'У вибірці немає доступних позицій.');
     checkSize(items.length);
+    if (tool === 'parameters') {
+      return { selectionId: id, revision: row.revision, ...selectionCounts(items) };
+    }
     if (tool !== 'photos') {
       const parents = new Map(items.map((item) => [item.productId, item.productSku]));
       return { productIds: [...parents.keys()], articles: [...parents.values()], ...selectionCounts(items) };
