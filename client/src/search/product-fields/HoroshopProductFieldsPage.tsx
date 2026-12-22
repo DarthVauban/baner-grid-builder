@@ -7,6 +7,7 @@ import { Icon } from '../../components/Icon';
 import { ModalDialog } from '../../components/ModalDialog';
 import { StyledSelect } from '../../components/StyledSelect';
 import { api } from '../../lib/api';
+import { SelectionPicker } from '../selections/SelectionPicker';
 import { useToast } from '../../toast/ToastContext';
 import type { FeedResolution } from '../../types/horoshop-feeds';
 import type { DescriptionBlockSettings, ProductFieldFilters, ProductFieldOperation, ProductFieldProduct } from '../../types/horoshop-product-fields';
@@ -373,6 +374,12 @@ export function HoroshopProductFieldsPage() {
       </nav>
       {error && !actionScope && !searchOpen && <div className="hf-error" role="alert">{error}</div>}
 
+      {display === 'catalog' && <SelectionPicker tool="fields" disabled={busy} onProducts={({ articles, productIds }) => {
+        changeFilters(emptyFilters);
+        setSearchText(articles.join('\n'));
+        setListIds(productIds);
+        setSelected(new Set(productIds));
+      }} />}
       {display === 'catalog' && <section className="hp-panel" aria-label="Каталог товарів">
         <div className="hp-filters product-fields-filters">
           <div className="hp-search hp-filter-field">

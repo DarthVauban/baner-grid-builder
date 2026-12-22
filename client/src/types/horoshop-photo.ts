@@ -3,6 +3,7 @@ export type HoroshopPhotoPublishStatus = 'draft' | 'publishing' | 'published' | 
 export type HoroshopPhotoPublicationMode = 'append' | 'replace';
 
 export interface HoroshopPhotoSelectionSummary {
+  personal?: boolean;
   id: string;
   name: string;
   matchedCount: number;

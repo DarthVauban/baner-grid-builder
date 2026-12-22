@@ -117,12 +117,18 @@
   </header>
   <section class="section" aria-label="Керування вибіркою">
     <div class="toolbar">
-      <label class="selection">Вибірка товарів<select id="selection" disabled><option>Завантаження…</option></select></label>
+      <button class="btn" id="load-library" hidden>Глобальні вибірки</button>
+      <label class="selection">Черга фото<select id="selection" disabled><option>Завантаження…</option></select></label>
       <button class="btn" id="refresh" disabled>Оновити</button>
       <button class="btn primary" id="start" disabled>Запустити пошук</button>
       <button class="btn danger" id="pause" disabled>Зупинити пошук</button>
       <button class="btn" id="mark-ready-feeds" hidden disabled>Google + Facebook для всіх із фото</button>
       <button class="btn primary" id="publish-feeds" hidden disabled>Передати рекламні фіди</button>
+    </div>
+    <div class="toolbar" id="library" hidden>
+      <label class="selection">Глобальна вибірка<select id="global-selection" disabled></select></label>
+      <button class="btn" id="apply-selection" disabled>Відкрити для фото</button>
+      <button class="btn" id="manage-selections">Керувати вибірками ↗</button>
     </div>
     <p class="message" id="message" role="status" aria-live="polite">Підключаємося до робочого простору…</p>
   </section>
@@ -221,7 +227,7 @@
     function authMessage(error) { return error?.message || 'Не вдалося з’єднатися з робочим простором.'; }
     function renderSelector() {
       elements.selection.replaceChildren();
-      if (!state.selections.length) elements.selection.append(make('option', 'Немає доступних вибірок'));
+      if (!state.selectionId) elements.selection.append(new Option(state.selections.length ? 'Оберіть чергу фото' : 'Немає доступних черг', ''));
       for (const selection of state.selections) {
         const option = make('option', selection.name + ' · ' + selection.itemCount);
         option.value = selection.id;
@@ -235,6 +241,9 @@
       const enabled = Boolean(state.initialized && state.selectionId && state.selection && !state.action);
       elements.selection.disabled = !state.initialized || !state.selections.length || state.action;
       elements.refresh.disabled = state.refreshing || state.action;
+      byId('load-library').disabled = state.refreshing || state.action;
+      byId('apply-selection').disabled = state.refreshing || state.action || !byId('global-selection').value;
+      byId('global-selection').disabled = state.action;
       elements.start.disabled = !enabled || !state.selection.targets.length;
       elements.start.textContent = search && search.status !== 'completed' ? 'Продовжити пошук' : 'Запустити пошук';
       elements.pause.disabled = !enabled || !search || ['completed', 'paused', 'ready_to_finish'].includes(search.status);
@@ -526,6 +535,8 @@
       do {
         const result = readResult(await tool('horoshop_photo_list_selections', { offset }));
         state.feedAccess = result.canManageFeeds === true;
+        byId('load-library').hidden = !result.canUseSelections;
+        if (!result.canUseSelections) byId('library').hidden = true;
         state.workspaceUrl = result.workspaceUrl || state.workspaceUrl;
         selections.push(...(result.selections || []));
         offset = result.nextOffset ?? null;
@@ -533,7 +544,7 @@
       state.selections = selections;
       state.lastListAt = Date.now();
       const preferred = state.requestedId || state.selectionId;
-      const id = selections.find((row) => row.id === preferred)?.id || selections[0]?.id || null;
+      const id = selections.find((row) => row.id === preferred)?.id || selections.find((row) => !row.personal)?.id || null;
       state.requestedId = null;
       if (id !== state.selectionId) chooseSelection(id);
       else renderSelector();
@@ -576,6 +587,45 @@
         }
       }
     }
+    const globalSelect = byId('global-selection');
+    globalSelect.addEventListener('change', renderControls);
+    byId('manage-selections').addEventListener('click', () => {
+      if (safeUrl(state.workspaceUrl)) void openLink(new URL('/tools/horoshop-selections', state.workspaceUrl).href);
+    });
+    byId('load-library').addEventListener('click', async () => {
+      state.action = true;
+      state.error = '';
+      globalSelect.replaceChildren(new Option('Оберіть вибірку', ''));
+      renderControls();
+      try {
+        let offset = 0;
+        do {
+          const result = readResult(await tool('horoshop_selections_list', { offset }));
+          for (const row of result.items) {
+            const label = [row.pinned && '★', row.isNew && 'Нова', row.name, !row.owned && row.owner,
+              row.mode === 'dynamic' && 'Динамічна', row.itemCount + ' поз.'].filter(Boolean).join(' · ');
+            globalSelect.append(new Option(label, row.id));
+          }
+          offset = result.nextOffset ?? null;
+        } while (offset !== null);
+        if (globalSelect.options.length === 1) globalSelect.options[0].text = 'Немає збережених вибірок';
+        byId('library').hidden = false;
+      } catch (error) { state.error = authMessage(error); }
+      finally { state.action = false; renderControls(); }
+    });
+    byId('apply-selection').addEventListener('click', async () => {
+      if (!globalSelect.value || state.action) return;
+      state.action = true;
+      renderControls();
+      try {
+        const result = readResult(await tool('horoshop_selections_apply', { selectionId: globalSelect.value, tool: 'photos' }));
+        state.requestedId = result.photoSelectionId;
+        byId('library').hidden = true;
+        globalSelect.value = '';
+      } catch (error) { state.error = authMessage(error); }
+      finally { state.action = false; renderControls(); }
+      if (state.requestedId) await refresh({ reloadList: true });
+    });
     elements.selection.addEventListener('change', () => {
       chooseSelection(elements.selection.value);
       void refresh();

@@ -69,6 +69,13 @@ router.get('/catalog', asyncHandler(async (req, res) => {
   res.json({ data: await horoshopCatalogService.catalog(input) });
 }));
 
+router.post('/catalog/selection', asyncHandler(async (req, res) => {
+  const { filters, productIds } = parseInput(z.object({
+    filters: catalogQuerySchema, productIds: z.array(z.string().uuid()).max(5000)
+  }).strict(), req.body);
+  res.json({ data: await horoshopCatalogService.catalog({ ...filters, productIds }) });
+}));
+
 router.post('/sync', asyncHandler(async (req, res) => {
   const started = await horoshopCatalogService.startSync('manual', req.user.id);
   res.status(202).json({

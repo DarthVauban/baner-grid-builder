@@ -7,6 +7,7 @@ import { Icon } from '../../components/Icon';
 import { ModalDialog } from '../../components/ModalDialog';
 import { StyledSelect } from '../../components/StyledSelect';
 import { api } from '../../lib/api';
+import { SelectionPicker } from '../selections/SelectionPicker';
 import { useToast } from '../../toast/ToastContext';
 import type { FeedAction, FeedChoice, FeedFilters, FeedOperation, FeedProduct, FeedResolution, FeedState } from '../../types/horoshop-feeds';
 import { FeedOperationRows, actionLabel, choices, feedLabels, stateLabels, statusLabels } from './FeedOperationRows';
@@ -182,6 +183,12 @@ export function HoroshopFeedsPage() {
       <nav className="hp-tabs" aria-label="Розділи інструмента"><button className={display === 'history' ? '' : 'is-active'} type="button" onClick={() => go('catalog')}>Каталог</button><button className={display === 'history' ? 'is-active' : ''} type="button" onClick={() => go('history')}>Історія операцій</button></nav>
       {error && !drawer && !searchOpen && <div className="hf-error" role="alert">{error}</div>}
 
+      {display === 'catalog' && <SelectionPicker tool="feeds" disabled={busy} onProducts={({ articles, productIds }) => {
+        changeFilters(emptyFilters);
+        setSearchText(articles.join('\n'));
+        setListIds(productIds);
+        setSelected(new Set(productIds));
+      }} />}
       {display === 'catalog' && <section className="hp-panel" aria-label="Каталог товарів">
         <div className="hp-filters hf-filters">
           <div className="hp-search hp-filter-field"><span>Назва або артикул</span><button className="hp-search-trigger" type="button" aria-label="Назва або артикул" disabled={busy} onClick={openSearch}><span>{listIds === null ? searchText || 'Введіть назву або артикул' : `Список із ${searchText.split(/\r?\n/u).length} значень`}</span><Icon name="chevronRight" size={16} /></button></div>

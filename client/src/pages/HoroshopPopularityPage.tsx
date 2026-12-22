@@ -6,6 +6,7 @@ import { HoroshopProductSearchDialog } from '../components/HoroshopProductSearch
 import { Icon } from '../components/Icon';
 import { StyledSelect, type StyledSelectOption } from '../components/StyledSelect';
 import { api } from '../lib/api';
+import { SelectionPicker } from '../search/selections/SelectionPicker';
 import { useToast } from '../toast/ToastContext';
 import type {
   PopularityAction, PopularityFilters, PopularityOperation, PopularityOperationItem,
@@ -311,6 +312,12 @@ export function HoroshopPopularityPage() {
       {catalogData.integration.status !== 'connected' && !catalogSyncRunning && <p className="hp-note is-warning">Операції з популярністю будуть доступні після завершення синхронізації каталогу.</p>}
       <nav className="hp-tabs" aria-label="Розділи інструменту"><button className={display === 'history' ? '' : 'is-active'} type="button" onClick={() => setDisplay('catalog')}>Каталог</button><button className={display === 'history' ? 'is-active' : ''} type="button" onClick={() => setDisplay('history')}>Історія операцій</button></nav>
 
+      {display === 'catalog' && <SelectionPicker tool="popularity" disabled={busy} onProducts={({ articles, productIds }) => {
+        changeFilters(initialFilters);
+        setSearchText(articles.join('\n'));
+        setListProductIds(productIds);
+        setSelectedIds(new Set(productIds));
+      }} />}
       {display === 'catalog' && <section className="hp-panel" aria-label="Каталог товарів">
         <div className="hp-filters">
           <div className="hp-search hp-filter-field"><span>Назва або артикул</span><button className="hp-search-trigger" type="button" aria-label="Назва або артикул" onClick={openSearch}><span>{searchSummary}</span><Icon name="chevronRight" size={16} /></button></div>

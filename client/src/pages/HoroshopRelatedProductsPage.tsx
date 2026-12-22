@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon';
 import { StyledSelect } from '../components/StyledSelect';
 import { HoroshopAccessoryManager } from '../components/horoshop/HoroshopAccessoryManager';
 import { api } from '../lib/api';
+import { SelectionPicker } from '../search/selections/SelectionPicker';
 import { horoshopAvailability } from '../lib/horoshop-availability';
 import type {
   HoroshopCatalogModification,
@@ -165,6 +166,7 @@ function ProductTreeNode({ product, expanded, onToggle }: {
 export function HoroshopRelatedProductsPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'catalog' | 'accessories'>('catalog');
+  const [scope, setScope] = useState<string[] | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
@@ -186,8 +188,8 @@ export function HoroshopRelatedProductsPage() {
     search, category, availability, visibility, state, page, pageSize: 25
   }), [availability, category, page, search, state, visibility]);
   const catalog = useQuery({
-    queryKey: ['horoshop-catalog', params],
-    queryFn: ({ signal }) => api.horoshopCatalog.list(params, signal),
+    queryKey: ['horoshop-catalog', params, scope],
+    queryFn: ({ signal }) => scope ? api.horoshopCatalog.selection(scope, params, signal) : api.horoshopCatalog.list(params, signal),
     placeholderData: (previous) => previous,
     refetchInterval: (query) => query.state.data?.integration.status === 'syncing' ? 2_000 : 30_000
   });
@@ -238,6 +240,12 @@ export function HoroshopRelatedProductsPage() {
         <button type="button" className={activeTab === 'accessories' ? 'is-active' : ''} aria-current={activeTab === 'accessories' ? 'page' : undefined} onClick={() => setActiveTab('accessories')}><Icon name="link" size={18} />Керування аксесуарами</button>
       </nav>
 
+      {activeTab === 'catalog' && <SelectionPicker tool="related" onProducts={({ productIds }) => {
+        setPage(1); setSearchInput(''); setSearch(''); setCategory(''); setAvailability('');
+        setVisibility('all'); setState('active'); setScope(productIds); setExpandedProducts(new Set());
+      }} />}
+      {activeTab === 'catalog' && scope && <button type="button" className="button button--secondary"
+        onClick={() => { setScope(null); setPage(1); }}>Очистити вибірку ({scope.length})</button>}
       {catalog.isLoading && <div className="task-list-state"><span className="loading-screen__pulse" /><p>Завантажуємо каталог Хорошоп…</p></div>}
       {catalog.isError && <div className="task-list-state task-list-state--error"><h2>Не вдалося завантажити каталог</h2><p>{catalog.error instanceof Error ? catalog.error.message : 'Повторіть спробу.'}</p><button className="button button--secondary task-list-state__action" type="button" onClick={() => void catalog.refetch()}>Спробувати ще</button></div>}
 
