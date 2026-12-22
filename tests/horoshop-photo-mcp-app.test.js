@@ -59,6 +59,9 @@ test('workspace app opens an owned selection, displays live activity and thumbna
               nextOffset: null, canUseSelections: true, canUseParameters: true, canManageFeeds: true, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
           } else if (name === 'horoshop_selections_list') {
             send(result({ items: [{ id: runId, name: 'Мої аксесуари', isNew: true, itemCount: 1 }], nextOffset: null }));
+          } else if (name === 'horoshop_parameters_fill_status') {
+            assert.equal(args.selectionId, runId);
+            send(result({ fillId: firstId, done: 4, total: 12, working: 8, workerLimit: 10, proposed: 9, skipped: 1, created: 2 }));
           } else if (name === 'horoshop_parameters_list') {
             assert.deepEqual({ ...args }, { selectionId: runId, offset: 0, live: true });
             send(result({ name: 'Мої аксесуари', items: [{ sku: 'SKU-1', title: 'Hoco',
@@ -153,6 +156,14 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     byId('show-parameters').click();
     await waitFor(() => byId('parameter-rows').textContent.includes('Колір — Білий'));
     assert.equal(byId('parameter-next').disabled, true);
+    byId('start-fill').click();
+    await waitFor(() => calls.some(entry => entry.method === 'ui/message' &&
+      entry.params.content[0].text.includes('horoshop-parameter-fill') && entry.params.content[0].text.includes(runId)));
+    byId('fill-progress').click();
+    await waitFor(() => byId('fill-summary').textContent.includes('Виконавців 8/10'));
+    byId('fill-parameters').click();
+    await waitFor(() => calls.some(entry => entry.method === 'ui/open-link' &&
+      entry.params.url.endsWith('globalSelection=' + runId + '&tab=fill')));
     byId('edit-parameters').click();
     await waitFor(() => calls.some((entry) => entry.method === 'ui/open-link' &&
       entry.params.url === 'https://mt-panel.sbs/tools/horoshop-modification-parameters?globalSelection=' + runId));

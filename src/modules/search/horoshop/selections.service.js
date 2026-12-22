@@ -267,13 +267,15 @@ export function parameterContext(userId, db = pool) {
   return context(db, userId, 'parameters');
 }
 
-export async function parameterSelection(userId, id) {
+export async function parameterSelection(userId, id, { withItems = true } = {}) {
   const ctx = await context(pool, userId, 'parameters');
   const row = await accessible(ctx, id);
+  const info = { connection: ctx.connection, id, revision: row.revision, name: row.name };
+  if (!withItems) return info;
   const data = await catalog(ctx, scopeOf([row]));
   const items = selectionItems(row, data);
   checkSize(items.length);
-  return { connection: ctx.connection, id, revision: row.revision, name: row.name, items };
+  return { ...info, items };
 }
 
 async function apply(userId, id, tool, fresh = false) {

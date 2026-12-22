@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mobile-trend-workspace",
-  "version": "0.6.0",
-  "description": "Вибірки Хорошоп, параметри модифікацій, шаблони й довідники значень, фотографії та рекламні фіди в Mobile Trend Workspace.",
+  "version": "0.7.0",
+  "description": "Автозаповнення характеристик Хорошоп із джерелами, глобальні вибірки, довідники, фото товарів і рекламні фіди Mobile Trend Workspace.",
   "author": { "name": "Mobile Trend" },
   "homepage": "https://mt-panel.sbs",
   "extensions": {
@@ -10,14 +10,14 @@
       "interface": {
         "displayName": "Mobile Trend Workspace",
         "shortDescription": "Інструменти Хорошоп",
-        "longDescription": "Зіставляйте поля каталогу з українськими назвами в шаблонах Хорошопа, оновлюйте списки значень і захищайте ручні правки. Створюйте вибірки, перевіряйте параметри модифікацій перед передачею, стежте за підготовкою фото й керуйте відмітками Google Merchant Center і Facebook.",
+        "longDescription": "Заповнюйте порожні характеристики вибірки з допомогою до 10 субагентів Codex. Звіряйте джерела, формати шаблонів і нові значення довідників, переглядайте пропуски й підтверджуйте передачу змін. Керуйте вибірками, фото товарів та рекламними фідами Google і Facebook.",
         "developerName": "Mobile Trend",
         "category": "Productivity",
         "capabilities": ["Interactive"],
         "logo": "./assets/logo.svg",
         "composerIcon": "./assets/logo.svg",
         "brandColor": "#FFD500",
-        "defaultPrompt": ["Підготуй фото для поточної вибірки Хорошоп.", "Відкрий Mobile Trend Workspace та покажи прогрес фото товарів.", "Відміть Google і Facebook для всіх товарів вибірки з готовими фото в робочому просторі."]
+        "defaultPrompt": ["Автоматично заповни характеристики вибраних товарів Хорошоп і покажи звіт.", "Підготуй фото для поточної вибірки Хорошоп.", "Відміть Google і Facebook для всіх товарів вибірки з готовими фото в робочому просторі."]
       }
     }
   }

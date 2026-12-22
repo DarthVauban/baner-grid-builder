@@ -4,6 +4,7 @@ import { titleOf } from './catalog-selection.domain.js';
 import { parameterContext, transaction } from './selections.service.js';
 import { createParameterInventory } from './parameter-keys.js';
 import { buildRegistry, updateDictionary, updateMappings } from './parameter-registry.domain.js';
+import { auditStandard, setStandard } from './parameter-standards.js';
 
 const conflict = () => new AppError(409, 'PARAMETER_REGISTRY_STALE', 'Довідник або підключення змінилися. Оновіть дані та повторіть дію.');
 
@@ -87,6 +88,17 @@ async function list(userId, input) {
     items: matches.slice(input.offset, end), nextOffset: end < matches.length ? end : null };
 }
 
+export async function saveRegistry(db, args, userId, registry, source, input) {
+  const next = registry.revision + 1;
+  await db.query(`INSERT INTO search_horoshop_parameter_registry (connection_id,generation,revision,settings,updated_by)
+    VALUES ($1,$2,$3,$4::jsonb,$5) ON CONFLICT (connection_id,generation)
+    DO UPDATE SET revision = EXCLUDED.revision, settings = EXCLUDED.settings, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+  [...args, next, JSON.stringify(registry.settings), userId]);
+  await db.query(`INSERT INTO search_horoshop_parameter_registry_events (connection_id,generation,revision,actor_id,source,changes)
+    VALUES ($1,$2,$3,$4,$5,$6::jsonb)`, [...args, next, userId, source, JSON.stringify(input)]);
+  return next;
+}
+
 async function write(userId, input, manual, operation) {
   return transaction(async (db) => {
     const { connection } = await parameterContext(userId, db);
@@ -95,23 +107,24 @@ async function write(userId, input, manual, operation) {
     const current = await db.query(`SELECT id FROM search_horoshop_connections
       WHERE id = $1 AND generation = $2 AND status = 'connected' FOR UPDATE`, args);
     if (!current.rowCount) throw conflict();
-    const { revision, observed, settings } = await readRegistry(connection, db);
+    const registry = await readRegistry(connection, db);
+    const { revision, observed, settings } = registry;
     if (revision !== input.revision) throw conflict();
     if (operation === 'dictionary') updateDictionary(settings, input, manual);
+    else if (operation === 'standard') setStandard(registry, input);
     else updateMappings(settings, input, observed, manual);
-    const next = revision + 1;
-    await db.query(`INSERT INTO search_horoshop_parameter_registry (connection_id,generation,revision,settings,updated_by)
-      VALUES ($1,$2,$3,$4::jsonb,$5) ON CONFLICT (connection_id,generation)
-      DO UPDATE SET revision = EXCLUDED.revision, settings = EXCLUDED.settings, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-    [...args, next, JSON.stringify(settings), userId]);
-    await db.query(`INSERT INTO search_horoshop_parameter_registry_events (connection_id,generation,revision,actor_id,source,changes)
-      VALUES ($1,$2,$3,$4,$5,$6::jsonb)`, [...args, next, userId, manual ? 'manual' : 'mcp', JSON.stringify(input)]);
+    const next = await saveRegistry(db, args, userId, registry, manual ? 'manual' : 'mcp', input);
     return { generation: connection.generation, revision: next, operation,
-      count: operation === 'dictionary' ? settings.dictionaries.find((d) => d.name === input.name).options.length : input.fields.length };
+      count: operation === 'dictionary' ? settings.dictionaries.find((d) => d.name === input.name).options.length : input.fields?.length ?? 1 };
   });
 }
 
 export const parameterRegistry = {
+  audit: async (userId, { template, key }) => {
+    const { connection } = await parameterContext(userId);
+    return { generation: connection.generation, ...auditStandard(await readRegistry(connection), template, key) };
+  },
+  standard: (userId, input, manual = false) => write(userId, input, manual, 'standard'),
   registry: list,
   map: (userId, input, manual = false) => write(userId, input, manual, 'map'),
   dictionary: (userId, input, manual = false) => write(userId, input, manual, 'dictionary')

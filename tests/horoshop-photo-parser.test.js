@@ -301,6 +301,42 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     const published = await call('parameters_publish', { operationId: preview.operationId, confirm: true });
     assert.equal(published.status, 'verified');
     assert.deepEqual(imports, [[{ article: offer.article, typeOfDevice: ['Камера', 'Телефон'] }]]);
+    offer.typeOfDevice = [];
+    const fill = (action, args = {}) => call('parameters_fill_' + action, { selectionId, ...args });
+    const started = await fill('start', { revision: live.revision });
+    assert.equal(started.workerLimit, 1);
+    const { fillId } = started;
+    const ref = { fillId, worker: 1 };
+    const job = await fill('claim', ref);
+    assert.ok(job.fields.some(f => f.key === item.key), JSON.stringify(job));
+    assert.equal((await fill('claim', ref)).claimId, job.claimId);
+    await fill('control', { fillId, action: 'pause' });
+    assert.equal((await fill('claim', ref)).status, 'paused');
+    await fill('control', { fillId, action: 'resume' });
+    const next = await fill('claim', ref);
+    assert.notEqual(next.claimId, job.claimId);
+    const answers = [{ key: item.key, values: ['камера', 'Планшет'], confidence: 'high',
+      sources: ['https://example.com/model'], evidence: 'Точна модифікація та характеристики' }];
+    await assert.rejects(fill('submit', { ...ref, claimId: job.claimId, answers }));
+    const report = await fill('submit', { ...ref, claimId: next.claimId, answers });
+    assert.deepEqual(report.created[0].values, ['Планшет']);
+    assert.equal((await fill('claim', ref)).status, 'empty');
+    await fill('control', { fillId, action: 'finish' });
+    const state = await fill('status');
+    assert.equal(state.done, 1);
+    assert.equal(state.accepted, 1);
+    assert.equal((await fill('start', { revision: live.revision })).status, 'finished');
+    const old = await fill('preview', { fillId, reviewRevision: state.reviewRevision });
+    const rejected = await fill('review', { fillId, reviewRevision: state.reviewRevision, jobId: report.jobId,
+      key: item.key, accepted: false });
+    await assert.rejects(call('parameters_publish', { operationId: old.operationId, confirm: true }));
+    assert.equal(imports.length, 1);
+    const accepted = await fill('review', { fillId, reviewRevision: rejected.reviewRevision, accepted: true });
+    const draft = await fill('preview', { fillId, reviewRevision: accepted.reviewRevision });
+    assert.equal(draft.changes[0].value, 'Камера;Планшет');
+    const sent = await call('parameters_publish', { operationId: draft.operationId, confirm: true });
+    assert.equal(sent.status, 'verified');
+    assert.equal((await fill('status')).published, 1);
     await call('selections_delete', { selectionId, revision: selection.revision });
   } finally {
     await pool.query('UPDATE search_horoshop_modifications SET source_data = $1::jsonb WHERE id = $2',
@@ -343,6 +379,95 @@ function mockProductPages(context) {
       ? { status: 302, location: rozetkaCategory }
       : { status: 200, contentType: 'text/html' }));
 }
+
+test('sibling variants wait for the active product and completed positions remain closed', async context => {
+  const { parameterFill } = await import('../src/modules/search/horoshop/parameter-fill.service.js');
+  const { horoshopSelections } = await import('../src/modules/search/horoshop/selections.service.js');
+  const { horoshopParameters } = await import('../src/modules/search/horoshop/parameters.service.js');
+  const selected = await horoshopSelections.save(ids.admin, {name:'Siblings',mode:'fixed',targets:[
+    {productId:ids.phone,modificationId:ids.blue},{productId:ids.phone,modificationId:ids.black},
+    {productId:ids.duplicatePhone,modificationId:null}
+  ]});
+  context.mock.method(horoshopParameters,'inspect',async ()=>({fields:[],categoryId:'',template:''}));
+  const run=(name,args)=>parameterFill[name](ids.admin,{selectionId:selected.id,...args});
+  try {
+    const {fillId,workerLimit}=await run('start',{revision:selected.revision,workerLimit:10});
+    assert.equal(workerLimit,2);
+    const jobs=await Promise.all([1,2].map(worker=>run('claim',{fillId,worker})));
+    const parent=jobs.find(job=>job.target.productId===ids.phone);
+    const other=jobs.find(job=>job.target.productId===ids.duplicatePhone);
+    const finish=({worker,claimId})=>run('submit',{fillId,worker,claimId,answers:[]});
+    await finish(other);
+    assert.equal((await run('claim',{fillId,worker:other.worker})).status,'waiting');
+    assert.equal((await run('claim',{fillId,worker:parent.worker})).claimId,parent.claimId);
+    await finish(parent);
+    const last=await run('claim',{fillId,worker:other.worker});
+    assert.equal(last.target.productId,ids.phone);
+    assert.notEqual(last.target.sku,parent.target.sku);
+    await finish(last);
+    assert.equal((await run('status',{filter:'all',offset:0})).done,3);
+    assert.equal((await run('claim',{fillId,worker:parent.worker})).status,'empty');
+  } finally {
+    await horoshopSelections.remove(ids.admin,selected.id,selected.revision);
+  }
+});
+
+test('ten concurrent parameter workers reserve distinct products, reuse additions and skip completed jobs', async context => {
+  const { parameterFill } = await import('../src/modules/search/horoshop/parameter-fill.service.js');
+  const { horoshopSelections } = await import('../src/modules/search/horoshop/selections.service.js');
+  const { horoshopParameters } = await import('../src/modules/search/horoshop/parameters.service.js');
+  const { readRegistry, parameterRegistry } = await import('../src/modules/search/horoshop/parameter-registry.service.js');
+  const idsToRemove = Array.from({length:10},()=>randomUUID());
+  const key = 'top.frequencyTest';
+  const source = { frequencyTest: [] };
+  for (const id of idsToRemove) {
+    await pool.query(`INSERT INTO search_horoshop_products
+      (id,connection_id,generation,external_id,sku,titles,source_data,active,visible,last_seen_sync_id)
+      VALUES ($1,$2,$3,$4,$4,$5::jsonb,$6::jsonb,TRUE,TRUE,$7)`,
+    [id,ids.connection,ids.generation,id,JSON.stringify({uk:id}),JSON.stringify(source),ids.sync]);
+  }
+  const selection = await horoshopSelections.save(ids.admin, {name:'Workers',mode:'fixed',
+    targets:idsToRemove.map(productId=>({productId,modificationId:null}))});
+  const selectionId=selection.id;
+  const run=(name,params)=>parameterFill[name](ids.admin,{selectionId,...params});
+  context.mock.method(horoshopParameters,'clientFactory',()=>({
+    authenticate:async ()=>'mock',
+    exportCatalog:async (_token,_offset,_limit,[article])=>({products:[{article,...source}],nextOffset:null})
+  }));
+  try {
+    const inventory=await parameterRegistry.registry(ids.admin,{search:'frequencyTest',offset:0});
+    const {generation}=inventory;
+    const list=await parameterRegistry.dictionary(ids.admin,{generation,revision:inventory.revision,name:'Test Hz',options:[{label:'60 Гц'}]});
+    await parameterRegistry.map(ids.admin,{generation,revision:list.revision,template:inventory.items[0].template || 'Example',
+      categoryIds:[inventory.items[0].categoryId],fields:[{key,type:'multi',scope:'variant',label:'Частота',dictionary:'Test Hz'}]});
+    const {fillId,workerLimit}=await run('start',{revision:selection.revision,workerLimit:10});
+    assert.equal(workerLimit,10);
+    const workers=idsToRemove.map((_,i)=>({fillId,worker:i+1}));
+    const jobs=await Promise.all(workers.map(w=>run('claim',w)));
+    assert.equal(new Set(jobs.map(j=>j.target.productId)).size,10);
+    await assert.rejects(run('control',{fillId,action:'finish'}));
+    const stale=jobs[0].claimId;
+    await run('release',{...workers[0],claimId:stale,reason:'interrupted'});
+    jobs[0]=await run('claim',workers[0]);
+    assert.notEqual(jobs[0].claimId,stale);
+    const reports=await Promise.all(jobs.map((job,i)=>run('submit',{...workers[i],claimId:job.claimId,answers:[{
+      key,values:[i%2?'120Hz':'120  ГЦ'],sources:['https://example.com/'+job.target.sku],
+      confidence:'high',evidence:'Перевірено модель'
+    }]})));
+    assert.equal(reports.flatMap(r=>r.created).length,1);
+    const registry=await readRegistry({id:ids.connection,generation:ids.generation});
+    assert.equal(registry.dictionaries.get('Test Hz').options.filter(o=>o.label==='120 Гц').length,1);
+    assert.equal((await run('claim',workers[1])).status,'empty');
+    const finished=await run('control',{fillId,action:'finish'});
+    await run('retry',{fillId,jobIds:[reports[3].jobId],reviewRevision:finished.reviewRevision});
+    const retried=await run('claim',workers[0]);
+    assert.equal(retried.target.sku,jobs[3].target.sku);
+    assert.equal((await run('claim',workers[1])).status,'empty');
+  } finally {
+    await horoshopSelections.remove(ids.admin,selectionId,selection.revision);
+    for(const id of idsToRemove) await pool.query('DELETE FROM search_horoshop_products WHERE id=$1',[id]);
+  }
+});
 
 test('MCP source checks reject non-product routes and live redirects to other products', async () => {
   const invalid = { code: 'PHOTO_MCP_INVALID_PRODUCT_PAGE' };
@@ -406,7 +531,8 @@ test('Codex authenticates, queues an exact modification, tracks local review and
       'horoshop_selections_get', 'horoshop_selections_create', 'horoshop_selections_update',
       'horoshop_selections_pin', 'horoshop_selections_share', 'horoshop_selections_delete', 'horoshop_selections_apply',
       'horoshop_parameters_list', 'horoshop_parameters_preview', 'horoshop_parameters_publish', 'horoshop_parameters_history',
-      'horoshop_parameters_registry', 'horoshop_parameters_map', 'horoshop_parameters_dictionary'
+      'horoshop_parameters_registry', 'horoshop_parameters_map', 'horoshop_parameters_dictionary', 'horoshop_parameters_audit',
+      ...['start','status','claim','submit','release','control','retry','review','preview'].map(name=>'horoshop_parameters_fill_'+name)
     ]);
     const registry = (await call('horoshop_parameters_registry', {})).data;
     const stamp = { generation: registry.generation, revision: registry.revision };
@@ -470,7 +596,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.equal(projected.data.partialProductCount, 1);
     assert.equal((await call('horoshop_selections_delete', { selectionId: globalId, revision: 1 })).data.deleted, true);
     const appTool = list.body.result.tools.find((tool) => tool.name === 'mobile_trend_workspace');
-    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v4');
+    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v5');
     assert.deepEqual(appTool._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
     const resources = await rpc('resources/list', {}).expect(200);
     assert.equal(resources.body.result.resources[0].uri, appTool._meta.ui.resourceUri);

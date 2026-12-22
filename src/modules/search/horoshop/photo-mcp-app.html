@@ -137,6 +137,10 @@
   <section class="section" id="parameter-panel" aria-label="Параметри вибірки" hidden>
     <div class="section-heading"><h2 id="parameter-title">Параметри вибірки</h2>
       <button class="btn" id="edit-parameters">Відкрити редактор ↗</button>
+      <button class="btn" id="fill-parameters">Автозаповнення ↗</button>
+      <button class="btn" id="start-fill">Запустити пошук характеристик</button>
+      <button class="btn" id="fill-progress">Прогрес заповнення</button>
+      <div id="fill-summary" role="status"></div>
     </div>
     <div id="parameter-rows" aria-live="polite"></div>
     <div class="toolbar">
@@ -608,6 +612,7 @@
     const panel = byId('parameter-panel');
     let parameterRequest = 0;
     function closeParameters() {
+      byId('fill-summary').textContent = '';
       parameterRequest += 1;
       panel.hidden = true;
       byId('parameter-rows').replaceChildren();
@@ -651,10 +656,37 @@
     });
     byId('show-parameters').addEventListener('click', () => loadParameters(0));
     byId('parameter-close').addEventListener('click', closeParameters);
-    byId('edit-parameters').addEventListener('click', () => {
+    byId('start-fill').addEventListener('click', async () => {
+      const selectionId = globalSelect.value;
+      if (!selectionId || byId('show-parameters').hidden) return;
+      const summary = byId('fill-summary');
+      byId('start-fill').disabled = true;
+      try {
+        await call('ui/message', { role: 'user', content: [{ type: 'text', text:
+          'Автоматично заповни порожні характеристики вибірки Хорошоп ' + selectionId +
+          ' за навичкою Mobile Trend Workspace «horoshop-parameter-fill» з 10 субагентами. Підготуй звіт без передачі в магазин.' }] });
+        if (globalSelect.value === selectionId) summary.textContent = 'Завдання передано координатору Codex.';
+      } catch (error) { if (globalSelect.value === selectionId) summary.textContent = authMessage(error); }
+      finally { byId('start-fill').disabled = false; }
+    });
+    byId('fill-progress').addEventListener('click', async () => {
+      const selectionId = globalSelect.value;
+      const summary = byId('fill-summary');
+      if (!selectionId) return;
+      summary.textContent = 'Оновлюємо…';
+      try {
+        const data = readResult(await tool('horoshop_parameters_fill_status', { selectionId }));
+        if (globalSelect.value !== selectionId) return;
+        summary.textContent = data.fillId ? 'Опрацьовано ' + data.done + ' із ' + data.total +
+          ' · Виконавців ' + data.working + '/' + data.workerLimit + ' · Пропозицій ' + data.proposed +
+          ' · Пропущено ' + data.skipped + ' · Нових значень ' + data.created : 'Чергу ще не створено.';
+      } catch (error) { if (globalSelect.value === selectionId) summary.textContent = error.message; }
+    });
+    for (const button of ['edit-parameters', 'fill-parameters']) byId(button).addEventListener('click', () => {
       if (globalSelect.value && safeUrl(state.workspaceUrl)) {
         const url = new URL('/tools/horoshop-modification-parameters', state.workspaceUrl);
         url.searchParams.set('globalSelection', globalSelect.value);
+        if (button === 'fill-parameters') url.searchParams.set('tab', 'fill');
         void openLink(url.href);
       }
     });
