@@ -208,6 +208,11 @@ test('modification parameters stay on exact SKUs and require review, access, ver
     }
   };
   context.mock.method(horoshopParameters, 'clientFactory', () => client);
+  const registry = (await post('parameters/registry', {}).expect(200)).body.data;
+  const dictionary = (await post('parameters/dictionary', { generation: registry.generation, revision: registry.revision,
+    name: 'Test colors', options: ['Black', 'White', 'Silver'].map((label) => ({ label })) }).expect(200)).body.data;
+  await post('parameters/map', { generation: registry.generation, revision: dictionary.revision, template: 'Example',
+    categoryIds: [''], fields: [{ key: 'color', label: 'Колір', type: 'color', scope: 'variant', dictionary: 'Test colors' }] }).expect(200);
   const list = (await post('parameters/list', { selectionId: selection.id, live: true }).expect(200)).body.data;
   assert.equal(list.items.length, 1);
   const item = list.items[0];
@@ -222,6 +227,7 @@ test('modification parameters stay on exact SKUs and require review, access, ver
   await preview([{ ...color, key: 'characteristics.unknown' }]).expect(422);
   await preview([{ ...color, key: 'price' }]).expect(422);
   await preview([color, color]).expect(422);
+  await preview([{ ...color, value: 'Not in the dictionary' }]).expect(422);
   const op = (await preview([color, size]).expect(200)).body.data;
   await post('parameters/publish', { operationId: op.operationId }).expect(422);
   remote.color = 'Red';
@@ -239,6 +245,67 @@ test('modification parameters stay on exact SKUs and require review, access, ver
   assert.equal((await post('parameters/history', { selectionId: selection.id }).expect(200)).body.data.operations.length, 2);
   await request(app).delete('/api/search/horoshop/selections/' + selection.id).set('Cookie', cookie)
     .set('Origin', new URL(photoMcpIssuer).origin).send({ revision: 1 }).expect(200);
+});
+
+test('parameter registry maps a top-level multi field through MCP and verifies the exact article after publishing', async (context) => {
+  const { horoshopParameters } = await import('../src/modules/search/horoshop/parameters.service.js');
+  const credential = await horoshopPhotoMcpService.issueToken(ids.admin);
+  const original = (await pool.query('SELECT source_data FROM search_horoshop_modifications WHERE id = $1', [ids.blue])).rows[0];
+  const offer = { article: 'PHONE-1-BLUE', parent_article: 'PHONE-1', typeOfDevice: [{ id: 1, value: { ua: 'Камера' } }] };
+  const imports = [];
+  context.mock.method(horoshopParameters, 'clientFactory', () => ({
+    authenticate: async () => 'mock',
+    exportCatalog: async (_token, _offset, _limit, articles, options) => {
+      assert.deepEqual(articles, [offer.article]);
+      assert.equal(options.includedParams, undefined);
+      return { products: [structuredClone(offer)], nextOffset: null };
+    },
+    importCatalog: async (_token, records) => {
+      imports.push(records);
+      offer.typeOfDevice = records[0].typeOfDevice.map((ua, i) => ({ id: i + 1, value: { ua } }));
+    }
+  }));
+  const call = async (name, args) => {
+    const response = await request(app).post('/mcp')
+      .set('Authorization', 'Bearer ' + credential.token).set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'horoshop_' + name, arguments: args } }).expect(200);
+    const result = response.body.result;
+    const data = JSON.parse(result.content[0].text);
+    assert.ok(!result.isError, JSON.stringify(data));
+    return data;
+  };
+  try {
+    await pool.query('UPDATE search_horoshop_modifications SET source_data = $1::jsonb WHERE id = $2',
+      [JSON.stringify({ ...original.source_data, ...offer }), ids.blue]);
+    const inventory = await call('parameters_registry', { onlyNew: true, search: 'typeOfDevice' });
+    assert.equal(inventory.total, 1);
+    const item = inventory.items[0];
+    assert.equal(item.key, 'top.typeOfDevice');
+    const { generation, revision } = inventory;
+    const list = await call('parameters_dictionary', { generation, revision, name: 'Пристрої',
+      options: [{ id: '1', label: 'Камера' }, { id: '2', label: 'Телефон' }] });
+    await call('parameters_map', { generation, revision: list.revision, template: item.template || 'Example',
+      categoryIds: [item.categoryId], fields: [{ key: item.key, type: 'multi', scope: 'variant', label: 'Пристрій', dictionary: 'Пристрої' }] });
+    assert.equal((await call('parameters_registry', { onlyNew: true, search: 'typeOfDevice' })).total, 0);
+    const selection = await call('selections_create', { input: { name: 'Multi', entries: [offer.article] } });
+    const selectionId = selection.id;
+    const live = await call('parameters_list', { selectionId });
+    const field = live.items[0].fields.find((f) => f.key === item.key);
+    assert.equal(field.label, 'Пристрій');
+    assert.equal(field.editable, true);
+    assert.deepEqual(field.options, ['Камера', 'Телефон']);
+    const preview = await call('parameters_preview', { selectionId, revision: live.revision, changes: [{
+      productId: ids.phone, modificationId: ids.blue, sku: offer.article, key: item.key, before: field.value, value: 'Телефон;Камера'
+    }] });
+    assert.deepEqual(imports, []);
+    const published = await call('parameters_publish', { operationId: preview.operationId, confirm: true });
+    assert.equal(published.status, 'verified');
+    assert.deepEqual(imports, [[{ article: offer.article, typeOfDevice: ['Камера', 'Телефон'] }]]);
+    await call('selections_delete', { selectionId, revision: selection.revision });
+  } finally {
+    await pool.query('UPDATE search_horoshop_modifications SET source_data = $1::jsonb WHERE id = $2',
+      [JSON.stringify(original.source_data), ids.blue]);
+  }
 });
 
 function createDesktopHarness() {
@@ -338,8 +405,25 @@ test('Codex authenticates, queues an exact modification, tracks local review and
       'horoshop_selections_list', 'horoshop_selections_options', 'horoshop_selections_preview',
       'horoshop_selections_get', 'horoshop_selections_create', 'horoshop_selections_update',
       'horoshop_selections_pin', 'horoshop_selections_share', 'horoshop_selections_delete', 'horoshop_selections_apply',
-      'horoshop_parameters_list', 'horoshop_parameters_preview', 'horoshop_parameters_publish', 'horoshop_parameters_history'
+      'horoshop_parameters_list', 'horoshop_parameters_preview', 'horoshop_parameters_publish', 'horoshop_parameters_history',
+      'horoshop_parameters_registry', 'horoshop_parameters_map', 'horoshop_parameters_dictionary'
     ]);
+    const registry = (await call('horoshop_parameters_registry', {})).data;
+    const stamp = { generation: registry.generation, revision: registry.revision };
+    const colors = registry.items.find((field) => field.key === 'color');
+    assert.ok(colors);
+    const dictInput = { name: 'MCP colors', options: [{ id: '8', label: 'Black', hex: '#000000' }] };
+    const saved = await call('horoshop_parameters_dictionary', { ...stamp, ...dictInput });
+    assert.equal(saved.data.count, 1);
+    const entries = await call('horoshop_parameters_registry', { dictionary: dictInput.name });
+    assert.deepEqual(entries.data.items, dictInput.options);
+    assert.equal((await call('horoshop_parameters_dictionary', { ...stamp, ...dictInput })).data.code, 'PARAMETER_REGISTRY_STALE');
+    const mapping = await call('horoshop_parameters_map', { ...stamp, revision: saved.data.revision,
+      categoryIds: [''], template: colors.template || 'Example', fields: [
+        { key: 'color', label: 'Колір', type: 'color', scope: 'variant', dictionary: dictInput.name }
+      ] });
+    if (colors.locked) assert.equal(mapping.data.code, 'PARAMETER_REGISTRY_LOCKED');
+    else assert.equal(mapping.data.count, 1);
     const global = await call('horoshop_selections_create', { input: { name: 'MCP', entries: ['PHONE-1-BLACK'] } });
     assert.equal(global.data.mode, 'fixed', JSON.stringify(global.data));
     const globalId = global.data.id;
@@ -386,7 +470,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.equal(projected.data.partialProductCount, 1);
     assert.equal((await call('horoshop_selections_delete', { selectionId: globalId, revision: 1 })).data.deleted, true);
     const appTool = list.body.result.tools.find((tool) => tool.name === 'mobile_trend_workspace');
-    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v3');
+    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v4');
     assert.deepEqual(appTool._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
     const resources = await rpc('resources/list', {}).expect(200);
     assert.equal(resources.body.result.resources[0].uri, appTool._meta.ui.resourceUri);

@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Icon } from '../../components/Icon';
 import { useConfirmDialog } from '../../dialogs/ConfirmDialogContext';
 import { api } from '../../lib/api';
 import type { ParameterField, ParameterOperation, ParameterChange, ParameterRow } from '../../types/horoshop-parameters';
 import type { ParameterSelectionResult } from '../../types/horoshop-selections';
+import { ParameterRegistry } from './ParameterRegistry';
+import { FieldControl } from './FieldControl';
 import { SelectionPicker } from '../selections/SelectionPicker';
 import '../../styles/horoshop-parameters.css';
 
@@ -111,17 +113,16 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
     const key = cellKey(row, field.key);
     const draft = edits[key];
     const changed = draft && draft.before !== field.value;
-    return <label className={'mp-input' + (draft ? ' is-changed' : '')} key={key}>
+    return <div className={'mp-input' + (draft ? ' is-changed' : '')} key={key}>
       <span title={field.key}>{field.label}</span>
-      <input aria-label={field.label + ' · ' + row.sku} value={draft?.value ?? field.value} maxLength={500}
-        disabled={!field.editable || stale || pending || reviewing} placeholder="Введіть значення"
-        list={field.options.length ? key : undefined} onChange={(event) => changeField(row, field, event.target.value)}
-        onBlur={() => { if (draft && draft.value.trim() !== draft.value) changeField(row, field, draft.value.trim()); }} />
-      {field.options.length > 0 && <datalist id={key}>{field.options.map((value) => <option key={value} value={value} />)}</datalist>}
+      <FieldControl field={field} sku={row.sku} value={draft?.value ?? field.value}
+        disabled={!field.editable || stale || pending || reviewing} onChange={(value) => changeField(row, field, value)} />
       {draft ? <small>{changed ? 'Значення змінилось у магазині' : 'Було · ' + (draft.before || 'порожньо')}
         <button type="button" className="gs-link" disabled={pending} onClick={() => changeField(row, field, draft.before)}>Скасувати</button></small>
-        : <small>{!field.editable ? 'Лише перегляд' : field.kind === 'color' ? 'Колір модифікації' : fieldKinds[field.kind]}</small>}
-    </label>;
+        : <small>{!field.editable ? (field.scope === 'common' ? 'Спільне поле · Лише перегляд' :
+          !field.mapped && field.key.startsWith('top.') ? 'Потрібне зіставлення' : 'Лише перегляд') :
+          field.dictionary || (['select','multi','color'].includes(field.type) ? 'Варіанти з каталогу' : fieldKinds[field.kind])}</small>}
+    </div>;
   }
   return <>
     <div className="gs-heading">
@@ -186,12 +187,13 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
         {page.error && <p role="alert">{page.error.message}</p>}
         {page.data?.items.length === 0 && <p>Позицій не знайдено.</p>}
         {page.data?.items.map((row) => {
-          const main = row.fields.filter((field) => field.kind !== 'characteristic');
-          const extra = row.fields.filter((field) => field.kind === 'characteristic');
+          const main = row.fields.filter((field) => field.kind === 'color' || field.kind === 'variant' || field.kind === 'different');
+          const extra = row.fields.filter((field) => !main.includes(field));
           return <article key={row.modificationId || row.productId} className="mp-row">
             <div className="mp-product">
               {row.imageUrl ? <img alt="" loading="lazy" src={row.imageUrl} /> : <Icon name="productCard" size={24} />}
               <div><b>{row.title}</b><small>{row.sku} · {row.modificationId ? 'Модифікація' : 'Товар'}</small>
+                {row.template && <small>Шаблон · {row.template}</small>}
                 {row.productSku !== row.sku && <small>Батьківський артикул · {row.productSku}</small>}</div>
             </div>
             <div>{row.error && <p role="alert">{row.error}</p>}
@@ -220,12 +222,21 @@ export function HoroshopParametersPage() {
   const [active, setActive] = useState<ParameterSelectionResult>();
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  const [params] = useSearchParams();
+  const initial = params.get('tab');
+  const [tab, setTab] = useState<'editor' | 'fields' | 'lists'>(initial === 'fields' || initial === 'lists' ? initial : 'editor');
   return <div className="gs-page mp-page">
     <header><p className="eyebrow">Керування Хорошопом через API</p>
       <h1>Модифіковані параметри товарів</h1>
       <p>Змініть колір та інші параметри за артикулом. Перед передачею перевірте, які значення отримає Хорошоп.</p>
     </header>
     {access.data && !access.data.includes('horoshop_selections') ? <p role="alert">Для роботи потрібен також доступ до вибірок товарів Хорошоп.</p> : <>
+      <div className="gs-tabs mp-navigation" aria-label="Розділи параметрів">
+        {([['editor', 'Редактор'], ['fields', 'Довідник параметрів'], ['lists', 'Списки значень']] as const).map(([id, title]) =>
+          <button key={id} type="button" disabled={busy && tab !== id} aria-pressed={tab === id}
+            onClick={() => setTab(id)}>{title}</button>)}
+      </div>
+      {tab !== 'editor' ? <ParameterRegistry key={tab} lists={tab === 'lists'} onBusy={setBusy} /> : <>
       <SelectionPicker tool="parameters" disabled={busy} onParameters={(selection) => {
         setActive(selection); setVersion((value) => value + 1);
       }} />
@@ -235,6 +246,7 @@ export function HoroshopParametersPage() {
           <p>Після застосування тут з’являться модифікації та значення їхніх параметрів.</p>
           <Link className="gs-link" to="/tools/horoshop-selections">Перейти до вибірок</Link>
         </section>}
+      </>}
     </>}
   </div>;
 }

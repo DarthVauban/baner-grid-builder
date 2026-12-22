@@ -1,11 +1,8 @@
 import { z } from 'zod';
 import { AppError } from '../../../lib/app-error.js';
-
+import { parameterEntries, parameterValues, scalar, validParameterKey } from './parameter-keys.js';
 const uuid = z.string().uuid();
-const fieldName = /^[\p{L}\p{N}_][\p{L}\p{N}_ .()/+%-]{0,127}$/u;
-const safeName = (key) => fieldName.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key);
-const fieldKey = z.string().refine((key) => key === 'color' ||
-  (key.startsWith('characteristics.') && safeName(key.slice(16))));
+const fieldKey = z.string().refine(validParameterKey);
 export const readParameters = z.object({
   selectionId: uuid,
   offset: z.number().int().min(0).max(5000).default(0),
@@ -17,67 +14,68 @@ export const previewParameters = z.object({
   revision: z.number().int().positive(),
   changes: z.array(z.object({
     productId: uuid, modificationId: uuid.nullable(), sku: z.string().trim().min(1).max(500),
-    key: fieldKey, before: z.string().max(500), value: z.string().trim().min(1).max(500)
+    key: fieldKey, before: z.string().max(4000), value: z.string().trim().min(1).max(4000)
   }).strict()).min(1).max(100)
 }).strict();
 export const publishParameters = z.object({ operationId: uuid, confirm: z.literal(true) }).strict();
 export const parametersHistory = z.object({ selectionId: uuid }).strict();
 export const parameterTarget = (item) => item.productId + ':' + (item.modificationId || 'product');
 
-function scalar(value, depth = 0) {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
-  if (depth > 4 || typeof value !== 'object') return null;
-  if (Array.isArray(value)) return value.length === 0 ? '' : value.length === 1 ? scalar(value[0], depth + 1) : null;
-  if (Object.hasOwn(value, 'value')) return scalar(value.value, depth + 1);
-  for (const key of ['uk', 'ua', 'title', 'name', 'label', 'ru', 'en']) {
-    if (value[key] !== null && value[key] !== undefined) return scalar(value[key], depth + 1);
-  }
-  return Object.keys(value).length === 0 ? '' : null;
-}
-
-function characteristics(record) {
-  const data = record?.characteristics;
-  if (!data || typeof data !== 'object') return {};
-  if (!Array.isArray(data)) return data;
-  const fields = {};
-  for (const entry of data) {
-    const key = entry?.key ?? entry?.alias ?? entry?.code;
-    if (typeof key !== 'string' || !safeName(key)) continue;
-    fields[key] = Object.hasOwn(fields, key) ? [fields[key], entry] : entry;
-  }
-  return fields;
-}
-
 const labels = new Map([['size', 'Розмір'], ['color', 'Колір'], ['memory', 'Обсяг пам’яті'],
   ['volume', 'Об’єм'], ['capacity', 'Ємність'], ['length', 'Довжина']]);
 
-// A parameter may be blank on this SKU and present on its siblings. Never infer keys from the title.
-export function describeParameters(record, siblings = []) {
-  const own = characteristics(record);
-  const fields = [{ key: 'color', label: 'Колір', value: scalar(record.color), kind: 'color' }];
-  const groups = [own, ...siblings.map(characteristics)];
-  const names = new Set(groups.flatMap((group) => Object.keys(group).filter(safeName)));
-  for (const name of names) {
-    const values = groups.map((group) => Object.hasOwn(group, name) ? group[name] : undefined);
+function formatValue(value, multi) {
+  if (!multi) return scalar(value);
+  const parts = (Array.isArray(value) ? value : [value]).map((part) => scalar(part));
+  if (parts.includes(null)) return null;
+  return [...new Set(parts.flatMap((part) => part.split(';')).map((s) => s.trim()).filter(Boolean))].sort().join(';');
+}
+
+// Keep API keys distinct even when two fields have the same visible Ukrainian name.
+export function describeParameters(record, siblings = [], registry, category = '') {
+  const groups = [record, ...siblings].map((item) => new Map(parameterEntries(item)));
+  const keys = new Set(groups.flatMap((group) => [...group.keys()]));
+  const fields = [];
+  for (const key of keys) {
+    const top = key.startsWith('top.');
+    const color = key === 'color';
+    const name = key.slice(key.indexOf('.') + 1);
+    const values = groups.map((group) => group.get(key));
+    const { field, dictionary, values: observed } = registry?.lookup(category, key) ?? {};
     const metadata = values.find((item) => item && typeof item === 'object' && Object.hasOwn(item, 'value'));
-    const label = scalar(metadata?.name ?? metadata?.title);
+    const label = scalar(metadata?.title ?? metadata?.name);
     const flags = values.map((item) => item?.is_modification ?? item?.isModification);
-    if (flags.some((flag) => [false, 0, '0', 'false'].includes(flag))) continue;
-    const variant = flags.some((flag) => [1, true, '1', 'true'].includes(flag));
-    const normalized = values.map((item) => scalar(item));
-    const options = [...new Set(normalized.filter(Boolean))].slice(0, 50);
-    const kind = variant ? 'variant' : options.length > 1 ? 'different' : 'characteristic';
+    const common = flags.some((flag) => [false, 0, '0', 'false'].includes(flag));
+    if (common && !field) continue;
+    const variant = field?.scope === 'variant' || flags.some((flag) => [1, true, '1', 'true'].includes(flag));
+    const multi = field?.type === 'multi';
+    const normalized = values.map((item) => formatValue(item, multi));
+    const different = new Set(normalized.filter(Boolean)).size > 1;
+    const kind = color ? 'color' : variant && !common ? 'variant' : different ? 'different' : 'characteristic';
     const value = !normalized[0] && normalized.includes(null) ? null : normalized[0];
-    fields.push({ key: 'characteristics.' + name, label: label || labels.get(name) || name,
-      value, kind, options });
-  }
-  for (const field of fields) {
-    if (field.key === 'color') field.options = [...new Set(siblings.map((item) => scalar(item.color)).filter(Boolean))].slice(0, 50);
-    field.editable = field.value !== null && field.value.length <= 500;
-    if (field.value === null) field.value = 'Складене значення';
+    const type = field?.type || (color ? 'color' : 'text');
+    const choices = ['color', 'select', 'multi'].includes(type);
+    const observedValues = [...(observed ?? []), ...values.flatMap(parameterValues)];
+    const options = type === 'boolean' ? ['Так', 'Ні'] : dictionary ? dictionary.options.map((option) => option.label)
+      : choices ? [...new Set(observedValues.flatMap((v) => multi ? v.split(';').map((s) => s.trim()) : [v]).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, 'uk', { numeric: true })) : [];
+    const editable = value !== null && value.length <= 4000 && !common && field?.scope !== 'common' &&
+      (!top || (field?.scope === 'variant' && observed && groups[0].has(key))) && (!choices || options.length > 0);
+    fields.push({ key, label: field?.label || label || labels.get(name) || name, type, kind,
+      value: value ?? 'Складене значення', editable: !!editable, options, mapped: !!field,
+      dictionary: dictionary?.name || '', scope: common ? 'common' : field?.scope || (color ? 'variant' : ''),
+      swatches: color && dictionary ? Object.fromEntries(dictionary.options.filter((opt) => opt.hex).map((opt) => [opt.label, opt.hex])) : {} });
   }
   return fields;
+}
+
+function validateValue(field, raw) {
+  const values = field.type === 'multi' ? raw.split(';').map((v) => v.trim()) : [raw];
+  if ((['select','color','multi','boolean'].includes(field.type) && values.some((v) => !field.options.includes(v))) ||
+    (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(raw)) || new Set(values).size !== values.length) {
+    throw new AppError(422, 'PARAMETERS_VALUE', 'Перевірте тип або допустимі значення поля «' + field.label + '».');
+  }
+  return field.type === 'multi' ? values.sort().join(';') : raw;
 }
 
 export function indexOffers(products, wanted) {
@@ -90,7 +88,8 @@ export function indexOffers(products, wanted) {
       if (!wanted.has(article)) continue;
       const parent = String(row.parent_article || product.parent_article || product.article || product.sku || '').trim();
       if (result.has(article)) throw new AppError(409, 'PARAMETERS_DUPLICATE', 'В експорті Хорошопа повторюється артикул ' + article + '.');
-      result.set(article, { ...row, parent });
+      const category = row.parent?.id ?? product.parent?.id ?? row.parent_id ?? product.parent_id;
+      result.set(article, { ...row, parent, category: category == null ? '' : String(category) });
     }
   }
   return result;
@@ -109,22 +108,25 @@ export function validateChanges(rows, changes) {
     articles.set(row.sku, id);
     const field = row.fields.find((entry) => entry.key === change.key);
     if (!field?.editable) throw new AppError(422, 'PARAMETERS_FIELD', 'Цей параметр недоступний для зміни у ' + row.sku + '.');
-    if (seen.has(id + ':' + field.key) || change.before === change.value) {
+    const value = validateValue(field, change.value);
+    if (seen.has(id + ':' + field.key) || change.before === value) {
       throw new AppError(422, 'PARAMETERS_NO_CHANGE', 'Приберіть повтори та незмінені значення.');
     }
     seen.add(id + ':' + field.key);
     if (change.before !== field.value) {
       throw new AppError(409, 'PARAMETERS_STALE', 'Для ' + row.sku + ' значення «' + field.label + '» вже змінилося. Оновіть з Хорошопа.');
     }
-    return { ...change, label: field.label, kind: field.kind, title: row.title, productSku: row.productSku };
+    return { ...change, value, label: field.label, kind: field.kind, type: field.type, title: row.title,
+      productSku: row.productSku, registryRevision: row.registryRevision, categoryId: row.categoryId };
   });
 }
 
 export function parameterPayload(changes) {
   const records = new Map();
-  for (const { sku, key, value } of changes) {
+  for (const { sku, key, type, value } of changes) {
     const record = records.get(sku) ?? { article: sku };
     if (key === 'color') record.color = value;
+    else if (key.startsWith('top.') && validParameterKey(key)) record[key.slice(4)] = type === 'multi' ? value.split(';') : value;
     else {
       record.characteristics ??= {};
       record.characteristics[key.slice(16)] = value;

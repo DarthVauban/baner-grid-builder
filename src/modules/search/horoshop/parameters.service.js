@@ -4,6 +4,8 @@ import { decryptHoroshopCredentials } from './credential-cipher.js';
 import { HoroshopClient, horoshopCatalogExportPageSize } from './horoshop.client.js';
 import { horoshopCatalogService } from './catalog.service.js';
 import { HoroshopProductFieldsOperationsRepository } from './product-fields-operations.repository.js';
+import { readRegistry } from './parameter-registry.service.js';
+import { customAlias } from './parameter-keys.js';
 import { parameterSelection } from './selections.service.js';
 import { describeParameters, indexOffers, parameterPayload, parameterTarget, validateChanges } from './parameters.domain.js';
 
@@ -19,17 +21,17 @@ async function localValues(connection, items) {
   const params = [connection.id, connection.generation, ...ids];
   const scope = ids.map((_, index) => '$' + (index + 3)).join(', ');
   const where = 'connection_id = $1 AND generation = $2 AND active = TRUE';
-  const { rows } = await pool.query(`SELECT product_id, id, source_data -> 'color' AS color, attributes AS characteristics
+  const { rows } = await pool.query(`SELECT product_id, id, source_data, attributes AS characteristics
     FROM search_horoshop_modifications WHERE ${where} AND product_id IN (${scope})`, params);
   if (items.some((row) => !row.modificationId)) {
-    const parents = await pool.query(`SELECT id AS product_id, source_data -> 'color' AS color, characteristics
+    const parents = await pool.query(`SELECT id AS product_id, source_data, characteristics
       FROM search_horoshop_products WHERE ${where} AND id IN (${scope})`, params);
     rows.push(...parents.rows);
   }
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.product_id)) groups.set(row.product_id, new Map());
-    groups.get(row.product_id).set(row.id ?? null, row);
+    groups.get(row.product_id).set(row.id ?? null, { characteristics: row.characteristics, ...row.source_data });
   }
   return groups;
 }
@@ -44,7 +46,7 @@ function selectTargets(selection, changes, revision) {
   return items;
 }
 
-async function readOffers({ client, token }, items) {
+async function readOffers({ client, token }, items, full) {
   if (!items.length) return new Map();
   const wanted = new Set(items.map((item) => item.sku));
   if (wanted.size !== items.length) throw stale();
@@ -53,7 +55,7 @@ async function readOffers({ client, token }, items) {
   try {
     do {
       const result = await client.exportCatalog(token, offset, horoshopCatalogExportPageSize, [...wanted],
-        { includedParams: ['color', 'characteristics'] });
+        full ? {} : { includedParams: ['color', 'characteristics'] });
       products.push(...result.products);
       if (result.nextOffset !== null && (result.nextOffset <= offset || products.length > horoshopCatalogExportPageSize)) {
         throw remoteFailure();
@@ -66,12 +68,14 @@ async function readOffers({ client, token }, items) {
 
 async function describe(selection, items, session) {
   const groups = await localValues(selection.connection, items);
-  const remote = session ? await readOffers(session, items) : null;
+  const registry = await readRegistry(selection.connection);
+  const full = [...groups.values()].some((rows) => [...rows.values()].some((r) => Object.keys(r).some(customAlias)));
+  const remote = session ? await readOffers(session, items, full) : null;
   const byTarget = new Map();
   for (const item of items) {
     const local = groups.get(item.productId)?.get(item.modificationId);
     const current = remote ? remote.get(item.sku) : local;
-    if (!local || !current || (remote && current.parent !== item.productSku)) continue;
+    if (!local || !current || (remote && (current.parent !== item.productSku || (current.category && current.category !== item.category)))) continue;
     byTarget.set(parameterTarget(item), current);
     groups.get(item.productId).set(item.modificationId, current);
   }
@@ -79,9 +83,10 @@ async function describe(selection, items, session) {
     const record = byTarget.get(parameterTarget(item));
     return {
       productId: item.productId, modificationId: item.modificationId, sku: item.sku, productSku: item.productSku,
-      title: item.title, imageUrl: item.imageUrl,
+      title: item.title, imageUrl: item.imageUrl, categoryId: item.category, registryRevision: registry.revision,
+      template: registry.templates.get(item.category) || '',
       error: record ? '' : 'Артикул або батьківський товар не збігається з експортом. Оновіть каталог.',
-      fields: record ? describeParameters(record, [...groups.get(item.productId).values()]) : []
+      fields: record ? describeParameters(record, [...groups.get(item.productId).values()], registry, item.category) : []
     };
   });
 }
@@ -155,7 +160,8 @@ export class HoroshopParametersService {
       const session = await this.session(connection);
       const current = await describe(selection, items, session);
       const checked = validateChanges(current, row.changes);
-      if (checked.some((change, i) => change.kind !== row.changes[i].kind)) throw stale();
+      if (checked.some((change, i) => change.kind !== row.changes[i].kind ||
+        change.registryRevision !== row.changes[i].registryRevision || change.categoryId !== row.changes[i].categoryId)) throw stale();
       const refreshed = await parameterSelection(userId, row.selection_id);
       selectTargets(refreshed, row.changes, row.selection_revision);
       const claimed = await db.query(`UPDATE search_horoshop_parameter_operations SET status = 'running', started_at = NOW()

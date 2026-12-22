@@ -3,6 +3,8 @@ import { requireAuth } from '../../../middleware/auth.js';
 import { requireToolAccess } from '../../access/access.service.js';
 import { asyncHandler } from '../../../lib/async-handler.js';
 import { parseInput } from '../../../lib/validation.js';
+import { parameterRegistry } from './parameter-registry.service.js';
+import { registryQuery, mapFields, saveDictionary } from './parameter-registry.domain.js';
 import { horoshopParameters } from './parameters.service.js';
 import { readParameters, previewParameters, publishParameters, parametersHistory } from './parameters.domain.js';
 
@@ -19,6 +21,13 @@ for (const [action, schema] of Object.entries({
   router.post('/' + action, asyncHandler(async (req, res) => {
     const input = parseInput(schema, req.body);
     res.json({ data: await horoshopParameters[action](req.user.id, input) });
+  }));
+}
+
+for (const [action, schema] of Object.entries({ registry: registryQuery, map: mapFields, dictionary: saveDictionary })) {
+  router.post('/' + action, asyncHandler(async (req, res) => {
+    const input = parseInput(schema, req.body);
+    res.json({ data: await parameterRegistry[action](req.user.id, input, true) });
   }));
 }
 

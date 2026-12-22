@@ -909,7 +909,7 @@ export class HoroshopCatalogRepository {
     ]);
   }
 
-  async completeSync(connection, runId, counts, seenExternalIds) {
+  async completeSync(connection, runId, counts, seenExternalIds, observations) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -938,6 +938,12 @@ export class HoroshopCatalogRepository {
         WHERE connection_id = $1 AND generation = $2 AND active
           AND NOT (external_id = ANY($3::text[]))
       `, [connection.id, connection.generation, seenExternalIds.modifications]);
+      if (observations) {
+        await client.query(`INSERT INTO search_horoshop_parameter_observations (connection_id, generation, fields)
+          VALUES ($1, $2, $3::jsonb) ON CONFLICT (connection_id, generation)
+          DO UPDATE SET fields = EXCLUDED.fields, updated_at = NOW()`,
+        [connection.id, connection.generation, JSON.stringify(observations)]);
+      }
       await client.query(`
         UPDATE search_horoshop_sync_runs
         SET status = 'succeeded', categories_received = $2, stickers_received = $3,
