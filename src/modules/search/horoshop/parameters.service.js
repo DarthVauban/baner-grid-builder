@@ -66,9 +66,9 @@ async function readOffers({ client, token }, items, full) {
   return indexOffers(products, wanted);
 }
 
-async function describe(selection, items, session) {
+async function describe(selection, items, session, snapshot) {
   const groups = await localValues(selection.connection, items);
-  const registry = await readRegistry(selection.connection);
+  const registry = snapshot ?? await readRegistry(selection.connection);
   const full = [...groups.values()].some((rows) => [...rows.values()].some((r) => Object.keys(r).some(customAlias)));
   const remote = session ? await readOffers(session, items, full) : null;
   const byTarget = new Map();
@@ -126,16 +126,23 @@ export class HoroshopParametersService {
     };
   }
 
-  async preview(userId, { selectionId, revision, changes }) {
+  async inspect(selection, target, registry) {
+    const [row] = await describe(selection, [target], await this.session(selection.connection), registry);
+    if (row.error) throw stale();
+    return row;
+  }
+
+  async preview(userId, { selectionId, revision, changes }, fill) {
     const selection = await parameterSelection(userId, selectionId);
     const { connection } = selection;
     const targets = selectTargets(selection, changes, revision);
     const rows = await describe(selection, targets, await this.session(connection));
     const verified = validateChanges(rows, changes);
     const result = await pool.query(`INSERT INTO search_horoshop_parameter_operations
-      (connection_id, generation, actor_id, selection_id, selection_revision, selection_name, changes)
-      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) RETURNING *`,
-    [connection.id, connection.generation, userId, selectionId, revision, selection.name, JSON.stringify(verified)]);
+      (connection_id, generation, actor_id, selection_id, selection_revision, selection_name, changes, fill_id, review_revision)
+      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9) RETURNING *`,
+    [connection.id, connection.generation, userId, selectionId, revision, selection.name, JSON.stringify(verified),
+      fill?.id ?? null, fill?.review_revision ?? null]);
     return operation(result.rows[0]);
   }
 
@@ -164,9 +171,23 @@ export class HoroshopParametersService {
         change.registryRevision !== row.changes[i].registryRevision || change.categoryId !== row.changes[i].categoryId)) throw stale();
       const refreshed = await parameterSelection(userId, row.selection_id);
       selectTargets(refreshed, row.changes, row.selection_revision);
-      const claimed = await db.query(`UPDATE search_horoshop_parameter_operations SET status = 'running', started_at = NOW()
-        WHERE id = $1 AND status = 'preview' AND selection_id = $2 AND actor_id = $3`, [operationId, selection.id, userId]);
-      if (!claimed.rowCount) throw unavailable();
+      await db.query('BEGIN');
+      try {
+        if (row.review_revision != null) {
+          // Consume this draft revision once, invalidating concurrent previews before external I/O.
+          const check = await db.query(`UPDATE search_horoshop_parameter_fills SET review_revision = review_revision + 1
+            WHERE id = $1 AND actor_id = $2 AND status = 'finished' AND review_revision = $3`,
+          [row.fill_id, userId, row.review_revision]);
+          if (!check.rowCount) throw stale();
+        }
+        const claimed = await db.query(`UPDATE search_horoshop_parameter_operations SET status = 'running', started_at = NOW()
+          WHERE id = $1 AND status = 'preview' AND selection_id = $2 AND actor_id = $3`, [operationId, selection.id, userId]);
+        if (!claimed.rowCount) throw unavailable();
+        await db.query('COMMIT');
+      } catch (error) {
+        await db.query('ROLLBACK');
+        throw error;
+      }
 
       // One import only. A lost response does not establish whether the shop applied the changes.
       try { await session.client.importCatalog(session.token, parameterPayload(checked), { maxAttempts: 1 }); }

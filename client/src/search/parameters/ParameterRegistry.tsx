@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { StyledSelect } from '../../components/StyledSelect';
+import { StandardForm } from './StandardForm';
 import { useConfirmDialog } from '../../dialogs/ConfirmDialogContext';
 import { api } from '../../lib/api';
 import type { DictionaryOption, ParameterType, ParameterScope, RegistryField, RegistryPage } from '../../types/horoshop-parameters';
@@ -143,7 +144,7 @@ function DictionaryForm({ page, original, close }: EditorProps & { original: str
 
 type Editing = { page: RegistryPage } & ({ field: RegistryField } | { dictionary: string });
 
-export function ParameterRegistry({ lists, onBusy }: { lists: boolean; onBusy: (busy: boolean) => void }) {
+export function ParameterRegistry({ lists, standards, onBusy }: { lists: boolean; standards: boolean; onBusy: (busy: boolean) => void }) {
   const client = useQueryClient();
   const [editing, setEditing] = useState<Editing>();
   const [offset, setOffset] = useState(0);
@@ -169,16 +170,18 @@ export function ParameterRegistry({ lists, onBusy }: { lists: boolean; onBusy: (
     }
     void client.invalidateQueries({ queryKey: ['parameter-registry'] });
   }
+  if (editing && standards && 'field' in editing) return <StandardForm item={editing.field} close={close} />;
   if (editing) return 'field' in editing ?
     <MappingForm page={editing.page} item={editing.field} close={close} /> :
     <DictionaryForm page={editing.page} original={editing.dictionary} close={close} />;
   const dictionaries = page?.dictionaries.filter((d) => d.name.toLowerCase().includes(search.toLowerCase())) || [];
   return <section className="gs-panel mp-registry">
     <div className="gs-heading">
-      <h2>{lists ? 'Списки значень' : 'Довідник параметрів'}</h2>
+      <h2>{standards ? 'Стандарти характеристик' : lists ? 'Списки значень' : 'Довідник параметрів'}</h2>
       {page && lists && <button className="button button--primary" type="button" onClick={() => open({ page, dictionary: '' })}>Новий список</button>}
     </div>
-    <p>{lists ? 'Списки можна використовувати для кількох шаблонів. Тут зберігаються й варіанти, яких ще немає в товарах.' :
+    <p>{standards ? 'Оберіть зіставлену характеристику, щоб закріпити формат для шаблону, додати відповідники й перевірити дублікати.' :
+      lists ? 'Списки можна використовувати для кількох шаблонів. Тут зберігаються й варіанти, яких ще немає в товарах.' :
       'Ключі надходять із синхронізованого каталогу. Перевірте назву, тип і рівень поля за шаблоном Хорошопа.'}</p>
     {saved && <p className="gs-note" role="status">Збережено в робочому просторі.</p>}
     <form className="gs-actions" onSubmit={(e) => { e.preventDefault(); if (!lists) { setQuery(search.trim()); setOffset(0); } }}>
@@ -218,7 +221,8 @@ export function ParameterRegistry({ lists, onBusy }: { lists: boolean; onBusy: (
         <div><small>У каталозі · {item.observedCount} значень</small>
           <small className="mp-example">{item.examples.join(', ') || 'Порожнє поле'}</small></div>
         <button type="button" className="button button--secondary"
-          onClick={() => open({ page, field: item })}>{item.isNew ? 'Зіставити' : 'Редагувати'}</button>
+          disabled={standards && item.isNew} onClick={() => open({ page, field: item })}>
+          {standards ? item.isNew ? 'Потрібне зіставлення' : 'Перевірити формат' : item.isNew ? 'Зіставити' : 'Редагувати'}</button>
       </article>)}
       {(offset > 0 || page.nextOffset !== null) && <div className="gs-heading">
         <button type="button" className="button button--secondary" disabled={!offset} onClick={() => setOffset(offset - 25)}>Назад</button>

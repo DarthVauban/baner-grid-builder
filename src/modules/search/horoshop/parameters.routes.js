@@ -4,6 +4,9 @@ import { requireToolAccess } from '../../access/access.service.js';
 import { asyncHandler } from '../../../lib/async-handler.js';
 import { parseInput } from '../../../lib/validation.js';
 import { parameterRegistry } from './parameter-registry.service.js';
+import { fillSchemas } from './parameter-fill.domain.js';
+import { parameterFill } from './parameter-fill.service.js';
+import { standardInput, readStandard } from './parameter-standards.js';
 import { registryQuery, mapFields, saveDictionary } from './parameter-registry.domain.js';
 import { horoshopParameters } from './parameters.service.js';
 import { readParameters, previewParameters, publishParameters, parametersHistory } from './parameters.domain.js';
@@ -24,7 +27,15 @@ for (const [action, schema] of Object.entries({
   }));
 }
 
-for (const [action, schema] of Object.entries({ registry: registryQuery, map: mapFields, dictionary: saveDictionary })) {
+for (const action of ['start','status','control','review','retry','preview']) {
+  router.post('/fill/' + action, asyncHandler(async (req, res) => {
+    const input = parseInput(fillSchemas[action], req.body);
+    res.json({ data: await parameterFill[action](req.user.id, input) });
+  }));
+}
+
+for (const [action, schema] of Object.entries({ registry: registryQuery, map: mapFields, dictionary: saveDictionary,
+  audit: readStandard, standard: standardInput })) {
   router.post('/' + action, asyncHandler(async (req, res) => {
     const input = parseInput(schema, req.body);
     res.json({ data: await parameterRegistry[action](req.user.id, input, true) });

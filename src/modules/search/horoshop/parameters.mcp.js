@@ -1,4 +1,7 @@
 import { parameterRegistry } from './parameter-registry.service.js';
+import { fillSchemas } from './parameter-fill.domain.js';
+import { parameterFill } from './parameter-fill.service.js';
+import { readStandard } from './parameter-standards.js';
 import { registryQuery, mapFields, saveDictionary } from './parameter-registry.domain.js';
 import { horoshopParameters } from './parameters.service.js';
 import { readParameters, previewParameters, publishParameters, parametersHistory } from './parameters.domain.js';
@@ -39,4 +42,27 @@ export function registerParameterTools(server, userId, runTool) {
     description: 'Save confirmed options from Horoshop administration in Workspace only. Use generation, revision, name and options with original label, optional string id and optional #RRGGBB hex. Merge by default. Replace only after explicit approval of the complete list. Manual locks are enforced.',
     inputSchema: saveDictionary, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
   }, runTool((args) => parameterRegistry.dictionary(userId, args)));
+  server.registerTool('horoshop_parameters_audit', {
+    title: 'Перевірити формат характеристики й дублікати',
+    description: 'Inspect one mapped template/key, examples, options, pinned sample, aliases and potential duplicate groups. Never merge automatically.',
+    inputSchema: readStandard, annotations: { readOnlyHint: true, openWorldHint: false }
+  }, runTool(args => parameterRegistry.audit(userId, args)));
+  const actions = {
+    start: ['Розпочати автозаповнення', 'Start or retrieve a persistent draft for the selected revision. Request 10 workers. Codex must launch workerLimit independent subagents, one per worker number.'],
+    status: ['Прогрес і звіт автозаповнення', 'Read counters, worker leases and paged evidence. Follow nextOffset for the report. No fillId means no draft for this revision.'],
+    claim: ['Отримати одну позицію', 'Worker 1..workerLimit claims one exclusive SKU or renews its own 10-minute lease. Research only returned empty fields. waiting means temporarily busy, empty means no unclaimed work.'],
+    submit: ['Зберегти характеристики в чернетці', 'Worker submits just its current claim. One entry per key, values as individual strings, exact variant URLs, evidence and confidence. Omit unknowns or give issue. Canonicalizes and extends unlocked local dictionaries automatically. No shop write.'],
+    release: ['Звільнити перерване завдання', 'Release an interrupted worker by its exact active claimId only. Never release a working agent.'],
+    control: ['Керувати автозаповненням', 'Coordinator only. Pause cancels active leases. Resume after a requested pause only when authorized. Finish after all jobs have reports.'],
+    retry: ['Повторити пошук для вибраних позицій', 'Only on explicit user request. Discards selected unpublished job reports and reopens those positions. Never retry missing fields automatically.'],
+    review: ['Відібрати зміни', 'Adjust the finished draft after user review. Specify jobId and key for one field, jobId for a row, neither for all. Invalidates previews.'],
+    preview: ['Попередній перегляд автозаповнення', 'Validate up to 100 accepted unpublished fields against live values. Show exact changes and remaining count. Only publish this operation after explicit approval.']
+  };
+  for (const [action, [title, description]] of Object.entries(actions)) {
+    server.registerTool('horoshop_parameters_fill_' + action, {
+      title, description, inputSchema: fillSchemas[action],
+      annotations: { readOnlyHint: action === 'status', destructiveHint: ['retry','control','review'].includes(action),
+        openWorldHint: ['claim','submit','preview'].includes(action) }
+    }, runTool(args => parameterFill[action](userId, args)));
+  }
 }

@@ -7,6 +7,7 @@ import { api } from '../../lib/api';
 import type { ParameterField, ParameterOperation, ParameterChange, ParameterRow } from '../../types/horoshop-parameters';
 import type { ParameterSelectionResult } from '../../types/horoshop-selections';
 import { ParameterRegistry } from './ParameterRegistry';
+import { ParameterFill } from './ParameterFill';
 import { FieldControl } from './FieldControl';
 import { SelectionPicker } from '../selections/SelectionPicker';
 import '../../styles/horoshop-parameters.css';
@@ -224,7 +225,8 @@ export function HoroshopParametersPage() {
   const [version, setVersion] = useState(0);
   const [params] = useSearchParams();
   const initial = params.get('tab');
-  const [tab, setTab] = useState<'editor' | 'fields' | 'lists'>(initial === 'fields' || initial === 'lists' ? initial : 'editor');
+  const [tab, setTab] = useState<'editor' | 'fields' | 'lists' | 'fill' | 'standards'>(
+    initial === 'fields' || initial === 'lists' || initial === 'fill' || initial === 'standards' ? initial : 'editor');
   return <div className="gs-page mp-page">
     <header><p className="eyebrow">Керування Хорошопом через API</p>
       <h1>Модифіковані параметри товарів</h1>
@@ -232,15 +234,17 @@ export function HoroshopParametersPage() {
     </header>
     {access.data && !access.data.includes('horoshop_selections') ? <p role="alert">Для роботи потрібен також доступ до вибірок товарів Хорошоп.</p> : <>
       <div className="gs-tabs mp-navigation" aria-label="Розділи параметрів">
-        {([['editor', 'Редактор'], ['fields', 'Довідник параметрів'], ['lists', 'Списки значень']] as const).map(([id, title]) =>
+        {([['editor', 'Редактор'], ['fill', 'Автозаповнення'], ['fields', 'Довідник параметрів'],
+          ['lists', 'Списки значень'], ['standards', 'Стандарти характеристик']] as const).map(([id, title]) =>
           <button key={id} type="button" disabled={busy && tab !== id} aria-pressed={tab === id}
             onClick={() => setTab(id)}>{title}</button>)}
       </div>
-      {tab !== 'editor' ? <ParameterRegistry key={tab} lists={tab === 'lists'} onBusy={setBusy} /> : <>
+      {tab !== 'editor' && tab !== 'fill' ? <ParameterRegistry key={tab} lists={tab === 'lists'} standards={tab === 'standards'} onBusy={setBusy} /> : <>
       <SelectionPicker tool="parameters" disabled={busy} onParameters={(selection) => {
         setActive(selection); setVersion((value) => value + 1);
       }} />
-      {active ? <Editor key={version} selection={active} onBusy={setBusy} /> :
+      {active && tab === 'fill' ? <ParameterFill key={version} selection={active} Values={Values} onBusy={setBusy} /> :
+        active ? <Editor key={version} selection={active} onBusy={setBusy} /> :
         <section className="gs-panel mp-empty">
           <Icon name="viewList" size={28} /><h2>Оберіть глобальну вибірку</h2>
           <p>Після застосування тут з’являться модифікації та значення їхніх параметрів.</p>

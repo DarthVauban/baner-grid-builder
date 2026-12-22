@@ -1,4 +1,18 @@
 .mp-page { min-width: 0; }
+.mp-fill { overflow-wrap: anywhere; }
+.mp-fill progress { width: 100%; height: 10px; accent-color: var(--brand); }
+.mp-metrics { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+.mp-metrics > div, .mp-worker { border-radius: 12px; padding: 12px; background: var(--surface-soft); }
+.mp-metrics b { font-size: 21px; }
+.mp-worker { padding: 6px 10px; color: var(--brand-dark); font-size: 13px; }
+.mp-fill .gs-note { display: grid; gap: 12px; }
+.mp-answer { display: flex; gap: 10px; align-items: flex-start; }
+.mp-answer input { flex: none; accent-color: var(--brand); }
+.mp-evidence { min-width: 0; display: grid; gap: 5px; font-size: 14px; }
+.mp-evidence strong { color: var(--brand-dark); }
+.mp-evidence a { font-size: 13px; }
+.mp-skip { color: #925012; }
+.mp-duplicates { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mp-empty { text-align: center; justify-items: center; padding: 48px 18px; }
 .mp-empty svg { color: var(--brand-dark); }
 .mp-page .mp-actions { border-color: var(--brand); }

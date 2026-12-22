@@ -14,7 +14,7 @@ import { selectionUserTools } from './selections.service.js';
 import { photoFeedSelectionInput } from './photo-feed-selection.js';
 
 const router = Router();
-const workspaceAppUri = 'ui://mobile-trend-workspace/photos-v4';
+const workspaceAppUri = 'ui://mobile-trend-workspace/photos-v5';
 const workspaceAppHtml = readFileSync(new URL('./photo-mcp-app.html', import.meta.url), 'utf8');
 const selectionId = z.string().uuid();
 const searchId = z.string().uuid();
@@ -50,6 +50,7 @@ const source = z.object({
 });
 
 const searchInstructions = [
+  'For automatic parameter filling only, use horoshop_parameters_fill_start with workerLimit 10, then launch all returned worker slots as parallel Codex subagents. Each loops claim, research one assigned SKU using any reliable web sources, submit with evidence or skip. Never touch another worker or completed item. Monitor status, finish, report. Do not publish without explicit approval of a fresh preview.',
   'Use horoshop_selections_* for global lists and apply only a user-chosen list. For local templates and dictionary values use horoshop_parameters_registry, horoshop_parameters_map and horoshop_parameters_dictionary without opening a selection. For variant parameters use tool=parameters, read horoshop_parameters_list, preview exact edits and publish only after explicit user approval. Photo search requires the returned photoSelectionId. The following instructions apply to photo search only.',
   'Read every page of the selection. Verify Chrome Browser Use. Start with workerLimit=10 for the full workflow. Roles 1–8 search stores. With eight slots and at least eight positions start all eight in parallel. Reserve 9 for extended reference search and 10 for ImageGen editing. Start these roles as manufacturerCount and illustratorCount become positive, even while stores are busy. On smaller pools reuse freed slots with the same role numbers. Assign each worker selectionId, searchId and worker number.',
   dispatchRules,
@@ -86,7 +87,7 @@ function runTool(action, format = toolResult) {
 }
 
 export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
-  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.9.0' }, { instructions: searchInstructions });
+  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.10.0' }, { instructions: searchInstructions });
   server.registerResource('mobile-trend-workspace-photos', workspaceAppUri, {
     title: 'Mobile Trend Workspace · Фото товарів', mimeType: 'text/html;profile=mcp-app'
   }, async () => ({

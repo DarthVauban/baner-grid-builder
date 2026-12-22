@@ -3,6 +3,27 @@ import type { SelectionTarget } from './horoshop-selections';
 export type ParameterType = 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'multi' | 'color';
 export type ParameterScope = 'variant' | 'common' | '';
 export interface RegistryVersion { generation: string; revision: number }
+export interface ParameterStandard extends RegistryVersion {
+  key: string; template: string; sample?: string; aliases: { from: string; to: string }[];
+}
+export interface StandardAudit extends ParameterStandard {
+  observed: string[]; options: string[]; duplicates: string[][]; label: string;
+}
+export interface FillRef { selectionId: string; fillId: string }
+export interface FillReview extends FillRef { reviewRevision: number }
+export type FillFilter = 'all' | 'ready' | 'partial' | 'missing' | 'created' | 'issues' | 'pending' | 'working' | 'unchanged';
+export interface FillItem {
+  jobId: string; title: string; sku: string; status: Exclude<FillFilter,'all' | 'created' | 'issues'>;
+  lastIssue: string | null; worker?: number; skippedExisting: number;
+  fields: { key: string; label: string; sources: string[]; evidence: string; confidence: 'high' | 'medium' | 'low' | null;
+    value?: string; accepted: boolean; created: string[]; proposed: string[]; issue?: string; publication?: string }[];
+}
+export interface FillReport {
+  revision: number; reviewRevision: number; fillId: string; workerLimit: number; status: 'running' | 'paused' | 'finished';
+  done: number; total: number; working: number; pending: number; accepted: number; published: number; proposed: number;
+  created: number; skipped: number; skippedExisting: number; matched: number; nextOffset: number | null; items: FillItem[];
+  workers: { worker: number; sku: string; leaseUntil: string }[];
+}
 export interface DictionaryOption { id?: string; label: string; hex?: string }
 export interface DictionaryInfo { name: string; count: number; locked: boolean }
 export interface RegistryField {
