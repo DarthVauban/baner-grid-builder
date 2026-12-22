@@ -310,7 +310,18 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     const job = await fill('claim', ref);
     assert.ok(job.fields.some(f => f.key === item.key), JSON.stringify(job));
     assert.equal((await fill('claim', ref)).claimId, job.claimId);
+    await fill('progress', { ...ref, claimId: job.claimId, activity: 'verifying' });
+    const tracking = await fill('status');
+    assert.equal(tracking.workers[0].activity, 'verifying');
+    assert.equal(tracking.workers[0].title, job.target.title);
+    assert.equal(tracking.clockRunning, true);
     await fill('control', { fillId, action: 'pause' });
+    const paused = await fill('status');
+    assert.equal(paused.clockRunning, false);
+    assert.ok(paused.elapsedMs >= tracking.elapsedMs);
+    assert.equal(paused.workers.length, 0);
+    await assert.rejects(fill('progress', { ...ref, claimId: job.claimId, activity: 'searching' }));
+    assert.equal((await fill('status')).elapsedMs, paused.elapsedMs);
     assert.equal((await fill('claim', ref)).status, 'paused');
     await fill('control', { fillId, action: 'resume' });
     const next = await fill('claim', ref);
@@ -325,6 +336,8 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     const state = await fill('status');
     assert.equal(state.done, 1);
     assert.equal(state.accepted, 1);
+    assert.equal(state.clockRunning, false);
+    assert.ok(state.elapsedMs >= paused.elapsedMs);
     assert.equal((await fill('start', { revision: live.revision })).status, 'finished');
     const old = await fill('preview', { fillId, reviewRevision: state.reviewRevision });
     const rejected = await fill('review', { fillId, reviewRevision: state.reviewRevision, jobId: report.jobId,
@@ -532,7 +545,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
       'horoshop_selections_pin', 'horoshop_selections_share', 'horoshop_selections_delete', 'horoshop_selections_apply',
       'horoshop_parameters_list', 'horoshop_parameters_preview', 'horoshop_parameters_publish', 'horoshop_parameters_history',
       'horoshop_parameters_registry', 'horoshop_parameters_map', 'horoshop_parameters_dictionary', 'horoshop_parameters_audit',
-      ...['start','status','claim','submit','release','control','retry','review','preview'].map(name=>'horoshop_parameters_fill_'+name)
+      ...['start','status','claim','progress','submit','release','control','retry','review','preview'].map(name=>'horoshop_parameters_fill_'+name)
     ]);
     const registry = (await call('horoshop_parameters_registry', {})).data;
     const stamp = { generation: registry.generation, revision: registry.revision };
@@ -596,7 +609,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.equal(projected.data.partialProductCount, 1);
     assert.equal((await call('horoshop_selections_delete', { selectionId: globalId, revision: 1 })).data.deleted, true);
     const appTool = list.body.result.tools.find((tool) => tool.name === 'mobile_trend_workspace');
-    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v5');
+    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/workspace-v6');
     assert.deepEqual(appTool._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
     const resources = await rpc('resources/list', {}).expect(200);
     assert.equal(resources.body.result.resources[0].uri, appTool._meta.ui.resourceUri);
@@ -608,6 +621,9 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.deepEqual((await horoshopPhotoMcpService.listSelections(randomUUID())).selections, []);
     const opened = await rpc('tools/call', { name: 'mobile_trend_workspace', arguments: { selectionId: selection.id } }).expect(200);
     assert.equal(opened.body.result.structuredContent.selectionId, selection.id);
+    const dashboard = await call('mobile_trend_workspace', {view:'parameters'});
+    assert.equal(dashboard.data.view, 'parameters');
+    assert.equal((await call('mobile_trend_workspace', {view:'parameters', selectionId:selection.id})).data.code, 'WORKSPACE_VIEW');
     const snapshot = await rpc('tools/call', { name: 'horoshop_photo_workspace_snapshot', arguments: { selectionId: selection.id } }).expect(200);
     assert.equal(snapshot.body.result._meta.selection.targets[0].modificationId, ids.black);
     assert.equal(JSON.parse(snapshot.body.result.content[0].text).total, 1);

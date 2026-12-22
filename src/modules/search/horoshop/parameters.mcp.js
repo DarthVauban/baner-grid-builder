@@ -50,7 +50,8 @@ export function registerParameterTools(server, userId, runTool) {
   const actions = {
     start: ['Розпочати автозаповнення', 'Start or retrieve a persistent draft for the selected revision. Request 10 workers. Codex must launch workerLimit independent subagents, one per worker number.'],
     status: ['Прогрес і звіт автозаповнення', 'Read counters, worker leases and paged evidence. Follow nextOffset for the report. No fillId means no draft for this revision.'],
-    claim: ['Отримати одну позицію', 'Worker 1..workerLimit claims one exclusive SKU or renews its own 10-minute lease. Research only returned empty fields. waiting means temporarily busy, empty means no unclaimed work.'],
+    claim: ['Отримати одну позицію', 'Worker 1..workerLimit claims one exclusive SKU or renews its own 10-minute lease. Research only returned empty fields. Report verifying via fill_progress when checking sources. waiting means temporarily busy, empty means no unclaimed work.'],
+    progress: ['Повідомити етап перевірки характеристик', 'Only for your live claim. Use verifying when checking sources and searching when returning to search. Renew the lease, never submit a result through this command.'],
     submit: ['Зберегти характеристики в чернетці', 'Worker submits just its current claim. One entry per key, values as individual strings, exact variant URLs, evidence and confidence. Omit unknowns or give issue. Canonicalizes and extends unlocked local dictionaries automatically. No shop write.'],
     release: ['Звільнити перерване завдання', 'Release an interrupted worker by its exact active claimId only. Never release a working agent.'],
     control: ['Керувати автозаповненням', 'Coordinator only. Pause cancels active leases. Resume after a requested pause only when authorized. Finish after all jobs have reports.'],

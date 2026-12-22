@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mobile-trend-workspace",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Автозаповнення характеристик Хорошоп із джерелами, глобальні вибірки, довідники, фото товарів і рекламні фіди Mobile Trend Workspace.",
   "author": { "name": "Mobile Trend" },
   "homepage": "https://mt-panel.sbs",
@@ -10,14 +10,14 @@
       "interface": {
         "displayName": "Mobile Trend Workspace",
         "shortDescription": "Інструменти Хорошоп",
-        "longDescription": "Заповнюйте порожні характеристики вибірки з допомогою до 10 субагентів Codex. Звіряйте джерела, формати шаблонів і нові значення довідників, переглядайте пропуски й підтверджуйте передачу змін. Керуйте вибірками, фото товарів та рекламними фідами Google і Facebook.",
+        "longDescription": "Відкрийте вкладку «Характеристики» у Codex. Запускайте пошук з участю до 10 субагентів, стежте за прогресом, перевіряйте джерела й відбирайте значення для передачі у Хорошоп. Керуйте вибірками, довідниками, фото та рекламними фідами Google і Facebook.",
         "developerName": "Mobile Trend",
         "category": "Productivity",
         "capabilities": ["Interactive"],
         "logo": "./assets/logo.svg",
         "composerIcon": "./assets/logo.svg",
         "brandColor": "#FFD500",
-        "defaultPrompt": ["Автоматично заповни характеристики вибраних товарів Хорошоп і покажи звіт.", "Підготуй фото для поточної вибірки Хорошоп.", "Відміть Google і Facebook для всіх товарів вибірки з готовими фото в робочому просторі."]
+        "defaultPrompt": ["Відкрий вкладку «Характеристики» у Mobile Trend Workspace.", "Підготуй фото для поточної вибірки Хорошоп.", "Відміть Google і Facebook для всіх товарів вибірки з готовими фото в робочому просторі."]
       }
     }
   }

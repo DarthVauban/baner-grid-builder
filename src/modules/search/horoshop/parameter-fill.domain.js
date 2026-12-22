@@ -27,6 +27,7 @@ export const fillSchemas = {
     filter: z.enum(['all','ready','partial','missing','created','issues','pending','working','unchanged']).default('all')
   }).strict(),
   claim: z.object(assigned).strict(),
+  progress: z.object({ ...claim, activity: z.enum(['searching','verifying']) }).strict(),
   submit: z.object({ ...claim, answers: z.array(answer).max(250) }).strict(),
   release: z.object({ ...claim, reason: z.string().trim().min(1).max(300) }).strict(),
   control: z.object({ ...run, action: z.enum(['pause','resume','finish']) }).strict(),

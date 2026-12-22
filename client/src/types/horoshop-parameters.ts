@@ -22,7 +22,8 @@ export interface FillReport {
   revision: number; reviewRevision: number; fillId: string; workerLimit: number; status: 'running' | 'paused' | 'finished';
   done: number; total: number; working: number; pending: number; accepted: number; published: number; proposed: number;
   created: number; skipped: number; skippedExisting: number; matched: number; nextOffset: number | null; items: FillItem[];
-  workers: { worker: number; sku: string; leaseUntil: string }[];
+  elapsedMs: number; clockRunning: boolean; available: number;
+  workers: { worker: number; sku: string; title: string; activity: 'reading' | 'searching' | 'verifying' | 'saving'; leaseUntil: string }[];
 }
 export interface DictionaryOption { id?: string; label: string; hex?: string }
 export interface DictionaryInfo { name: string; count: number; locked: boolean }
