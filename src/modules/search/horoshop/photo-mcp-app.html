@@ -118,6 +118,7 @@
   <section class="section" aria-label="Керування вибіркою">
     <div class="toolbar">
       <button class="btn" id="load-library" hidden>Глобальні вибірки</button>
+      <button class="btn" id="open-registry" hidden>Довідник параметрів ↗</button>
       <label class="selection">Черга фото<select id="selection" disabled><option>Завантаження…</option></select></label>
       <button class="btn" id="refresh" disabled>Оновити</button>
       <button class="btn primary" id="start" disabled>Запустити пошук</button>
@@ -551,6 +552,7 @@
         byId('load-library').hidden = !result.canUseSelections;
         if (!result.canUseSelections) byId('library').hidden = true;
         byId('show-parameters').hidden = !result.canUseParameters;
+        byId('open-registry').hidden = !result.canUseParameters;
         if (!result.canUseParameters) closeParameters();
         state.workspaceUrl = result.workspaceUrl || state.workspaceUrl;
         selections.push(...(result.selections || []));
@@ -632,7 +634,7 @@
           row.append(make('summary', item.sku + ' · ' + item.title));
           if (item.error) row.append(make('p', item.error));
           for (const field of item.fields) {
-            row.append(make('p', field.label + ' — ' + (field.value || 'Не заповнено') + (field.editable ? '' : ' · Лише перегляд'), 'muted'));
+            row.append(make('p', field.label + ' — ' + (field.value || 'Не заповнено') + (field.dictionary ? ' · ' + field.dictionary : '') + (field.editable ? '' : ' · Лише перегляд'), 'muted'));
           }
           rows.append(row);
         }
@@ -644,6 +646,9 @@
         if (request === parameterRequest) rows.replaceChildren(make('p', authMessage(error)));
       }
     }
+    byId('open-registry').addEventListener('click', () => {
+      if (safeUrl(state.workspaceUrl)) void openLink(new URL('/tools/horoshop-modification-parameters?tab=fields', state.workspaceUrl).href);
+    });
     byId('show-parameters').addEventListener('click', () => loadParameters(0));
     byId('parameter-close').addEventListener('click', closeParameters);
     byId('edit-parameters').addEventListener('click', () => {

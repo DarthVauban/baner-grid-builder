@@ -137,6 +137,10 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     await waitFor(() => byId('message').textContent.includes('0 позицій') && !byId('refresh').disabled);
     assert.equal(document.querySelectorAll('.thumb').length, 0);
     assert.equal(byId('start').disabled, true);
+    assert.equal(byId('open-registry').hidden, false);
+    byId('open-registry').click();
+    await waitFor(() => calls.some((entry) => entry.method === 'ui/open-link' &&
+      entry.params.url === 'https://mt-panel.sbs/tools/horoshop-modification-parameters?tab=fields'));
     byId('load-library').click();
     await waitFor(() => !byId('library').hidden);
     const picker = byId('global-selection');

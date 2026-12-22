@@ -8,6 +8,7 @@ import {
   normalizeHoroshopProducts,
   normalizeHoroshopStickers
 } from './catalog.normalizer.js';
+import { createParameterInventory } from './parameter-keys.js';
 import { HoroshopCatalogRepository } from './catalog.repository.js';
 import { removeMediaImage } from '../../media/media.storage.js';
 
@@ -265,6 +266,7 @@ export class HoroshopCatalogService {
 
       const productIds = new Set();
       const modificationIds = new Set();
+      const inventory = createParameterInventory();
       const visitedOffsets = new Set();
       const visitedPages = new Set();
       let offset = 0;
@@ -287,6 +289,7 @@ export class HoroshopCatalogService {
         visitedPages.add(pageFingerprint);
         const products = normalizeHoroshopProducts(page.products, connection.storeDomain, stickers);
         await this.repository.applyProducts(connection, runId, products);
+        inventory.add(products);
         for (const product of products) {
           productIds.add(product.externalId);
           for (const modification of product.modifications) modificationIds.add(modification.externalId);
@@ -323,7 +326,7 @@ export class HoroshopCatalogService {
         stickers: stickers.map((sticker) => sticker.externalId),
         products: [...productIds],
         modifications: [...modificationIds]
-      });
+      }, inventory.fields());
       await this.repository.recordAudit({
         connectionId: connection.id,
         actorUserId,

@@ -376,7 +376,8 @@ test('full import streams pages, reconciles missing rows and purges before anoth
         icons: [{ id: 'used', title: { ua: 'Вживаний' } }], condition: { ua: 'Вживаний' },
         modifications: [
           { article: 'FIRST-1-BLACK', price: '100', quantity: 2, icons: [{ id: 'sale', title: 'Розпродаж' }] },
-          { article: 'FIRST-1-WHITE', price: '110', quantity: 0 }
+          { article: 'FIRST-1-WHITE', price: '110', quantity: 0, color: 'White',
+            characteristics: { vaga: { ua: '80 г' } }, usbType: { id: 1, value: { ua: 'USB-C' } } }
         ]
       }],
       [{ id: 'p-2', article: 'FIRST-2', title: { ua: 'Другий' }, parent_id: 'cat-1' }]
@@ -454,6 +455,9 @@ test('full import streams pages, reconciles missing rows and purges before anoth
   `);
   assert.deepEqual(modificationMetadata.rows[0].stickers, [{ id: 'sale', title: 'Розпродаж' }]);
 
+  const inventory = (await query('SELECT fields FROM search_horoshop_parameter_observations')).rows[0].fields;
+  assert.deepEqual(inventory.map((entry) => entry.key).sort(), ['characteristics.vaga', 'color', 'top.usbType']);
+  assert.deepEqual(inventory.find((entry) => entry.key === 'top.usbType').values, ['USB-C']);
   const staleTimestamp = new Date('2001-01-01T00:00:00.000Z');
   await query('UPDATE search_horoshop_categories SET updated_at = $1', [staleTimestamp]);
   await query('UPDATE search_horoshop_stickers SET updated_at = $1', [staleTimestamp]);

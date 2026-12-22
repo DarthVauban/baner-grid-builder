@@ -8,7 +8,7 @@ import {
   selectionItems, selectionToolIds, targetId
 } from './selections.domain.js';
 
-async function transaction(run) {
+export async function transaction(run) {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
@@ -261,6 +261,10 @@ async function pin(userId, id, pinned) {
   await pool.query('UPDATE search_horoshop_selection_members SET pinned = $1 WHERE selection_id = $2 AND user_id = $3',
     [pinned, id, userId]);
   return { pinned };
+}
+
+export function parameterContext(userId, db = pool) {
+  return context(db, userId, 'parameters');
 }
 
 export async function parameterSelection(userId, id) {
