@@ -145,6 +145,7 @@ test('global selections preserve variants, manual changes, per-user access and i
     assert.equal((await send('get', path)).body.data.isNew, true);
     await send('patch', path, { revision: 1, name: 'No' }, editor).expect(403);
     await send('post', path + '/apply', { tool: 'photos' }, editor).expect(403);
+    await send('post', path + '/apply', { tool: 'parameters' }, editor).expect(403);
     const copy = (await send('post', '', { name: 'Own copy', sourceIds: [fixed.id, fixed.id] }, editor).expect(201)).body.data;
     assert.equal(copy.itemCount, 2);
     await send('post', path + '/share', { revokeUserId: other }).expect(200);
@@ -178,6 +179,66 @@ test('global selections preserve variants, manual changes, per-user access and i
     await pool.query('UPDATE search_horoshop_modifications SET has_photos = FALSE WHERE id = $1', [ids.blue]);
     await pool.query('DELETE FROM users WHERE id = $1', [other]);
   }
+});
+
+test('modification parameters stay on exact SKUs and require review, access, verification and fresh values', async (context) => {
+  const { horoshopParameters } = await import('../src/modules/search/horoshop/parameters.service.js');
+  const cookie = env.COOKIE_NAME + '=' + createAccessToken({ id: ids.admin, role: 'admin' });
+  const post = (path, input) => request(app).post('/api/search/horoshop/' + path).set('Cookie', cookie)
+    .set('Origin', new URL(photoMcpIssuer).origin).send(input);
+  const selection = (await post('selections', { name: 'Parameter sample', entries: ['PHONE-1-BLACK'] }).expect(201)).body.data;
+  const target = { selectionId: selection.id, revision: selection.revision };
+  const remote = { parent_article: 'PHONE-1', article: 'PHONE-1-BLACK', color: { value: 'Black' },
+    characteristics: { size: '', locked: { value: 'Common', is_modification: false }, material: 'Aluminium' } };
+  const imports = [];
+  let failRead = false;
+  const client = {
+    authenticate: async () => 'token',
+    exportCatalog: async (_token, _offset, _limit, articles) => {
+      assert.deepEqual(articles, ['PHONE-1-BLACK']);
+      if (failRead) throw new Error('timeout');
+      return { products: [structuredClone(remote)], nextOffset: null };
+    },
+    importCatalog: async (_token, records, options) => {
+      assert.equal(options.maxAttempts, 1);
+      imports.push(records);
+      remote.color = records[0].color;
+      if (imports.length === 2) failRead = true;
+      throw new Error('uncertain response after partial write');
+    }
+  };
+  context.mock.method(horoshopParameters, 'clientFactory', () => client);
+  const list = (await post('parameters/list', { selectionId: selection.id, live: true }).expect(200)).body.data;
+  assert.equal(list.items.length, 1);
+  const item = list.items[0];
+  assert.equal(item.fields[0].value, 'Black');
+  assert.equal(item.fields.find((field) => field.key === 'characteristics.size').value, '');
+  assert.ok(!item.fields.find((field) => field.key === 'characteristics.locked'));
+  const color = { productId: ids.phone, modificationId: ids.black, sku: item.sku, key: 'color', before: 'Black', value: 'White' };
+  const size = { ...color, key: 'characteristics.size', before: '', value: 'XL' };
+  const preview = (changes) => post('parameters/preview', { ...target, changes });
+  const publish = (id) => post('parameters/publish', { operationId: id, confirm: true });
+  await preview([{ ...color, modificationId: ids.blue }]).expect(409);
+  await preview([{ ...color, key: 'characteristics.unknown' }]).expect(422);
+  await preview([{ ...color, key: 'price' }]).expect(422);
+  await preview([color, color]).expect(422);
+  const op = (await preview([color, size]).expect(200)).body.data;
+  await post('parameters/publish', { operationId: op.operationId }).expect(422);
+  remote.color = 'Red';
+  await publish(op.operationId).expect(409);
+  assert.equal(imports.length, 0);
+  remote.color = 'Black';
+  const confirmed = (await publish(op.operationId).expect(200)).body.data;
+  assert.equal(confirmed.status, 'partial');
+  assert.deepEqual(confirmed.results.map((item) => item.status), ['verified', 'failed']);
+  assert.deepEqual(imports, [[{ article: 'PHONE-1-BLACK', color: 'White', characteristics: { size: 'XL' } }]]);
+  await publish(op.operationId).expect(409);
+  const another = (await preview([{ ...color, before: 'White', value: 'Silver' }]).expect(200)).body.data;
+  assert.equal((await publish(another.operationId).expect(200)).body.data.status, 'unverified');
+  assert.equal(imports.length, 2);
+  assert.equal((await post('parameters/history', { selectionId: selection.id }).expect(200)).body.data.operations.length, 2);
+  await request(app).delete('/api/search/horoshop/selections/' + selection.id).set('Cookie', cookie)
+    .set('Origin', new URL(photoMcpIssuer).origin).send({ revision: 1 }).expect(200);
 });
 
 function createDesktopHarness() {
@@ -276,7 +337,8 @@ test('Codex authenticates, queues an exact modification, tracks local review and
       'horoshop_photo_release_search_worker', 'horoshop_photo_finish_search',
       'horoshop_selections_list', 'horoshop_selections_options', 'horoshop_selections_preview',
       'horoshop_selections_get', 'horoshop_selections_create', 'horoshop_selections_update',
-      'horoshop_selections_pin', 'horoshop_selections_share', 'horoshop_selections_delete', 'horoshop_selections_apply'
+      'horoshop_selections_pin', 'horoshop_selections_share', 'horoshop_selections_delete', 'horoshop_selections_apply',
+      'horoshop_parameters_list', 'horoshop_parameters_preview', 'horoshop_parameters_publish', 'horoshop_parameters_history'
     ]);
     const global = await call('horoshop_selections_create', { input: { name: 'MCP', entries: ['PHONE-1-BLACK'] } });
     assert.equal(global.data.mode, 'fixed', JSON.stringify(global.data));
@@ -285,12 +347,46 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     const details = await call('horoshop_selections_get', { selectionId: globalId, opened: true });
     assert.equal(details.data.items[0].modificationId, ids.black);
     assert.equal(details.data.isNew, false);
+    const parameters = await call('horoshop_selections_apply', { selectionId: globalId, tool: 'parameters' });
+    assert.equal(parameters.data.selectionId, globalId);
+    assert.equal(parameters.data.modificationCount, 1);
+    const values = await call('horoshop_parameters_list', { selectionId: globalId, live: false });
+    assert.deepEqual(values.data.items.map((row) => row.modificationId), [ids.black]);
+    assert.equal(values.data.items[0].fields[0].key, 'color');
+    const { horoshopParameters } = await import('../src/modules/search/horoshop/parameters.service.js');
+    const offer = { article: 'PHONE-1-BLACK', parent_article: 'PHONE-1', color: 'Black',
+      characteristics: { size: { name: 'Розмір', value: null, is_modification: true } } };
+    const writes = [];
+    context.mock.method(horoshopParameters, 'clientFactory', () => ({
+      authenticate: async () => 'mock',
+      exportCatalog: async () => ({ products: [offer], nextOffset: null }),
+      importCatalog: async (_token, records) => {
+        writes.push(records);
+        offer.characteristics.size.value = records[0].characteristics.size;
+      }
+    }));
+    const live = await call('horoshop_parameters_list', { selectionId: globalId });
+    const size = live.data.items[0].fields.find((field) => field.key === 'characteristics.size');
+    assert.equal(size.value, '');
+    assert.equal(size.kind, 'variant');
+    const preview = await call('horoshop_parameters_preview', {
+      selectionId: globalId, revision: parameters.data.revision, changes: [{
+        productId: ids.phone, modificationId: ids.black, sku: offer.article, key: size.key, before: size.value, value: 'S'
+      }]
+    });
+    assert.equal(preview.data.status, 'preview');
+    assert.equal(writes.length, 0);
+    const published = await call('horoshop_parameters_publish', { operationId: preview.data.operationId, confirm: true });
+    assert.equal(published.data.status, 'verified');
+    assert.deepEqual(writes, [[{ article: offer.article, characteristics: { size: 'S' } }]]);
+    const history = await call('horoshop_parameters_history', { selectionId: globalId });
+    assert.equal(history.data.operations[0].operationId, preview.data.operationId);
     const projected = await call('horoshop_selections_apply', { selectionId: globalId, tool: 'feeds' });
     assert.deepEqual(projected.data.productIds, [ids.phone]);
     assert.equal(projected.data.partialProductCount, 1);
     assert.equal((await call('horoshop_selections_delete', { selectionId: globalId, revision: 1 })).data.deleted, true);
     const appTool = list.body.result.tools.find((tool) => tool.name === 'mobile_trend_workspace');
-    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v2');
+    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v3');
     assert.deepEqual(appTool._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
     const resources = await rpc('resources/list', {}).expect(200);
     assert.equal(resources.body.result.resources[0].uri, appTool._meta.ui.resourceUri);

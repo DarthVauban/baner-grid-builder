@@ -1,7 +1,7 @@
 import { jsonBody, request } from './api-client';
 import type {
   SelectionSummary, SelectionDetails, SelectionMode, SelectionPreview, SelectionSource,
-  SelectionOptions, SelectionTool, ProductSelectionResult, PhotoSelectionResult
+  SelectionOptions, SelectionTool, ProductSelectionResult, PhotoSelectionResult, ParameterSelectionResult
 } from '../types/horoshop-selections';
 
 const base = '/api/search/horoshop/selections';
@@ -22,5 +22,5 @@ export const horoshopSelections = {
     request<Pick<SelectionDetails, 'sharedWith'>>(url(id) + '/share', { method: 'POST', body: jsonBody(input) }),
   pin: (id: string, pinned: boolean) => request<{ pinned: boolean }>(url(id) + '/pin', { method: 'PUT', body: jsonBody({ pinned }) }),
   apply: (id: string, tool: SelectionTool, fresh?: boolean) =>
-    request<ProductSelectionResult | PhotoSelectionResult>(url(id) + '/apply', { method: 'POST', body: jsonBody({ tool, fresh }) })
+    request<ProductSelectionResult | PhotoSelectionResult | ParameterSelectionResult>(url(id) + '/apply', { method: 'POST', body: jsonBody({ tool, fresh }) })
 };

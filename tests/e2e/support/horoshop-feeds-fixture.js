@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../../../src/db/pool.js';
 import { encryptHoroshopCredentials } from '../../../src/modules/search/horoshop/credential-cipher.js';
 import { horoshopFeedService } from '../../../src/modules/search/horoshop/feeds.service.js';
+import { horoshopParameters } from '../../../src/modules/search/horoshop/parameters.service.js';
 import { HoroshopClient } from '../../../src/modules/search/horoshop/horoshop.client.js';
 
 // The browser talks to real Express routes and PostgreSQL queries. Only the
@@ -22,6 +23,26 @@ export function createFeedFixtureApplication(app) {
   });
   const exportMarketplaces = (value) => value.split(';').filter(Boolean)
     .map((name) => ({ id: name === 'Facebook Feed' ? 4 : name === 'Google Feed for Merchant Center' ? 1 : 7, value: name }));
+  const originalParametersFactory = horoshopParameters.clientFactory;
+  horoshopParameters.clientFactory = () => new HoroshopClient('feeds-fixture.example.com', {
+    fetchImplementation: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.pathname.endsWith('/auth/')) return response({ token: 'fixture-token' });
+      if (url.pathname.endsWith('/catalog/export/')) {
+        assert.deepEqual(body.includedParams, ['color', 'characteristics']);
+        const products = remote.filter((offer) => body.expr.article.includes(offer.article)).map((offer) => ({
+          article: offer.article, parent_article: offer.parent_article,
+          color: offer.color ?? (offer.article.endsWith('BLACK') ? 'Чорний' : 'Білий'),
+          characteristics: { size: { value: offer.characteristics?.size ?? '', is_modification: true } }
+        }));
+        return response({ products, total: products.length });
+      }
+      assert.ok(url.pathname.endsWith('/catalog/import/'));
+      imports.push(structuredClone(body.products));
+      for (const update of body.products) Object.assign(remote.find((item) => item.article === update.article), update);
+      return response({ imported: body.products.length });
+    }
+  });
   horoshopFeedService.clientFactory = () => new HoroshopClient('feeds-fixture.example.com', {
     fetchImplementation: async (url, init) => {
       const body = JSON.parse(init.body);
@@ -100,5 +121,8 @@ export function createFeedFixtureApplication(app) {
     } catch (error) { next(error); }
   });
   wrapper.use(app);
-  return { app: wrapper, restore: () => { horoshopFeedService.clientFactory = originalFactory; } };
+  return { app: wrapper, restore: () => {
+    horoshopFeedService.clientFactory = originalFactory;
+    horoshopParameters.clientFactory = originalParametersFactory;
+  } };
 }

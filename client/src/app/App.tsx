@@ -23,6 +23,7 @@ import { PhotoMcpConsentPage } from '../pages/PhotoMcpConsentPage';
 
 const ThematicCampaignsPage = lazy(() => import('../pages/ThematicCampaignsPage'));
 const TradeInCalculatorsPage = lazy(() => import('../pages/TradeInCalculatorsPage'));
+const HoroshopParametersPage = lazy(() => import('../search/parameters/HoroshopParametersPage').then((module) => ({ default: module.HoroshopParametersPage })));
 const HoroshopSelectionsPage = lazy(() => import('../search/selections/HoroshopSelectionsPage').then((module) => ({ default: module.HoroshopSelectionsPage })));
 const HoroshopFeedsPage = lazy(() => import('../pages/HoroshopFeedsPage').then((module) => ({ default: module.HoroshopFeedsPage })));
 const HoroshopProductFieldsPage = lazy(() => import('../search/product-fields/HoroshopProductFieldsPage').then((module) => ({ default: module.HoroshopProductFieldsPage })));
@@ -289,6 +290,9 @@ export function App() {
           </Route>
           <Route element={<ToolAccessRoute tool="horoshop_stickers" />}>
             <Route path="tools/horoshop-stickers" element={<Suspense fallback={<LoadingScreen />}><HoroshopStickersPage /></Suspense>} />
+          </Route>
+          <Route element={<ToolAccessRoute tool="horoshop_modification_parameters" />}>
+            <Route path="tools/horoshop-modification-parameters" element={<Suspense fallback={<LoadingScreen />}><HoroshopParametersPage /></Suspense>} />
           </Route>
           <Route element={<ToolAccessRoute tool="horoshop_selections" />}>
             <Route path="tools/horoshop-selections" element={<Suspense fallback={<LoadingScreen />}><HoroshopSelectionsPage /></Suspense>} />

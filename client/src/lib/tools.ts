@@ -80,6 +80,14 @@ export const tools: ToolDefinition[] = [
     category: 'horoshop_api'
   },
   {
+    id: 'horoshop_modification_parameters',
+    name: 'Модифіковані параметри товарів',
+    description: 'Колір та інші параметри кожної модифікації за артикулом. Перевірка й передача змін у Хорошоп.',
+    path: '/tools/horoshop-modification-parameters',
+    icon: 'edit',
+    category: 'horoshop_api'
+  },
+  {
     id: 'horoshop_feeds',
     name: 'Товарні фіди',
     description: 'Масове додавання та виключення товарів із фідів Google Merchant Center і Facebook з перевіркою та історією.',
@@ -270,7 +278,7 @@ export const tools: ToolDefinition[] = [
 ];
 
 export const horoshopSelectionDestinations = tools.filter(({ id }) => [
-  'horoshop_photo_parser', 'horoshop_feeds', 'horoshop_product_fields',
+  'horoshop_modification_parameters', 'horoshop_photo_parser', 'horoshop_feeds', 'horoshop_product_fields',
   'horoshop_popularity', 'horoshop_related_products', 'horoshop_stickers'
 ].includes(id));
 

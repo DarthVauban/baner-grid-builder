@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { StyledSelect } from '../../components/StyledSelect';
 import { api } from '../../lib/api';
-import type { ProductSelectionResult, SelectionTool } from '../../types/horoshop-selections';
+import type { ParameterSelectionResult, ProductSelectionResult, SelectionTool } from '../../types/horoshop-selections';
 import { SelectionBuilder } from './SelectionBuilder';
 import '../../styles/horoshop-selections.css';
 
@@ -11,7 +11,8 @@ type PickerProps = {
   disabled?: boolean;
   photo?: { id: string; name: string };
 } & ({ tool: 'photos'; onPhoto: (id: string) => void } |
-  { tool: Exclude<SelectionTool, 'photos'>; onProducts: (data: ProductSelectionResult) => void });
+  { tool: 'parameters'; onParameters: (data: ParameterSelectionResult) => void } |
+  { tool: Exclude<SelectionTool, 'photos' | 'parameters'>; onProducts: (data: ProductSelectionResult) => void });
 
 export function SelectionPicker(props: PickerProps) {
   // The route guard refreshes this query and all destination actions recheck permissions server-side.
@@ -32,7 +33,8 @@ function Picker(props: PickerProps) {
       : api.horoshopSelections.apply(id, props.tool),
     onSuccess: (data) => {
       if ('photoSelectionId' in data && props.tool === 'photos') props.onPhoto(data.photoSelectionId);
-      if ('productIds' in data && props.tool !== 'photos') props.onProducts(data);
+      if ('selectionId' in data && props.tool === 'parameters') props.onParameters(data);
+      if ('productIds' in data && props.tool !== 'photos' && props.tool !== 'parameters') props.onProducts(data);
       invalidate();
     }
   });
@@ -53,8 +55,9 @@ function Picker(props: PickerProps) {
       <Link className="gs-link" to="/tools/horoshop-selections">Усі вибірки</Link>
     </div>
     {current && <small>{current.itemCount} позицій · {current.productCount} товарів
+      {props.tool === 'parameters' && ' · Кожна модифікація редагується окремо.'}
       {props.tool === 'photos' && ' · Відкриється ваша робоча черга. Повторне застосування відновлює наявну чергу.'}</small>}
-    {current && props.tool !== 'photos' && current.partialProductCount > 0 && <p className="gs-note" role="status">
+    {current && props.tool !== 'photos' && props.tool !== 'parameters' && current.partialProductCount > 0 && <p className="gs-note" role="status">
       Для {current.partialProductCount} товарів вибрано частину модифікацій. Тут зміни стосуватимуться всіх модифікацій цих товарів.</p>}
     {apply.data && 'photoSelectionId' in apply.data &&
       <div className="gs-actions">
