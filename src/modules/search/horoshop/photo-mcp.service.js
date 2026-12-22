@@ -192,19 +192,19 @@ export class HoroshopPhotoMcpService {
   async listSelections(userId, offset = 0) {
     const connection = await this.photos.connection();
     const { rows } = await this.db.query(`
-      SELECT selection.id, selection.name, selection.created_at, selection.updated_at,
+      SELECT selection.id, selection.name, selection.personal, selection.created_at, selection.updated_at,
              COUNT(item.id)::INTEGER AS item_count
       FROM search_horoshop_photo_selections AS selection
       LEFT JOIN search_horoshop_photo_selection_items AS item ON item.selection_id = selection.id
       WHERE selection.connection_id = $1 AND selection.generation = $2 AND selection.created_by = $3
-      GROUP BY selection.id, selection.name, selection.created_at, selection.updated_at
+      GROUP BY selection.id, selection.name, selection.personal, selection.created_at, selection.updated_at
       ORDER BY selection.updated_at DESC, selection.created_at DESC, selection.id
       LIMIT 51 OFFSET $4
     `, [connection.id, connection.generation, userId, offset]);
     return {
       selections: rows.slice(0, 50).map((row) => ({
         id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at,
-        itemCount: Number(row.item_count || 0)
+        personal: row.personal === true, itemCount: Number(row.item_count || 0)
       })),
       nextOffset: rows.length > 50 ? offset + 50 : null,
       canManageFeeds: await canManagePhotoFeeds(this.db, userId)

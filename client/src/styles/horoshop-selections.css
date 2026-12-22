@@ -1,0 +1,90 @@
+.gs-page {
+  width: min(100%, 1440px);
+  margin: 0 auto;
+  display: grid;
+  gap: 20px;
+  color: var(--ink);
+}
+.gs-page h1 { font-size: clamp(24px, 3vw, 32px); margin: 6px 0; letter-spacing: -.04em; }
+.gs-page header p, .gs-panel p { margin: 0; color: var(--muted); line-height: 1.5; }
+.gs-page .eyebrow { color: var(--brand-dark); }
+.gs-panel, .gs-page fieldset, .gs-panel fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: grid;
+  gap: 16px;
+}
+.gs-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: clamp(14px, 2vw, 24px);
+  font-size: 14px;
+  color: var(--ink);
+}
+.gs-picker { padding: 16px 20px; gap: 10px; }
+.gs-panel h2 { margin: 0; font-size: 19px; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.gs-panel small { color: var(--muted); display: block; font-size: 13px; line-height: 1.55; }
+.gs-panel b + small, .gs-panel em + small { margin-top: 4px; }
+.gs-panel .gs-note { color: var(--ink); padding: 12px; background: var(--brand-soft); border-radius: 10px; }
+.gs-page [role=alert], .gs-panel [role=alert], .gs-panel .gs-danger { color: var(--danger); }
+.gs-actions, .gs-heading, .gs-tabs, .gs-open, .gs-item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.gs-heading, .gs-open { justify-content: space-between; }
+.gs-panel .gs-grow { flex: 1 1 280px; min-width: 0; }
+.gs-panel label:not(.gs-item) { display: grid; gap: 7px; min-width: 0; font-size: 13px; font-weight: 600; }
+.gs-panel input:not([type=checkbox]), .gs-panel textarea, .gs-multi summary {
+  font: inherit;
+  font-weight: 400;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 42px;
+  background: var(--surface);
+  padding: 10px 12px;
+}
+.gs-panel textarea { resize: vertical; }
+.gs-panel input:focus, .gs-panel textarea:focus { outline: 2px solid var(--brand); }
+.gs-panel input[type=checkbox] { accent-color: var(--brand); width: 17px; height: 17px; flex: none; cursor: pointer; }
+.gs-panel summary { cursor: pointer; font-weight: 600; }
+.gs-panel details[open] > * + * { margin-top: 12px; }
+.gs-panel button:disabled { cursor: default; opacity: .55; }
+.gs-link, .gs-open, .gs-tabs button {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--brand-dark);
+  padding: 6px 0;
+}
+.gs-open { flex: 1; text-align: left; font-weight: 400; color: var(--ink); }
+.gs-open:hover b, .gs-link:hover { text-decoration: underline; }
+.gs-open em { display: inline-block; font-size: 12px; font-style: normal; font-weight: 700; background: var(--brand-soft); color: var(--brand-dark); border-radius: 20px; padding: 4px 9px; margin-left: 10px; }
+.gs-tabs { gap: 5px; }
+.gs-tabs button { color: var(--muted); padding: 9px 14px; border-radius: 10px; }
+.gs-tabs button[aria-pressed=true] { background: var(--brand-soft); color: var(--brand-dark); }
+.gs-stats, .gs-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr)); gap: 12px; align-items: end; }
+.gs-stats > div { display: grid; gap: 4px; background: var(--surface-soft); border-radius: 12px; padding: 14px; font-size: 20px; }
+.gs-multi { position: relative; }
+.gs-multi > div { position: absolute; z-index: 5; width: 100%; max-height: 270px; overflow: auto; background: var(--surface); padding: 10px; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.gs-multi > div > label:not(.gs-item) { display: flex; align-items: center; padding: 5px 0; }
+.gs-item { padding: 12px 0; border-top: 1px solid var(--line); flex-wrap: nowrap; }
+.gs-item > span, .gs-open > span { min-width: 0; overflow-wrap: anywhere; flex: 1 1 210px; }
+.gs-item > img { height: 48px; width: 48px; background: white; object-fit: contain; border-radius: 10px; }
+.gs-rows .gs-actions { padding: 10px 0; }
+@media (min-width: 761px) {
+  .gs-open > span + span { max-width: 300px; }
+  .gs-panel .gs-actions:has(.gs-grow) { align-items: end; }
+  .gs-picker .gs-actions > .gs-link { margin: 0 4px 7px; }
+}
+@media (max-width: 760px) {
+  .gs-page .gs-item { gap: 8px; font-size: 13px; }
+  .gs-panel .gs-actions > label, .gs-panel .gs-actions > input { width: 100%; }
+  .gs-picker .gs-actions .button { width: 100%; }
+  .gs-open { gap: 5px; }
+}

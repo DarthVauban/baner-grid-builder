@@ -85,8 +85,15 @@ router.use((_req, res, next) => {
   next();
 });
 
-router.get('/selections', asyncHandler(async (_req, res) => {
-  res.json({ data: await horoshopPhotoService.listSelections() });
+router.use('/selections/:id', asyncHandler(async (req, _res, next) => {
+  if (z.string().uuid().safeParse(req.params.id).success) {
+    await horoshopPhotoService.assertPhotoReader(req.params.id, req.user.id);
+  }
+  next();
+}));
+
+router.get('/selections', asyncHandler(async (req, res) => {
+  res.json({ data: await horoshopPhotoService.listSelections(req.user.id) });
 }));
 
 router.get('/publications', asyncHandler(async (_req, res) => {
@@ -238,17 +245,19 @@ router.post('/drafts/:id/parse', asyncHandler(async (req, res) => {
 
 router.get('/batches/active', asyncHandler(async (req, res) => {
   const { selectionId } = parseInput(activeBatchQuerySchema, req.query);
-  res.json({ data: await horoshopPhotoService.activeBatch({ selectionId }) });
+  if (selectionId) await horoshopPhotoService.assertPhotoReader(selectionId, req.user.id);
+  res.json({ data: await horoshopPhotoService.activeBatch({ selectionId, userId: selectionId ? null : req.user.id }) });
 }));
 
 router.get('/batches/:id', asyncHandler(async (req, res) => {
   const { id } = parseInput(uuidParams, req.params);
-  res.json({ data: await horoshopPhotoService.loadBatch(id) });
+  res.json({ data: await horoshopPhotoService.loadBatch(id, req.user.id) });
 }));
 
 router.post('/drafts/:id/publish', asyncHandler(async (req, res) => {
   const { id } = parseInput(uuidParams, req.params);
   const input = parseInput(draftPublicationSchema, req.body);
+  if (input.selectionId) await horoshopPhotoService.assertPhotoReader(input.selectionId, req.user.id);
   res.json({ data: await horoshopPhotoService.publishDraft(id, {
     ...input,
     userId: req.user.id,

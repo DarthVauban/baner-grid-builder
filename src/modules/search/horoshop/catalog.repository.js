@@ -274,6 +274,9 @@ export class HoroshopCatalogRepository {
       return `$${values.length}`;
     };
 
+    if (input.productIds) {
+      clauses.push(input.productIds.length ? `product.id IN (${input.productIds.map(addValue).join(', ')})` : 'FALSE');
+    }
     if (state !== 'all') clauses.push(`product.active = ${state === 'active' ? 'TRUE' : 'FALSE'}`);
     if (category) clauses.push(`product.category_external_id = ${addValue(category)}`);
     if (visibility === 'visible') clauses.push('product.visible = TRUE');

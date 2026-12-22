@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon';
 import { HoroshopProductSearchDialog } from '../components/HoroshopProductSearchDialog';
 import { StyledSelect, type StyledSelectOption } from '../components/StyledSelect';
 import { api } from '../lib/api';
+import { SelectionPicker } from '../search/selections/SelectionPicker';
 import { useToast } from '../toast/ToastContext';
 import type { Sticker, StickerActionStep, StickerDirectoryEntry, StickerFilters, StickerItemStatus, StickerOperation, StickerOperationStatus, StickerPreparationProgress, StickerResolution } from '../types/horoshop-sticker';
 import '../styles/horoshop-stickers.css';
@@ -265,6 +266,13 @@ export function HoroshopStickersPage() {
       <div>{data && <span className="hs-sticker-store">{data.storeDomain}</span>}<button className="button button--ghost" disabled={busy} onClick={() => void run(() => api.horoshopStickers.refreshDirectory())}><Icon name="refresh" />Оновити</button></div></header>
     {catalog.isError && <div className="hs-sticker-notice is-error" role="alert">{catalog.error.message} <Link to="/admin/integrations">Підключення Хорошоп</Link></div>}
     {data?.directoryWarning && <div className="hs-sticker-notice" role="alert">{data.directoryWarning}</div>}
+    {activeTab === 'products' && <SelectionPicker tool="stickers" disabled={busy} onProducts={({ articles, productIds }) => {
+      clearList();
+      setFilters({ page: 1, pageSize: 25 });
+      setSearchText(articles.join('\n'));
+      setListProductIds(productIds);
+      setSelected(productIds);
+    }} />}
     <div className="hs-sticker-workspace-nav"><div className="hs-sticker-tabs" role="tablist" aria-label="Розділи інструмента стікерів">
       {workspaceTabs.map((tab, index) => <button key={tab.id} type="button" role="tab" id={`hs-tab-${tab.id}`} aria-controls={`hs-panel-${tab.id}`} aria-label={tab.label}
         aria-selected={activeTab === tab.id} tabIndex={activeTab === tab.id ? 0 : -1} onClick={() => switchTab(tab.id)} onKeyDown={(event) => {

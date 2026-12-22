@@ -29,7 +29,7 @@ export function PhotoMcpConsentPage() {
   if (status === 'unavailable') return <ServiceUnavailableScreen />;
   if (status === 'anonymous' && validRequest) return <Navigate to={`/login?${returnSearch}`} replace />;
 
-  return <AuthLayout title="Підключення до Workspace" description="Надайте MCP-клієнту доступ до інструмента «Фото товарів» Хорошоп.">
+  return <AuthLayout title="Підключення до Workspace" description="Надайте MCP-клієнту доступ до вибірок та фотографій товарів Хорошоп.">
     <div className="photo-mcp-consent">
       {validRequest && request.isPending && <p role="status">Перевіряємо запит на підключення…</p>}
       {(!validRequest || request.isError) && <>
@@ -52,6 +52,7 @@ export function PhotoMcpConsentPage() {
           <h3>Дозволені дії</h3>
           <ul>
             <li><Icon name="check" size={18} /> Читати ваші вибірки товарів Хорошоп</li>
+            <li><Icon name="check" size={18} /> Створювати, змінювати, видаляти вибірки та керувати спільним доступом у межах ваших прав</li>
             <li><Icon name="check" size={18} /> Передавати знайдені посилання у Photo Parser</li>
             <li><Icon name="check" size={18} /> Переглядати прогрес пошуку та підготовки фото</li>
           </ul>

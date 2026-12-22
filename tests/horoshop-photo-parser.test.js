@@ -101,6 +101,85 @@ before(async () => {
 
 after(async () => pool.end());
 
+test('global selections preserve variants, manual changes, per-user access and independent photo queues', async () => {
+  const base = '/api/search/horoshop/selections';
+  const other = randomUUID();
+  const cookie = (id, role) => `${env.COOKIE_NAME}=${createAccessToken({ id, role })}`;
+  const admin = cookie(ids.admin, 'admin');
+  const editor = cookie(other, 'editor');
+  const send = (method, path, input, actor = admin) => request(app)[method](base + path)
+    .set('Cookie', actor).set('Origin', new URL(photoMcpIssuer).origin).send(input);
+  await pool.query(`INSERT INTO users (id, name, email, password_hash, role, status)
+    SELECT $1, 'Test Editor', 'selection-editor@test.local', password_hash, 'editor', 'approved' FROM users WHERE id = $2`, [other, ids.admin]);
+  await send('get', '', undefined, editor).expect(403);
+  await pool.query("INSERT INTO user_tool_access (user_id, tool_id) VALUES ($1, 'horoshop_selections')", [other]);
+  const preview = await send('post', '/preview', { entries: ['PHONE-1', 'PHONE-1-BLACK', 'missing'] }).expect(200);
+  assert.equal(preview.body.data.itemCount, 2);
+  assert.deepEqual(preview.body.data.unmatched, ['missing']);
+  const filters = { search: 'PHONE-1', photoStatus: 'without_photos' };
+  const fixed = (await send('post', '', { name: 'Batch', filters }).expect(201)).body.data;
+  const dynamic = (await send('post', '', { name: 'Without photos', mode: 'dynamic', filters }).expect(201)).body.data;
+  const path = '/' + fixed.id;
+  const dynamicPath = '/' + dynamic.id;
+  assert.equal(fixed.itemCount, 2);
+  assert.equal(fixed.productCount, 1);
+  await pool.query('UPDATE search_horoshop_modifications SET has_photos = TRUE WHERE id = $1', [ids.blue]);
+  try {
+    const list = (await send('get', '').expect(200)).body.data;
+    await send('put', path + '/pin', { pinned: true }).expect(200);
+    assert.equal((await send('get', '')).body.data[0].id, fixed.id);
+    await send('patch', dynamicPath, { revision: 1, exclude: [{ productId: ids.phone, modificationId: ids.black }] }).expect(200);
+    const edited = await send('post', '/preview', { filters: {}, previewEditId: dynamic.id }).expect(200);
+    assert.ok(edited.body.data.items.every((item) => item.modificationId !== ids.black));
+    const scoped = await request(app).post('/api/search/horoshop/catalog/selection')
+      .set('Cookie', admin).set('Origin', new URL(photoMcpIssuer).origin)
+      .send({ filters: {}, productIds: [ids.phone] }).expect(200);
+    assert.deepEqual(scoped.body.data.items.map((item) => item.id), [ids.phone]);
+    assert.equal(list.find((s) => s.id === fixed.id).itemCount, 2);
+    assert.equal(list.find((s) => s.id === dynamic.id).itemCount, 1);
+    assert.deepEqual((await send('get', '', undefined, editor).expect(200)).body.data, []);
+    await send('get', path, undefined, editor).expect(404);
+    await send('post', path + '/share', { email: 'selection-editor@test.local' }).expect(200);
+    await send('post', path + '/open', {}, editor).expect(200);
+    assert.equal((await send('get', path, undefined, editor)).body.data.isNew, false);
+    assert.equal((await send('get', path)).body.data.isNew, true);
+    await send('patch', path, { revision: 1, name: 'No' }, editor).expect(403);
+    await send('post', path + '/apply', { tool: 'photos' }, editor).expect(403);
+    const copy = (await send('post', '', { name: 'Own copy', sourceIds: [fixed.id, fixed.id] }, editor).expect(201)).body.data;
+    assert.equal(copy.itemCount, 2);
+    await send('post', path + '/share', { revokeUserId: other }).expect(200);
+    await send('get', path, undefined, editor).expect(404);
+    const changed = (await send('patch', path, { revision: 1, name: 'New', exclude: [
+      { productId: ids.phone, modificationId: ids.blue }
+    ] }).expect(200)).body.data;
+    assert.equal(changed.itemCount, 1);
+    await send('patch', path, { revision: 1, name: 'Stale' }).expect(409);
+    const apply = () => send('post', path + '/apply', { tool: 'photos' }).expect(200);
+    const first = (await apply()).body.data;
+    assert.equal((await apply()).body.data.photoSelectionId, first.photoSelectionId);
+    const photo = new HoroshopPhotoService({ databasePool: pool });
+    await pool.query("INSERT INTO user_tool_access (user_id, tool_id) VALUES ($1, 'horoshop_photo_parser')", [other]);
+    await request(app).get('/api/search/horoshop/photos/selections/' + first.photoSelectionId)
+      .set('Cookie', editor).expect(404);
+    const cloned = await send('post', '/preview', { photoSelectionId: first.photoSelectionId }).expect(200);
+    assert.deepEqual(cloned.body.data.items.map((item) => item.modificationId), [ids.black]);
+    const fresh = (await send('post', path + '/apply', { tool: 'photos', fresh: true }).expect(200)).body.data;
+    assert.notEqual(fresh.photoSelectionId, first.photoSelectionId);
+    assert.equal((await apply()).body.data.photoSelectionId, fresh.photoSelectionId);
+    assert.deepEqual((await photo.selection(first.photoSelectionId)).products[0].modifications.map((m) => m.id), [ids.black]);
+    await photo.removeSelectionTarget(first.photoSelectionId, ids.phone, ids.black);
+    assert.equal((await send('get', path)).body.data.itemCount, 1);
+    await send('delete', path, { revision: changed.revision }).expect(200);
+    await photo.deleteSelection(first.photoSelectionId);
+    await photo.deleteSelection(fresh.photoSelectionId);
+    await send('delete', dynamicPath, { revision: 2 }).expect(200);
+    await send('delete', '/' + copy.id, { revision: 1 }, editor).expect(200);
+  } finally {
+    await pool.query('UPDATE search_horoshop_modifications SET has_photos = FALSE WHERE id = $1', [ids.blue]);
+    await pool.query('DELETE FROM users WHERE id = $1', [other]);
+  }
+});
+
 function createDesktopHarness() {
   const photoService = new HoroshopPhotoService({ databasePool: pool });
   const desktopService = new HoroshopPhotoDesktopService({
@@ -194,10 +273,24 @@ test('Codex authenticates, queues an exact modification, tracks local review and
       'horoshop_photo_pause_search', 'horoshop_photo_report_search_progress', 'horoshop_photo_review_gallery',
       'horoshop_photo_claim_search_target', 'horoshop_photo_submit_search_result',
       'horoshop_photo_submit_manufacturer', 'horoshop_photo_get_reference', 'horoshop_photo_submit_illustration',
-      'horoshop_photo_release_search_worker', 'horoshop_photo_finish_search'
+      'horoshop_photo_release_search_worker', 'horoshop_photo_finish_search',
+      'horoshop_selections_list', 'horoshop_selections_options', 'horoshop_selections_preview',
+      'horoshop_selections_get', 'horoshop_selections_create', 'horoshop_selections_update',
+      'horoshop_selections_pin', 'horoshop_selections_share', 'horoshop_selections_delete', 'horoshop_selections_apply'
     ]);
+    const global = await call('horoshop_selections_create', { input: { name: 'MCP', entries: ['PHONE-1-BLACK'] } });
+    assert.equal(global.data.mode, 'fixed', JSON.stringify(global.data));
+    const globalId = global.data.id;
+    assert.ok((await call('horoshop_selections_list', {})).data.items.some((item) => item.id === globalId && item.isNew));
+    const details = await call('horoshop_selections_get', { selectionId: globalId, opened: true });
+    assert.equal(details.data.items[0].modificationId, ids.black);
+    assert.equal(details.data.isNew, false);
+    const projected = await call('horoshop_selections_apply', { selectionId: globalId, tool: 'feeds' });
+    assert.deepEqual(projected.data.productIds, [ids.phone]);
+    assert.equal(projected.data.partialProductCount, 1);
+    assert.equal((await call('horoshop_selections_delete', { selectionId: globalId, revision: 1 })).data.deleted, true);
     const appTool = list.body.result.tools.find((tool) => tool.name === 'mobile_trend_workspace');
-    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v1');
+    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/photos-v2');
     assert.deepEqual(appTool._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
     const resources = await rpc('resources/list', {}).expect(200);
     assert.equal(resources.body.result.resources[0].uri, appTool._meta.ui.resourceUri);

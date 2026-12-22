@@ -72,6 +72,14 @@ export const tools: ToolDefinition[] = [
     category: 'horoshop_widgets'
   },
   {
+    id: 'horoshop_selections',
+    name: 'Вибірки товарів Хорошоп',
+    description: 'Збережені списки товарів і модифікацій для роботи з інструментами Хорошопа.',
+    path: '/tools/horoshop-selections',
+    icon: 'productSelection',
+    category: 'horoshop_api'
+  },
+  {
     id: 'horoshop_feeds',
     name: 'Товарні фіди',
     description: 'Масове додавання та виключення товарів із фідів Google Merchant Center і Facebook з перевіркою та історією.',

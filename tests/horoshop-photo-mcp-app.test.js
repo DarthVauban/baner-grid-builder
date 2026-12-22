@@ -56,7 +56,12 @@ test('workspace app opens an owned selection, displays live activity and thumbna
           const { name, arguments: args } = message.params;
           if (name === 'horoshop_photo_list_selections') {
             send(result({ selections: [{ id: firstId, name: 'Вибірка 1', itemCount: 1 }, { id: secondId, name: 'Вибірка 2', itemCount: 0 }],
-              nextOffset: null, canManageFeeds: true, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
+              nextOffset: null, canUseSelections: true, canManageFeeds: true, workspaceUrl: 'https://mt-panel.sbs/tools/horoshop-photo-parser' }));
+          } else if (name === 'horoshop_selections_list') {
+            send(result({ items: [{ id: runId, name: 'Мої аксесуари', isNew: true, itemCount: 1 }], nextOffset: null }));
+          } else if (name === 'horoshop_selections_apply') {
+            assert.deepEqual({ ...args }, { selectionId: runId, tool: 'photos' });
+            send(result({ photoSelectionId: firstId, resumed: true }));
           } else if (name === 'horoshop_photo_workspace_snapshot') {
             const current = args.selectionId === firstId ? selection(firstId, paused) : { id: secondId, targets: [], search: null };
             current.canManageFeeds = true;
@@ -128,6 +133,17 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     await waitFor(() => byId('message').textContent.includes('0 позицій') && !byId('refresh').disabled);
     assert.equal(document.querySelectorAll('.thumb').length, 0);
     assert.equal(byId('start').disabled, true);
+    byId('load-library').click();
+    await waitFor(() => !byId('library').hidden);
+    const picker = byId('global-selection');
+    assert.equal(picker.value, '');
+    assert.ok(picker.textContent.includes('Нова'));
+    assert.equal(byId('apply-selection').disabled, true);
+    picker.value = runId;
+    picker.dispatchEvent(new dom.window.Event('change'));
+    byId('apply-selection').click();
+    await waitFor(() => byId('selection').value === firstId && !byId('refresh').disabled);
+    assert.equal(byId('library').hidden, true);
   } finally {
     dom.window.close();
   }

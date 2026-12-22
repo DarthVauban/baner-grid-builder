@@ -111,6 +111,7 @@ function serializeSelectionRow(row) {
   return {
     id: row.id,
     name: row.name,
+    personal: row.personal === true,
     matchedCount: Number(row.matched_count || 0),
     ambiguousCount: Number(row.ambiguous_count || 0),
     unmatchedCount: Number(row.unmatched_count || 0),
@@ -249,14 +250,15 @@ export class HoroshopPhotoService {
     return { products: products.rows, modifications: modifications.rows };
   }
 
-  async listSelections() {
+  async listSelections(userId) {
     const connection = await this.connection();
     const result = await this.pool.query(`
       SELECT selection.*
       FROM search_horoshop_photo_selections AS selection
       WHERE selection.connection_id = $1 AND selection.generation = $2
+        AND (selection.personal = FALSE OR selection.created_by = $3)
       ORDER BY selection.updated_at DESC, selection.created_at DESC
-    `, [connection.id, connection.generation]);
+    `, [connection.id, connection.generation, userId ?? null]);
     const counts = await this.pool.query(`
       SELECT item.selection_id, COUNT(*)::INTEGER AS matched_count
       FROM search_horoshop_photo_selection_items AS item
@@ -296,41 +298,45 @@ export class HoroshopPhotoService {
     });
   }
 
-  async persistSelection(connection, { name, inputLines, resolution, userId }) {
+  async insertSelection(client, connection, { name, inputLines, resolution, userId, globalSelectionId = null }) {
+    const inserted = await client.query(`
+      INSERT INTO search_horoshop_photo_selections (
+        connection_id, generation, name, input_lines, resolution, created_by, global_selection_id, personal
+      ) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8)
+      RETURNING id
+    `, [
+      connection.id,
+      connection.generation,
+      selectionName(name),
+      JSON.stringify(inputLines),
+      JSON.stringify(resolution),
+      userId, globalSelectionId, Boolean(globalSelectionId)
+    ]);
+    const selectionId = inserted.rows[0].id;
+    const batchSize = 100;
+    for (let start = 0; start < resolution.matched.length; start += batchSize) {
+      const values = [selectionId];
+      const tuples = resolution.matched.slice(start, start + batchSize).map((match, index) => {
+        const fields = [match.target.productId, match.target.modificationId, match.targetKey,
+          match.input, match.matchedBy, start + index];
+        return '($1, ' + fields.map((field) => '$' + values.push(field)).join(', ') + ')';
+      });
+      await client.query(`
+        INSERT INTO search_horoshop_photo_selection_items (
+          selection_id, product_id, modification_id, target_key, input_value, matched_by, sort_order
+        ) VALUES ${tuples.join(', ')}
+        ON CONFLICT (selection_id, target_key) DO NOTHING
+      `, values);
+    }
+    return selectionId;
+  }
+
+  async persistSelection(connection, input) {
     const client = await this.pool.connect();
     let selectionId;
     try {
       await client.query('BEGIN');
-      const inserted = await client.query(`
-        INSERT INTO search_horoshop_photo_selections (
-          connection_id, generation, name, input_lines, resolution, created_by
-        ) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)
-        RETURNING id
-      `, [
-        connection.id,
-        connection.generation,
-        selectionName(name),
-        JSON.stringify(inputLines),
-        JSON.stringify(resolution),
-        userId
-      ]);
-      selectionId = inserted.rows[0].id;
-      for (const [sortOrder, match] of resolution.matched.entries()) {
-        await client.query(`
-          INSERT INTO search_horoshop_photo_selection_items (
-            selection_id, product_id, modification_id, target_key, input_value, matched_by, sort_order
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-          ON CONFLICT (selection_id, target_key) DO NOTHING
-        `, [
-          selectionId,
-          match.target.productId,
-          match.target.modificationId,
-          match.targetKey,
-          match.input,
-          match.matchedBy,
-          sortOrder
-        ]);
-      }
+      selectionId = await this.insertSelection(client, connection, input);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -373,6 +379,13 @@ export class HoroshopPhotoService {
       resolution: { matched, ambiguous: [], unmatched: [] },
       userId
     });
+  }
+
+  async assertPhotoReader(id, userId) {
+    const { rows } = await this.pool.query('SELECT created_by, personal FROM search_horoshop_photo_selections WHERE id = $1', [id]);
+    if (rows[0]?.personal && rows[0].created_by !== userId) {
+      throw new AppError(404, 'HOROSHOP_PHOTO_SELECTION_NOT_FOUND', 'Вибірку товарів не знайдено.');
+    }
   }
 
   async assertSelection(selectionId, connection, { db = this.pool, forUpdate = false } = {}) {
@@ -1585,7 +1598,7 @@ export class HoroshopPhotoService {
     return result.rows.length;
   }
 
-  async loadBatch(batchId) {
+  async loadBatch(batchId, readerId = null) {
     const connection = await this.connection();
     await this.reconcileRedundantDesktopRuns(batchId);
     const batchResult = await this.pool.query(`
@@ -1594,6 +1607,7 @@ export class HoroshopPhotoService {
     `, [batchId, connection.id, connection.generation]);
     const batch = batchResult.rows[0];
     if (!batch) throw new AppError(404, 'HOROSHOP_PHOTO_BATCH_NOT_FOUND', 'Пакет парсингу не знайдено.');
+    if (readerId && batch.selection_id) await this.assertPhotoReader(batch.selection_id, readerId);
     const runs = await this.pool.query(`
       SELECT run.*, product.sku AS product_sku, product.titles AS product_titles,
              modification.sku AS modification_sku, modification.titles AS modification_titles

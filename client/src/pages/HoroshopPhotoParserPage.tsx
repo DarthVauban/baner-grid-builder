@@ -9,6 +9,7 @@ import { DateTimePicker } from '../components/DateTimePicker';
 import { StyledSelect } from '../components/StyledSelect';
 import { useConfirmDialog } from '../dialogs/ConfirmDialogContext';
 import { ApiError, api } from '../lib/api';
+import { SelectionPicker } from '../search/selections/SelectionPicker';
 import { useToast } from '../toast/ToastContext';
 import type { HoroshopCatalogPhotoStatus, HoroshopCatalogVisibility } from '../types/horoshop-catalog';
 import type { HoroshopIntegration } from '../types/integration';
@@ -455,7 +456,8 @@ export function HoroshopPhotoParserPage() {
   const catalogSyncIntegration = catalogSyncProgress.data?.integration || catalogSyncSnapshot;
 
   useEffect(() => {
-    if (!selectionId && selections.data?.[0]?.id) setSelectionId(selections.data[0].id);
+    const legacy = selections.data?.find((item) => !item.personal);
+    if (!selectionId && legacy) setSelectionId(legacy.id);
   }, [selectionId, selections.data]);
 
   useEffect(() => setTargetPage(1), [selectionId]);
@@ -586,7 +588,7 @@ export function HoroshopPhotoParserPage() {
     if (previousSelectionId.current === removedId) {
       setPublishProgress(null);
       setPublishOutcome(null);
-      setSelectionId(remaining[0]?.id || '');
+      setSelectionId(remaining.find((item) => !item.personal)?.id || '');
     }
   }
 
@@ -884,6 +886,12 @@ export function HoroshopPhotoParserPage() {
       </button>}
     </section>
 
+    <SelectionPicker tool="photos" disabled={publishBusy || parserBusy}
+      photo={selection.data && { id: selection.data.id, name: selection.data.name }}
+      onPhoto={(id) => {
+        chooseSelection(id);
+        void queryClient.invalidateQueries({ queryKey: ['horoshop-photo-selections'] });
+      }} />
     <section className="horoshop-photo-builder">
       <div className="horoshop-photo-builder__copy">
         <span><Icon name="productSelection" size={23} /></span>
@@ -958,6 +966,7 @@ export function HoroshopPhotoParserPage() {
           : [{ value: '', label: 'Вибірок ще немає', disabled: true }]}
         onChange={chooseSelection}
         disabled={!selections.data?.length}
+        placeholder="Оберіть чергу фото"
         ariaLabel="Поточна вибірка товарів"
         searchable
       /></label>

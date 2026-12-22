@@ -8,10 +8,12 @@ import { asyncHandler } from '../../../lib/async-handler.js';
 import { horoshopPhotoMcpService, photoSourceDomains } from './photo-mcp.service.js';
 import { photoMcpIssuer, photoMcpResourceMetadataUrl, photoMcpScope } from './photo-mcp-oauth.service.js';
 import { maxImageBytes, referencePriority, referenceSources } from './photo-mcp-images.js';
+import { registerSelectionTools } from './selections.mcp.js';
+import { selectionUserTools } from './selections.service.js';
 import { photoFeedSelectionInput } from './photo-feed-selection.js';
 
 const router = Router();
-const workspaceAppUri = 'ui://mobile-trend-workspace/photos-v1';
+const workspaceAppUri = 'ui://mobile-trend-workspace/photos-v2';
 const workspaceAppHtml = readFileSync(new URL('./photo-mcp-app.html', import.meta.url), 'utf8');
 const selectionId = z.string().uuid();
 const searchId = z.string().uuid();
@@ -47,6 +49,7 @@ const source = z.object({
 });
 
 const searchInstructions = [
+  'Use horoshop_selections_* for global lists and apply only a user-chosen list. Photo search requires the returned photoSelectionId. The following instructions apply to photo search only.',
   'Read every page of the selection. Verify Chrome Browser Use. Start with workerLimit=10 for the full workflow. Roles 1–8 search stores. With eight slots and at least eight positions start all eight in parallel. Reserve 9 for extended reference search and 10 for ImageGen editing. Start these roles as manufacturerCount and illustratorCount become positive, even while stores are busy. On smaller pools reuse freed slots with the same role numbers. Assign each worker selectionId, searchId and worker number.',
   dispatchRules,
   'Store claims require at least one usable clean product photo without boxes or advertising overlays. Only after all five stores fail, submit null with evidence. A second independent miss queues extended research.',
@@ -82,7 +85,7 @@ function runTool(action, format = toolResult) {
 }
 
 export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
-  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.6.0' }, { instructions: searchInstructions });
+  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.7.0' }, { instructions: searchInstructions });
   server.registerResource('mobile-trend-workspace-photos', workspaceAppUri, {
     title: 'Mobile Trend Workspace · Фото товарів', mimeType: 'text/html;profile=mcp-app'
   }, async () => ({
@@ -96,7 +99,7 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
   }));
   server.registerTool('mobile_trend_workspace', {
     title: 'Mobile Trend Workspace',
-    description: 'Open the interactive Horoshop photo workspace. Choose an owned selection, follow the agents, or preview photos in the Codex app.',
+    description: 'Open the interactive Horoshop workspace for global selections and photo queues. Choose an owned selection, follow the agents, or preview photos in the Codex app.',
     inputSchema: { selectionId: selectionId.optional() },
     annotations: { readOnlyHint: true, openWorldHint: false },
     _meta: {
@@ -109,11 +112,12 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
   }, (data) => ({ ...toolResult(data), structuredContent: data })));
   server.registerTool('horoshop_photo_list_selections', {
     title: 'Вибірки фото товарів',
-    description: 'List owned selections in the connected Horoshop catalog. Follow nextOffset. If there is one selection use it; if several exist, use the user-selected one.',
+    description: 'List owned selections in the connected Horoshop catalog. Follow nextOffset. Use the user-selected queue. Do not select a personal copy automatically.',
     inputSchema: { offset: z.number().int().nonnegative().optional() },
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, runTool(async ({ offset = 0 }) => ({
-    ...await service.listSelections(userId, offset), workspaceUrl: new URL('/tools/horoshop-photo-parser', photoMcpIssuer).href
+    ...await service.listSelections(userId, offset), canUseSelections: (await selectionUserTools(service.db, userId)).includes('horoshop_selections'),
+    workspaceUrl: new URL('/tools/horoshop-photo-parser', photoMcpIssuer).href
   })));
   server.registerTool('horoshop_photo_workspace_snapshot', {
     title: 'Стан вибірки',
@@ -232,6 +236,7 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
     inputSchema: { selectionId, searchId },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   }, runTool(({ selectionId: id, searchId: session }) => service.search.finish(userId, id, session)));
+  registerSelectionTools(server, userId, runTool);
   return server;
 }
 
