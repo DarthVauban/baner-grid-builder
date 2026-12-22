@@ -39,7 +39,7 @@ describe('AnalyticsPage', () => {
     renderPage();
 
     expect(await screen.findByRole('heading', { name: 'Аналітика' })).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: /Вибірки товарів/ })).toHaveAttribute('href', '/analytics/product-selections');
+    expect(await screen.findByRole('link', { name: /Акційні вибірки/ })).toHaveAttribute('href', '/analytics/product-selections');
     expect(await screen.findByRole('link', { name: /Попап-банери/ })).toHaveAttribute('href', '/analytics/popup-banners');
     expect((await screen.findAllByText('1 200')).length).toBeGreaterThan(0);
     expect(screen.getByText('Воронка взаємодії')).toBeInTheDocument();

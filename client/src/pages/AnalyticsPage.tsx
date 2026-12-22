@@ -265,7 +265,7 @@ export function AnalyticsPage() {
   const currentError = selectedTool === 'product-selections' ? selectionAnalytics.isError : selectedTool === 'popup-banners' ? popupAnalytics.isError : false;
   const tools = useMemo(() => [
     {
-      tool: 'product-selections' as const, title: 'Вибірки товарів', icon: 'productSelection' as const,
+      tool: 'product-selections' as const, title: 'Акційні вибірки', icon: 'productSelection' as const,
       description: 'Видимість карток, переходи та кошик', available: hasSelections, color: '#7765f5',
       summary: selectionAnalytics.data ? `${compactFormat.format(selectionAnalytics.data.totals.impressions)} показів` : 'Аналітика воронки'
     },
