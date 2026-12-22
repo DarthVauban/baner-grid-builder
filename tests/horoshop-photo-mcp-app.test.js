@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { workspaceAppHtml as html } from '../src/modules/search/horoshop/workspace-app.js';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 
-const html = readFileSync(new URL('../src/modules/search/horoshop/photo-mcp-app.html', import.meta.url), 'utf8');
 const firstId = '11111111-1111-4111-8111-111111111111';
 const secondId = '22222222-2222-4222-8222-222222222222';
 const searchId = '33333333-3333-4333-8333-333333333333';
@@ -61,7 +60,9 @@ test('workspace app opens an owned selection, displays live activity and thumbna
             send(result({ items: [{ id: runId, name: 'Мої аксесуари', isNew: true, itemCount: 1 }], nextOffset: null }));
           } else if (name === 'horoshop_parameters_fill_status') {
             assert.equal(args.selectionId, runId);
-            send(result({ fillId: firstId, done: 4, total: 12, working: 8, workerLimit: 10, proposed: 9, skipped: 1, created: 2 }));
+            const started=calls.some(entry=>entry.method==='ui/message' && entry.params.content[0].text.includes('horoshop-parameter-fill'));
+            send(result(started ? { fillId: firstId, done: 4, total: 12, working: 8, workerLimit: 10, proposed: 9, skipped: 1,
+              status:'running', created: 2, pending:0, items:[], workers:[], accepted:9, matched:0 } : {fillId:null,revision:1}));
           } else if (name === 'horoshop_parameters_list') {
             assert.deepEqual({ ...args }, { selectionId: runId, offset: 0, live: true });
             send(result({ name: 'Мої аксесуари', items: [{ sku: 'SKU-1', title: 'Hoco',
@@ -156,6 +157,7 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     byId('show-parameters').click();
     await waitFor(() => byId('parameter-rows').textContent.includes('Колір — Білий'));
     assert.equal(byId('parameter-next').disabled, true);
+    await waitFor(() => !byId('start-fill').disabled);
     byId('start-fill').click();
     await waitFor(() => calls.some(entry => entry.method === 'ui/message' &&
       entry.params.content[0].text.includes('horoshop-parameter-fill') && entry.params.content[0].text.includes(runId)));
@@ -167,6 +169,8 @@ test('workspace app opens an owned selection, displays live activity and thumbna
     byId('edit-parameters').click();
     await waitFor(() => calls.some((entry) => entry.method === 'ui/open-link' &&
       entry.params.url === 'https://mt-panel.sbs/tools/horoshop-modification-parameters?globalSelection=' + runId));
+    byId('tab-photos').click();
+    await waitFor(() => !byId('apply-selection').disabled);
     byId('apply-selection').click();
     await waitFor(() => byId('selection').value === firstId && !byId('refresh').disabled);
     assert.equal(byId('library').hidden, true);

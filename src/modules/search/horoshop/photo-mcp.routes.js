@@ -1,5 +1,5 @@
 import { Router, json } from 'express';
-import { readFileSync } from 'node:fs';
+import { workspaceAppHtml } from './workspace-app.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
@@ -14,8 +14,7 @@ import { selectionUserTools } from './selections.service.js';
 import { photoFeedSelectionInput } from './photo-feed-selection.js';
 
 const router = Router();
-const workspaceAppUri = 'ui://mobile-trend-workspace/photos-v5';
-const workspaceAppHtml = readFileSync(new URL('./photo-mcp-app.html', import.meta.url), 'utf8');
+const workspaceAppUri = 'ui://mobile-trend-workspace/workspace-v6';
 const selectionId = z.string().uuid();
 const searchId = z.string().uuid();
 const worker = z.number().int().min(1).max(10);
@@ -50,7 +49,7 @@ const source = z.object({
 });
 
 const searchInstructions = [
-  'For automatic parameter filling only, use horoshop_parameters_fill_start with workerLimit 10, then launch all returned worker slots as parallel Codex subagents. Each loops claim, research one assigned SKU using any reliable web sources, submit with evidence or skip. Never touch another worker or completed item. Monitor status, finish, report. Do not publish without explicit approval of a fresh preview.',
+  'Open the interactive parameter dashboard with mobile_trend_workspace view=parameters and optional user-chosen globalSelectionId. For requested automatic parameter filling only, use horoshop_parameters_fill_start with workerLimit 10, then launch all free worker slots as parallel Codex subagents. Each loops claim, research one assigned SKU using any reliable web sources, report phase changes via horoshop_parameters_fill_progress, submit with evidence or skip. Never touch another worker or completed item. Monitor status, respect pause, finish, report. Do not publish without explicit approval of a fresh preview.',
   'Use horoshop_selections_* for global lists and apply only a user-chosen list. For local templates and dictionary values use horoshop_parameters_registry, horoshop_parameters_map and horoshop_parameters_dictionary without opening a selection. For variant parameters use tool=parameters, read horoshop_parameters_list, preview exact edits and publish only after explicit user approval. Photo search requires the returned photoSelectionId. The following instructions apply to photo search only.',
   'Read every page of the selection. Verify Chrome Browser Use. Start with workerLimit=10 for the full workflow. Roles 1–8 search stores. With eight slots and at least eight positions start all eight in parallel. Reserve 9 for extended reference search and 10 for ImageGen editing. Start these roles as manufacturerCount and illustratorCount become positive, even while stores are busy. On smaller pools reuse freed slots with the same role numbers. Assign each worker selectionId, searchId and worker number.',
   dispatchRules,
@@ -87,9 +86,9 @@ function runTool(action, format = toolResult) {
 }
 
 export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
-  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.10.0' }, { instructions: searchInstructions });
+  const server = new McpServer({ name: 'mt-workspace-horoshop-photos', version: '1.11.0' }, { instructions: searchInstructions });
   server.registerResource('mobile-trend-workspace-photos', workspaceAppUri, {
-    title: 'Mobile Trend Workspace · Фото товарів', mimeType: 'text/html;profile=mcp-app'
+    title: 'Mobile Trend Workspace · Хорошоп', mimeType: 'text/html;profile=mcp-app'
   }, async () => ({
     contents: [{
       uri: workspaceAppUri, mimeType: 'text/html;profile=mcp-app', text: workspaceAppHtml,
@@ -101,16 +100,27 @@ export function buildPhotoMcpServer(userId, service = horoshopPhotoMcpService) {
   }));
   server.registerTool('mobile_trend_workspace', {
     title: 'Mobile Trend Workspace',
-    description: 'Open the interactive Horoshop workspace for global selections, modification parameters, photos and feeds. Use selectionId only for an owned photo queue.',
-    inputSchema: { selectionId: selectionId.optional() },
+    description: 'Open the interactive Horoshop workspace. Use view=parameters for the live characteristics dashboard, optionally globalSelectionId for a user-chosen global selection. Opening never starts research or publishes. Use selectionId only for an owned photo queue.',
+    inputSchema: { selectionId: selectionId.optional(), view: z.enum(['photos','parameters']).optional(),
+      globalSelectionId: selectionId.optional() },
     annotations: { readOnlyHint: true, openWorldHint: false },
     _meta: {
       ui: { resourceUri: workspaceAppUri },
       'openai/ui': { entrypoints: [{ type: 'global' }, { type: 'thread' }] }
     }
-  }, runTool(async ({ selectionId: id }) => {
+  }, runTool(async ({ selectionId: id, view = 'photos', globalSelectionId }) => {
+    if ((view === 'parameters' && id) || (view === 'photos' && globalSelectionId)) {
+      throw new AppError(422, 'WORKSPACE_VIEW', 'Перевірте тип вибірки для цього розділу.');
+    }
+    if (view === 'parameters') {
+      const tools = await selectionUserTools(service.db, userId);
+      if (!tools.includes('horoshop_selections') || !tools.includes('horoshop_modification_parameters')) {
+        throw new AppError(403, 'TOOL_ACCESS_DENIED', 'Немає доступу до характеристик.');
+      }
+    }
     if (id) await service.selection(userId, id, { includeSearch: false });
-    return { selectionId: id ?? null, workspaceUrl: new URL('/tools/horoshop-photo-parser', photoMcpIssuer).href };
+    return { selectionId: id ?? null, view, globalSelectionId: globalSelectionId ?? null,
+      workspaceUrl: new URL('/tools/horoshop-photo-parser', photoMcpIssuer).href };
   }, (data) => ({ ...toolResult(data), structuredContent: data })));
   server.registerTool('horoshop_photo_list_selections', {
     title: 'Вибірки фото товарів',

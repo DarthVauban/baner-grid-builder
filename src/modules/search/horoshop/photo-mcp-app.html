@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mobile Trend Workspace · Фото товарів</title>
+  <title>Mobile Trend Workspace · Хорошоп</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -104,6 +104,7 @@
       .section { padding: 12px; }
       .btn { flex: 1; }
     }
+    /* parameter styles */
   </style>
 </head>
 <body>
@@ -111,10 +112,70 @@
   <header class="heading">
     <div class="brand"><div class="logo" aria-hidden="true">MT</div><div>
       <p class="eyebrow">Mobile Trend Workspace · Хорошоп</p>
-      <h1>Фото товарів</h1>
+      <h1 id="view-title">Фото товарів</h1>
     </div></div>
     <button class="btn" id="open-workspace" disabled>Відкрити робочий простір ↗</button>
   </header>
+  <nav class="mt-tabs" aria-label="Інструменти Хорошоп">
+    <button id="tab-photos" aria-pressed="true">Фото товарів</button>
+    <button id="tab-parameters" aria-pressed="false" hidden>Характеристики</button>
+  </nav>
+  <div id="characteristics" hidden>
+    <section class="section">
+      <div class="toolbar">
+        <label class="selection">Глобальна вибірка<select id="fill-picker" disabled></select></label>
+        <button class="btn" id="fill-progress">Оновити</button>
+        <button class="btn primary" id="start-fill" disabled>Запустити пошук</button>
+        <button class="btn" id="pause-fill" hidden>Призупинити</button>
+      </div>
+      <p id="fill-summary" class="message" role="status"></p>
+      <div id="fill-links" hidden>
+        <button id="fill-current">Поточні значення</button>
+        <button id="edit-parameters">Редактор ↗</button>
+        <button id="fill-parameters">Автозаповнення ↗</button>
+      </div>
+    </section>
+    <section class="section" id="parameter-panel" aria-label="Параметри вибірки" hidden>
+      <div class="section-heading"><h2 id="parameter-title">Параметри вибірки</h2>
+        <button class="btn" id="parameter-close">Закрити</button></div>
+      <div id="parameter-rows" aria-live="polite"></div>
+      <div class="toolbar"><button class="btn" id="parameter-back">Назад</button><button class="btn" id="parameter-next">Далі</button></div>
+    </section>
+    <section class="section" id="fill-stats" hidden>
+      <div class="section-heading"><h2 id="fill-state">Прогрес</h2><span id="fill-time" class="pf-clock"></span></div>
+      <div class="progress-title"><span id="fill-done"></span><strong id="fill-percent"></strong></div>
+      <progress id="fill-bar" aria-label="Прогрес заповнення" max="1" value="0"></progress>
+      <div id="fill-counts" class="pf-metrics"></div>
+      <details id="fill-team" open><summary id="team-label"></summary><div id="fill-workers"></div></details>
+    </section>
+    <section class="section" id="fill-report" hidden>
+      <div class="section-heading">
+        <h2>Результати <span class="muted" id="fill-matched"></span></h2>
+        <select id="fill-filter" class="filter" aria-label="Фільтр результатів">
+          <option value="all">Усі позиції</option><option value="issues">Пропуски й помилки</option>
+          <option value="created">Нові значення</option><option value="ready">Заповнено</option>
+          <option value="partial">Частково</option><option value="missing">Без пропозицій</option>
+          <option value="working">У роботі</option><option value="pending">У черзі</option>
+          <option value="unchanged">Без змін</option>
+        </select>
+      </div>
+      <div id="fill-actions" class="toolbar" hidden>
+        <button class="btn" id="fill-all">Вибрати всі</button><button class="btn" id="fill-none">Зняти всі</button>
+        <button class="btn primary" id="fill-preview">Перевірити зміни</button>
+      </div>
+      <p id="fill-scope" class="muted"></p>
+      <div id="fill-items"></div>
+      <div class="toolbar" id="fill-pages" hidden>
+        <button class="btn" id="fill-prev">Назад</button><span id="fill-range"></span><button class="btn" id="fill-next">Далі</button>
+      </div>
+    </section>
+    <dialog id="fill-dialog" aria-labelledby="fill-dialog-title">
+      <div class="dialog-head"><h2 id="fill-dialog-title"></h2><button id="fill-close" class="btn">Закрити</button></div>
+      <p id="fill-info"></p><div id="fill-changes"></div><p class="message" id="fill-warning" role="alert"></p>
+      <button id="fill-confirm" class="btn primary"></button>
+    </dialog>
+  </div>
+  <div id="photo-view">
   <section class="section" aria-label="Керування вибіркою">
     <div class="toolbar">
       <button class="btn" id="load-library" hidden>Глобальні вибірки</button>
@@ -133,21 +194,6 @@
       <button class="btn" id="manage-selections">Керувати вибірками ↗</button>
     </div>
     <p class="message" id="message" role="status" aria-live="polite">Підключаємося до робочого простору…</p>
-  </section>
-  <section class="section" id="parameter-panel" aria-label="Параметри вибірки" hidden>
-    <div class="section-heading"><h2 id="parameter-title">Параметри вибірки</h2>
-      <button class="btn" id="edit-parameters">Відкрити редактор ↗</button>
-      <button class="btn" id="fill-parameters">Автозаповнення ↗</button>
-      <button class="btn" id="start-fill">Запустити пошук характеристик</button>
-      <button class="btn" id="fill-progress">Прогрес заповнення</button>
-      <div id="fill-summary" role="status"></div>
-    </div>
-    <div id="parameter-rows" aria-live="polite"></div>
-    <div class="toolbar">
-      <button class="btn" id="parameter-back">Назад</button>
-      <button class="btn" id="parameter-next">Далі</button>
-      <button class="btn" id="parameter-close">Закрити</button>
-    </div>
   </section>
   <section class="section" id="feed-history-panel" aria-label="Активація рекламних фідів" hidden>
     <div class="section-heading"><h2>Рекламні фіди</h2><button class="btn" id="open-feeds">Товарні фіди ↗</button></div>
@@ -179,6 +225,7 @@
       <h2>Матеріали товару</h2><p class="empty">Оберіть позицію в таблиці.</p>
     </section>
   </div>
+  </div>
 </main>
 <dialog id="zoom"><div class="dialog-head"><h3 id="zoom-title"></h3><button class="btn" id="close-zoom">Закрити</button></div><img id="zoom-image" alt=""></dialog>
 <script>
@@ -208,7 +255,7 @@
     function call(method, params) {
       const id = ++sequence;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error('Робочий простір не відповів. Спробуйте оновити.')); }, params?.name === 'horoshop_parameters_list' ? 150_000 : 30_000);
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error('Робочий простір не відповів. Спробуйте оновити.')); }, params?.name?.startsWith('horoshop_parameters_') ? 150_000 : 30_000);
         pending.set(id, { resolve, reject, timer });
         post({ id, method, params });
       });
@@ -531,6 +578,12 @@
       renderRows();
       void loadGallery(selectedTarget());
     }
+    function photoContext(id) {
+      if (state.initialized && byId('characteristics').hidden) {
+        void call('ui/update-model-context', { content: id
+          ? [{ type: 'text', text: 'Mobile Trend Workspace, обрана вибірка фото Хорошоп ' + id }] : [] }).catch(() => {});
+      }
+    }
     function chooseSelection(id) {
       state.revision += 1;
       state.selectionId = id || null;
@@ -542,10 +595,7 @@
       state.error = '';
       state.note = '';
       renderSelector(); renderProgress(); renderRows(); setDetail(null);
-      if (state.initialized) {
-        void call('ui/update-model-context', { content: id
-          ? [{ type: 'text', text: 'Mobile Trend Workspace, обрана вибірка Хорошоп: ' + id }] : [] }).catch(() => {});
-      }
+      photoContext(id);
     }
     async function loadSelections() {
       const selections = [];
@@ -557,7 +607,11 @@
         if (!result.canUseSelections) byId('library').hidden = true;
         byId('show-parameters').hidden = !result.canUseParameters;
         byId('open-registry').hidden = !result.canUseParameters;
-        if (!result.canUseParameters) closeParameters();
+        byId('tab-parameters').hidden = !result.canUseParameters;
+        if (!result.canUseParameters) {
+          closeParameters();
+          if (!byId('characteristics').hidden) switchView(false);
+        }
         state.workspaceUrl = result.workspaceUrl || state.workspaceUrl;
         selections.push(...(result.selections || []));
         offset = result.nextOffset ?? null;
@@ -572,6 +626,7 @@
     }
     async function refresh({ reloadList = false } = {}) {
       if (!state.initialized) return;
+      if (!byId('characteristics').hidden) return;
       if (state.refreshing || state.action) {
         state.pendingRefresh = true;
         state.pendingList ||= reloadList;
@@ -581,6 +636,7 @@
       renderControls();
       try {
         if (reloadList || Date.now() - state.lastListAt >= 30_000) await loadSelections();
+        if (!byId('characteristics').hidden) return;
         const revision = state.revision;
         if (!state.selectionId) { await refreshFeedHistory(); return; }
         const result = await tool('horoshop_photo_workspace_snapshot', { selectionId: state.selectionId });
@@ -612,13 +668,12 @@
     const panel = byId('parameter-panel');
     let parameterRequest = 0;
     function closeParameters() {
-      byId('fill-summary').textContent = '';
       parameterRequest += 1;
       panel.hidden = true;
       byId('parameter-rows').replaceChildren();
     }
     async function loadParameters(offset) {
-      const selectionId = globalSelect.value;
+      const selectionId = byId('fill-picker').value;
       if (!selectionId || byId('show-parameters').hidden) return;
       const request = ++parameterRequest;
       const rows = byId('parameter-rows');
@@ -654,64 +709,55 @@
     byId('open-registry').addEventListener('click', () => {
       if (safeUrl(state.workspaceUrl)) void openLink(new URL('/tools/horoshop-modification-parameters?tab=fields', state.workspaceUrl).href);
     });
-    byId('show-parameters').addEventListener('click', () => loadParameters(0));
-    byId('parameter-close').addEventListener('click', closeParameters);
-    byId('start-fill').addEventListener('click', async () => {
-      const selectionId = globalSelect.value;
-      if (!selectionId || byId('show-parameters').hidden) return;
-      const summary = byId('fill-summary');
-      byId('start-fill').disabled = true;
-      try {
-        await call('ui/message', { role: 'user', content: [{ type: 'text', text:
-          'Автоматично заповни порожні характеристики вибірки Хорошоп ' + selectionId +
-          ' за навичкою Mobile Trend Workspace «horoshop-parameter-fill» з 10 субагентами. Підготуй звіт без передачі в магазин.' }] });
-        if (globalSelect.value === selectionId) summary.textContent = 'Завдання передано координатору Codex.';
-      } catch (error) { if (globalSelect.value === selectionId) summary.textContent = authMessage(error); }
-      finally { byId('start-fill').disabled = false; }
-    });
-    byId('fill-progress').addEventListener('click', async () => {
-      const selectionId = globalSelect.value;
-      const summary = byId('fill-summary');
-      if (!selectionId) return;
-      summary.textContent = 'Оновлюємо…';
-      try {
-        const data = readResult(await tool('horoshop_parameters_fill_status', { selectionId }));
-        if (globalSelect.value !== selectionId) return;
-        summary.textContent = data.fillId ? 'Опрацьовано ' + data.done + ' із ' + data.total +
-          ' · Виконавців ' + data.working + '/' + data.workerLimit + ' · Пропозицій ' + data.proposed +
-          ' · Пропущено ' + data.skipped + ' · Нових значень ' + data.created : 'Чергу ще не створено.';
-      } catch (error) { if (globalSelect.value === selectionId) summary.textContent = error.message; }
-    });
-    for (const button of ['edit-parameters', 'fill-parameters']) byId(button).addEventListener('click', () => {
-      if (globalSelect.value && safeUrl(state.workspaceUrl)) {
-        const url = new URL('/tools/horoshop-modification-parameters', state.workspaceUrl);
-        url.searchParams.set('globalSelection', globalSelect.value);
-        if (button === 'fill-parameters') url.searchParams.set('tab', 'fill');
-        void openLink(url.href);
+    /* parameter dashboard */
+    const characteristics = mountParameterPanel({ window, document, byId, make, call, tool, readResult, safeUrl,
+      loadParameters, closeParameters, openLink, loadOptions, workspace: () => state.workspaceUrl });
+    function switchView(parameters, preferred, live = false) {
+      if (characteristics.busy() || (parameters && byId('tab-parameters').hidden)) return;
+      byId('photo-view').hidden = parameters;
+      byId('characteristics').hidden = !parameters;
+      byId('view-title').textContent = parameters ? 'Характеристики' : 'Фото товарів';
+      byId('tab-photos').setAttribute('aria-pressed', String(!parameters));
+      byId('tab-parameters').setAttribute('aria-pressed', String(parameters));
+      if (parameters) void characteristics.show(preferred, live);
+      else {
+        characteristics.hide();
+        photoContext(state.selectionId);
+        if (state.initialized) void refresh({reloadList:true});
       }
-    });
+    }
+    byId('tab-photos').onclick = () => switchView(false);
+    byId('tab-parameters').onclick = () => {
+      if (byId('characteristics').hidden) switchView(true,globalSelect.value);
+    };
+    byId('show-parameters').onclick = () => switchView(true,globalSelect.value,true);
+    byId('parameter-close').onclick = closeParameters;
     globalSelect.addEventListener('change', () => { closeParameters(); renderControls(); });
     byId('manage-selections').addEventListener('click', () => {
       if (safeUrl(state.workspaceUrl)) void openLink(new URL('/tools/horoshop-selections', state.workspaceUrl).href);
     });
+    async function loadOptions() {
+      const options = [new Option('Оберіть вибірку', '')];
+      let offset = 0;
+      do {
+        const result = readResult(await tool('horoshop_selections_list', { offset }));
+        for (const row of result.items) {
+          const label = [row.pinned && '★', row.isNew && 'Нова', row.name, !row.owned && row.owner,
+            row.mode === 'dynamic' && 'Динамічна', row.itemCount + ' поз.'].filter(Boolean).join(' · ');
+          options.push(new Option(label, row.id));
+        }
+        offset = result.nextOffset ?? null;
+      } while (offset !== null);
+      if (options.length === 1) options[0].text = 'Немає збережених вибірок';
+      return options;
+    }
     byId('load-library').addEventListener('click', async () => {
       state.action = true;
       state.error = '';
       closeParameters();
-      globalSelect.replaceChildren(new Option('Оберіть вибірку', ''));
       renderControls();
       try {
-        let offset = 0;
-        do {
-          const result = readResult(await tool('horoshop_selections_list', { offset }));
-          for (const row of result.items) {
-            const label = [row.pinned && '★', row.isNew && 'Нова', row.name, !row.owned && row.owner,
-              row.mode === 'dynamic' && 'Динамічна', row.itemCount + ' поз.'].filter(Boolean).join(' · ');
-            globalSelect.append(new Option(label, row.id));
-          }
-          offset = result.nextOffset ?? null;
-        } while (offset !== null);
-        if (globalSelect.options.length === 1) globalSelect.options[0].text = 'Немає збережених вибірок';
+        globalSelect.replaceChildren(...await loadOptions());
         byId('library').hidden = false;
       } catch (error) { state.error = authMessage(error); }
       finally { state.action = false; renderControls(); }
@@ -771,7 +817,8 @@
       } catch (error) { state.error = authMessage(error); }
       finally { state.action = false; renderControls(); void refresh(); }
     });
-    byId('open-workspace').addEventListener('click', () => openLink(state.workspaceUrl));
+    byId('open-workspace').addEventListener('click', () => openLink(byId('characteristics').hidden ?
+      state.workspaceUrl : new URL('/tools/horoshop-modification-parameters?tab=fill',state.workspaceUrl).href));
     byId('close-zoom').addEventListener('click', () => byId('zoom').close());
     byId('zoom').addEventListener('close', () => byId('zoom-image').removeAttribute('src'));
     window.addEventListener('message', (event) => {
@@ -787,17 +834,33 @@
         try {
           const value = readResult(msg.params);
           state.workspaceUrl = value.workspaceUrl || state.workspaceUrl;
+          if (value.view === 'parameters') {
+            state.dashboard = {id:value.globalSelectionId};
+            if (state.initialized) void openDashboard();
+            return;
+          }
+          if (value.view === 'photos' && !byId('characteristics').hidden) switchView(false);
           if (value.selectionId) state.requestedId = value.selectionId;
           if (state.initialized) void refresh({ reloadList: true });
         } catch (error) { state.error = authMessage(error); renderControls(); }
       }
     });
+    async function openDashboard() {
+      if (!state.dashboard) return;
+      const {id} = state.dashboard;
+      state.dashboard = null;
+      byId('tab-parameters').hidden = false;
+      byId('show-parameters').hidden = false;
+      renderControls();
+      switchView(true,id);
+    }
     async function initialize() {
       try {
-        await call('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'Mobile Trend Workspace', version: '1.0.0' }, appCapabilities: {} });
+        await call('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'Mobile Trend Workspace', version: '1.1.0' }, appCapabilities: {} });
         post({ method: 'ui/notifications/initialized' });
         state.initialized = true;
-        await refresh({ reloadList: true });
+        if (state.dashboard) await openDashboard();
+        else await refresh({ reloadList: true });
       } catch (error) { state.error = authMessage(error); renderControls(); }
     }
     setInterval(() => { if (!document.hidden) void refresh(); }, 5_000);

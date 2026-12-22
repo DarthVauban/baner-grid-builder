@@ -10,7 +10,9 @@ const json = JSON.stringify;
 const expired = () => fillError('Резервування завершилось. Отримайте завдання повторно.');
 const stale = () => fillError('Вибірка або чернетка змінилася. Оновіть дані.');
 const active = job => job.worker && new Date(job.lease_until).getTime() > Date.now();
-const reset = 'worker=NULL, claim_id=NULL, claim_fields=NULL, lease_until=NULL';
+const reset = 'worker=NULL, claim_id=NULL, claim_fields=NULL, lease_until=NULL, activity=NULL';
+const elapsed = fill => Number(fill.elapsed_ms) +
+  (fill.active_since ? Math.max(0, Date.now() - new Date(fill.active_since).getTime()) : 0);
 const stamp = (fill) => ({ fillId:fill.id, workerLimit:fill.worker_limit, status:fill.status,
   reviewRevision:fill.review_revision, revision:fill.selection_revision });
 const targetOf = ({productId,modificationId,productSku,sku,title,productTitle,brand,category}) =>
@@ -110,9 +112,12 @@ async function claim(userId,input) {
       next=rows.find(r=>!used.has(r.product_id));
       if(!next) return {status:rows.length?'waiting':'empty'};
     }
-    const q=await db.query(`UPDATE search_horoshop_parameter_jobs SET worker=$2,claim_id=$3,lease_until=$4
+    if (!fill.active_since) {
+      await db.query('UPDATE search_horoshop_parameter_fills SET active_since=$2 WHERE id=$1',[fill.id,now]);
+    }
+    const q=await db.query(`UPDATE search_horoshop_parameter_jobs SET worker=$2,claim_id=$3,lease_until=$4,activity=$5
       WHERE id=$1 AND report IS NULL AND (worker IS NULL OR worker=$2) RETURNING *`,
-    [next.id,input.worker,own?.claim_id || randomUUID(),new Date(Date.now()+leaseMs)]);
+    [next.id,input.worker,own?.claim_id || randomUUID(),new Date(Date.now()+leaseMs),own?.activity || 'reading']);
     if(!q.rowCount) throw expired();
     return q.rows[0];
   });
@@ -123,7 +128,8 @@ async function claim(userId,input) {
     const registry=await readRegistry(selection.connection);
     const row=await horoshopParameters.inspect(selection,target,registry);
     const fields=describeClaim(row,registry);
-    const q=await pool.query(`UPDATE search_horoshop_parameter_jobs SET claim_fields=$3::jsonb
+    const q=await pool.query(`UPDATE search_horoshop_parameter_jobs SET claim_fields=$3::jsonb,
+      activity=CASE WHEN activity='reading' THEN 'searching' ELSE activity END
       WHERE id=$1 AND claim_id=$2 AND lease_until>$4`,[job.id,job.claim_id,
       json({template:row.template,keys:fields.map(f=>f.key),definitions:fields.map(definition)}),new Date()]);
     if(!q.rowCount) throw expired();
@@ -139,12 +145,37 @@ function definition({ key, label, type, dictionary }) {
   return json([key,label,type,dictionary]);
 }
 
+async function progress(userId,input) {
+  const selection=await parameterSelection(userId,input.selectionId,{withItems:false});
+  return write(selection,userId,input,async(db,fill)=>{
+    const job=await bound(db,fill.id,input);
+    if (fill.status!=='running' || !job.claim_fields || job.activity==='saving') throw expired();
+    const leaseUntil=new Date(Date.now()+leaseMs);
+    await db.query('UPDATE search_horoshop_parameter_jobs SET activity=$2,lease_until=$3 WHERE id=$1',
+      [job.id,input.activity,leaseUntil]);
+    return {activity:input.activity,leaseUntil};
+  });
+}
+
 async function submit(userId,input) {
   const selection=await parameterSelection(userId,input.selectionId);
   const session=await find(pool,selection,userId,input);
   const job=await bound(pool,session.id,input);
   const target=currentTarget(selection,job);
-  const row=await horoshopParameters.inspect(selection,target);
+  const saving=await pool.query(`UPDATE search_horoshop_parameter_jobs SET activity='saving'
+    WHERE id=$1 AND claim_id=$2 AND lease_until>$3`,[job.id,input.claimId,new Date()]);
+  if (!saving.rowCount) throw expired();
+  try {
+    const row=await horoshopParameters.inspect(selection,target);
+    return await saveReport(selection,userId,input,job,row);
+  } catch (error) {
+    await pool.query('UPDATE search_horoshop_parameter_jobs SET activity=$3 WHERE id=$1 AND claim_id=$2',
+      [job.id,input.claimId,job.activity]);
+    throw error;
+  }
+}
+
+async function saveReport(selection,userId,input,job,row) {
   return write(selection,userId,input,async(db,fill)=>{
     const current=await bound(db,fill.id,input);
     if(fill.status!=='running'||current.claim_fields?.template!==row.template) throw expired();
@@ -185,6 +216,7 @@ async function jobsFor(db,fill) {
     const busy=active(job);
     const fields=(job.report?.fields || []).map(f=>({...f,publication:outcomes.get(fieldId(job.target.sku,f.key))}));
     return {...job.target,jobId:job.id,status:job.report?.status || (busy?'working':'pending'),fields,
+      activity:busy?job.activity || 'searching':undefined,
       worker:busy?job.worker:job.report?.worker,claimId:busy?job.claim_id:undefined,leaseUntil:busy?job.lease_until:undefined,
       skippedExisting:job.report?.skippedExisting || 0,lastIssue:job.last_issue};
   });
@@ -195,7 +227,8 @@ async function status(userId,input) {
   const fill=await find(pool,selection,userId,input);
   if(!fill) return {fillId:null,revision:selection.revision};
   const jobs=await jobsFor(pool,fill);
-  const workers=jobs.filter(j=>j.status==='working').map(({worker,sku,claimId,leaseUntil})=>({worker,sku,claimId,leaseUntil}));
+  const workers=jobs.filter(j=>j.status==='working').map(({worker,sku,title,activity,claimId,leaseUntil})=>
+    ({worker,sku,title,activity,claimId,leaseUntil})).sort((a,b)=>a.worker-b.worker);
   const pending=jobs.filter(j=>j.status==='pending').length;
   const fields=jobs.flatMap(j=>j.fields);
   const {offset,filter}=input;
@@ -204,6 +237,7 @@ async function status(userId,input) {
     (filter==='issues' && (j.lastIssue || j.fields.some(f=>f.issue || ['failed','unverified'].includes(f.publication)))));
   const end=offset+15;
   return {...stamp(fill),total:jobs.length,pending,working:workers.length,workers,done:jobs.length-pending-workers.length,
+    elapsedMs:elapsed(fill), clockRunning:!!fill.active_since, available:fields.filter(f=>f.value && !f.publication).length,
     proposed:fields.filter(f=>f.value).length,skipped:fields.filter(f=>f.issue).length,
     skippedExisting:jobs.reduce((n,j)=>n+j.skippedExisting,0),created:fields.reduce((n,f)=>n+f.created.length,0),
     accepted:fields.filter(f=>f.accepted && !f.publication).length,published:fields.filter(f=>f.publication==='verified').length,
@@ -222,7 +256,8 @@ async function control(userId,input) {
     }
     if(next==='paused') await db.query(`UPDATE search_horoshop_parameter_jobs SET ${reset}
       WHERE fill_id=$1 AND worker IS NOT NULL`,[fill.id]);
-    await db.query('UPDATE search_horoshop_parameter_fills SET status=$2 WHERE id=$1',[fill.id,next]);
+    await db.query('UPDATE search_horoshop_parameter_fills SET status=$2,elapsed_ms=$3,active_since=NULL WHERE id=$1',
+      [fill.id,next,elapsed(fill)]);
     return stamp({...fill,status:next});
   });
 }
@@ -274,5 +309,5 @@ async function preview(userId,input) {
   return {...op,remaining:Math.max(0,changes.length-100)};
 }
 
-export const parameterFill = { start,status,claim,submit,release,control,preview,
+export const parameterFill = { start,status,claim,progress,submit,release,control,preview,
   review:(userId,input)=>revise(userId,input,false),retry:(userId,input)=>revise(userId,input,true) };
