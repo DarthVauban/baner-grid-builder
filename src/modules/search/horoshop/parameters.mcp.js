@@ -14,7 +14,7 @@ export function registerParameterTools(server, userId, runTool) {
   }, runTool((args) => horoshopParameters.list(userId, args)));
   server.registerTool('horoshop_parameters_preview', {
     title: 'Перевірити зміни параметрів',
-    description: 'Create an owner-only 30 minute preview of 1–100 requested field edits. Pass productId, modificationId, sku, key, before and value exactly. Rechecks selection and store. Show the user before and after values and flag unconfirmed characteristic scope before publishing.',
+    description: 'Preview 1–100 edits for 30 minutes. Show live before and proposed after values and flag unconfirmed scope. Confirmed edits overwrite store values. Equal fields are skipped. If status is unchanged there is nothing to publish.',
     inputSchema: previewParameters, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
   }, runTool((args) => horoshopParameters.preview(userId, args)));
   server.registerTool('horoshop_parameters_publish', {
@@ -57,7 +57,7 @@ export function registerParameterTools(server, userId, runTool) {
     control: ['Керувати автозаповненням', 'Coordinator only. Pause cancels active leases. Resume after a requested pause only when authorized. Finish after all jobs have reports.'],
     retry: ['Повторити пошук для вибраних позицій', 'Only on explicit user request. Discards selected unpublished job reports and reopens those positions. Never retry missing fields automatically.'],
     review: ['Відібрати зміни', 'Adjust the finished draft after user review. Specify jobId and key for one field, jobId for a row, neither for all. Invalidates previews.'],
-    preview: ['Попередній перегляд автозаповнення', 'Validate up to 100 accepted unpublished fields against live values. Show exact changes and remaining count. Only publish this operation after explicit approval.']
+    preview: ['Попередній перегляд автозаповнення', 'Show up to 100 accepted changes with live before and proposed after values. Publish overwrites existing values only after explicit approval. If status is unchanged there is nothing to publish.']
   };
   for (const [action, [title, description]] of Object.entries(actions)) {
     server.registerTool('horoshop_parameters_fill_' + action, {

@@ -1,9 +1,9 @@
-import { useState, type ComponentType } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { StyledSelect } from '../../components/StyledSelect';
 import { useConfirmDialog } from '../../dialogs/ConfirmDialogContext';
 import { api } from '../../lib/api';
-import type { FillFilter, FillItem, ParameterOperation } from '../../types/horoshop-parameters';
+import type { FillFilter, FillItem } from '../../types/horoshop-parameters';
 import type { ParameterSelectionResult } from '../../types/horoshop-selections';
 
 const service = api.horoshopParameters;
@@ -16,7 +16,7 @@ const reasons: Record<string, string> = { missing: 'Не знайдено', conf
   unverified: 'Передачу не перевірено', running: 'Передається' };
 const states = { running: 'Пошук', paused: 'На паузі', finished: 'Завершено' };
 const confidence = { high: 'висока', medium: 'середня', low: 'низька' };
-type Props = { selection: ParameterSelectionResult; Values: ComponentType<{ operation: ParameterOperation }>;
+type Props = { selection: ParameterSelectionResult; onEditor: () => void;
   onBusy: (busy: boolean) => void };
 
 function Evidence({ field }: { field: FillItem['fields'][number] }) {
@@ -34,12 +34,11 @@ function Evidence({ field }: { field: FillItem['fields'][number] }) {
   </div>;
 }
 
-export function ParameterFill({ selection, Values, onBusy }: Props) {
+export function ParameterFill({ selection, onEditor, onBusy }: Props) {
   const { selectionId, revision } = selection;
   const [filter, setFilter] = useState<FillFilter>('all');
   const [offset, setOffset] = useState(0);
   const [copied, setCopied] = useState('');
-  const [operation, setOperation] = useState<ParameterOperation & { remaining?: number }>();
   const client = useQueryClient();
   const confirm = useConfirmDialog();
   const key = ['parameter-fill', selectionId, revision];
@@ -76,12 +75,6 @@ export function ParameterFill({ selection, Values, onBusy }: Props) {
       change.mutate(async () => { await service.retryFill(draft, [item.jobId]); setFilter('all'); setOffset(0); });
     }
   }
-  async function publish(op: ParameterOperation) {
-    if (await confirm({ title: 'Передати зміни в Хорошоп?', confirmLabel: 'Передати в Хорошоп',
-      message: 'Вибірка «' + op.selectionName + '». Буде передано лише показані зміни (' + op.changes.length + ').' })) {
-      change.mutate(async () => { setOperation(undefined); setOperation(await service.publish(op.operationId)); });
-    }
-  }
   if (page.data && page.data.revision !== revision) return <p role="alert">Вибірка змінилася. Застосуйте її знову.</p>;
   return <section className="gs-panel mp-fill">
     <div className="gs-heading">
@@ -90,16 +83,6 @@ export function ParameterFill({ selection, Values, onBusy }: Props) {
     </div>
     {page.isPending && <p role="status">Завантажуємо чергу…</p>}
     {(page.error || change.error) && <p role="alert">{(page.error || change.error)?.message}</p>}
-    {operation ? <>
-      <h3>{operation.status === 'preview' ? 'Перевірте перед передачею' : 'Результат передачі'}</h3>
-      <Values operation={operation} />
-      {!!operation.remaining && <p>Після цієї групи залишиться ще {operation.remaining} змін.</p>}
-      <div className="gs-actions">
-        {operation.status === 'preview' && <button className="button button--primary" disabled={busy}
-          onClick={() => void publish(operation)}>Передати в Хорошоп</button>}
-        <button className="gs-link" disabled={busy} onClick={() => setOperation(undefined)}>До звіту</button>
-      </div>
-    </> : <>
       {!done && <div className="gs-note">
         <p>Запустіть пошук у Codex із плагіном Mobile Trend Workspace. До 10 виконавців перевірятимуть лише порожні поля модифікацій.
           Нові значення автоматично потраплять у довідник робочого простору. Передачу в магазин ви підтверджуєте окремо.</p>
@@ -133,9 +116,7 @@ export function ParameterFill({ selection, Values, onBusy }: Props) {
               disabled={busy || (accept ? data.proposed <= data.accepted + data.published : !data.accepted)}
               onClick={() => change.mutate(() => service.reviewFill(draft, accept))}>
               {accept ? 'Вибрати весь звіт' : 'Зняти всі позначки'}</button>)}
-            <button className="button button--primary" disabled={busy || !data.accepted}
-              onClick={() => change.mutate(async () => setOperation(await service.previewFill(draft)))}>
-              Перевірити зміни ({Math.min(100, data.accepted)})</button>
+            <button className="button button--primary" disabled={busy} onClick={onEditor}>До редактора</button>
           </div>}
         </div>
         {!data.items.length && <p>За цим фільтром позицій немає.</p>}
@@ -160,6 +141,5 @@ export function ParameterFill({ selection, Values, onBusy }: Props) {
           <button className="gs-link" disabled={data.nextOffset === null} onClick={() => setOffset(data.nextOffset ?? offset)}>Далі</button>
         </div>}
       </>}
-    </>}
   </section>;
 }

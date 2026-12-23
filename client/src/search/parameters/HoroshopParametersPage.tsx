@@ -8,6 +8,7 @@ import type { ParameterField, ParameterOperation, ParameterChange, ParameterRow 
 import type { ParameterSelectionResult } from '../../types/horoshop-selections';
 import { ParameterRegistry } from './ParameterRegistry';
 import { ParameterFill } from './ParameterFill';
+import { ParameterTransferDialog } from './ParameterTransferDialog';
 import { FieldControl } from './FieldControl';
 import { SelectionPicker } from '../selections/SelectionPicker';
 import '../../styles/horoshop-parameters.css';
@@ -18,7 +19,7 @@ const statuses = { preview: 'Попередній перегляд', running: '�
 const fieldKinds = { color: 'Колір', variant: 'Параметр модифікації', different: 'Відрізняється у варіантів',
   characteristic: 'Характеристика шаблону' };
 
-function cellKey(row: ParameterRow, key: string) {
+function cellKey(row: ParameterRow | ParameterChange, key: string) {
   return (row.modificationId || row.productId) + ':' + key;
 }
 
@@ -49,6 +50,14 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
   const [edits, setEdits] = useState<Record<string, ParameterChange>>({});
   const [result, setResult] = useState<ParameterOperation>();
   const changes = Object.values(edits);
+  const draft = useQuery({
+    queryKey: ['parameter-fill', id, selection.revision, 'editor'],
+    queryFn: ({ signal }) => parameters.draft(id, signal),
+    refetchInterval: query => query.state.data?.status === 'running' ? 5000 : false,
+    retry: false
+  });
+  const suggestions = new Map(draft.data?.changes.map(c => [cellKey(c, c.key), c]));
+  const count = suggestions.size + changes.filter(c => !suggestions.has(cellKey(c, c.key))).length;
   const page = useQuery({
     queryKey: ['horoshop-parameters', id, selection.revision, offset, search, live],
     queryFn: ({ signal }) => parameters.list(id, offset, search, live, signal),
@@ -59,33 +68,41 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
     enabled: history, retry: false
   });
   const preview = useMutation({
-    mutationFn: () => parameters.preview(id, selection.revision, changes.map((change) => ({ ...change, value: change.value.trim() }))),
-    onSuccess: (operation) => setResult(operation)
+    onMutate: () => { onBusy(true); setResult(undefined); },
+    mutationFn: () => {
+      const manual = changes.map(change => ({ ...change, value: change.value.trim() }));
+      const ref = draft.data;
+      return ref?.fillId && ref.reviewRevision && suggestions.size
+        ? parameters.previewFill({ selectionId: id, fillId: ref.fillId, reviewRevision: ref.reviewRevision }, manual)
+        : parameters.preview(id, selection.revision, manual);
+    },
+    retry: false
   });
   const publish = useMutation({
     mutationFn: (operationId: string) => parameters.publish(operationId), retry: false,
-    onSuccess: (operation) => {
+    onSuccess: async (operation) => {
       setResult(operation);
       setEdits({});
       setLive(true);
+      preview.reset();
+      await Promise.all(['horoshop-parameters', 'horoshop-parameter-history', 'parameter-fill'].map(name =>
+        client.invalidateQueries({ queryKey: [name, id] })));
       onBusy(false);
-      void client.invalidateQueries({ queryKey: ['horoshop-parameters', id] });
-      void client.invalidateQueries({ queryKey: ['horoshop-parameter-history', id] });
     },
     onError: () => {
-      setResult(undefined);
       void client.invalidateQueries({ queryKey: ['horoshop-parameter-history', id] });
     }
   });
   const pending = preview.isPending || publish.isPending;
-  const reviewing = result?.status === 'preview';
-  const stale = !!page.data && page.data.revision !== selection.revision;
+  const reviewing = !preview.isIdle;
+  const stale = (!!page.data && page.data.revision !== selection.revision) ||
+    (!!draft.data && draft.data.revision !== selection.revision);
   const invalid = changes.some((change) => !change.value.trim()) || changes.length > 100;
   function changeField(row: ParameterRow, field: ParameterField, value: string) {
     const key = cellKey(row, field.key);
     const updated = { ...edits };
-    const before = edits[key]?.before ?? field.value;
-    if (value === before) delete updated[key];
+    const before = field.value;
+    if (value === (suggestions.get(key)?.value ?? before)) delete updated[key];
     else updated[key] = { productId: row.productId, modificationId: row.modificationId, sku: row.sku,
       key: field.key, before, value };
     setEdits(updated);
@@ -100,10 +117,16 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
     setEdits({}); setResult(undefined); preview.reset(); publish.reset(); onBusy(false);
     void page.refetch();
   }
-  async function send(operation: ParameterOperation) {
-    if (await confirm({ title: 'Передати зміни в Хорошоп?', confirmLabel: 'Передати в Хорошоп',
-      message: 'Вибірка «' + operation.selectionName + '». Кількість змін — ' + operation.changes.length +
-        '. Перед передачею повторно перевіримо значення в магазині.' })) publish.mutate(operation.operationId);
+  function closePreview() {
+    const unchanged = preview.data?.status === 'unchanged';
+    if (unchanged) setEdits({});
+    onBusy(!unchanged && changes.length > 0);
+    preview.reset();
+    publish.reset();
+    if (unchanged || preview.isError || publish.isError) {
+      void draft.refetch();
+      void page.refetch();
+    }
   }
   function searchRows(event: FormEvent) {
     event.preventDefault();
@@ -112,14 +135,17 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
   }
   function input(row: ParameterRow, field: ParameterField) {
     const key = cellKey(row, field.key);
-    const draft = edits[key];
-    const changed = draft && draft.before !== field.value;
-    return <div className={'mp-input' + (draft ? ' is-changed' : '')} key={key}>
+    const manual = edits[key];
+    const auto = suggestions.get(key);
+    const proposed = manual ?? auto;
+    const changed = proposed && proposed.value !== field.value;
+    return <div className={'mp-input' + (changed ? ' is-changed' : '')} key={key}>
       <span title={field.key}>{field.label}</span>
-      <FieldControl field={field} sku={row.sku} value={draft?.value ?? field.value}
-        disabled={!field.editable || stale || pending || reviewing} onChange={(value) => changeField(row, field, value)} />
-      {draft ? <small>{changed ? 'Значення змінилось у магазині' : 'Було · ' + (draft.before || 'порожньо')}
-        <button type="button" className="gs-link" disabled={pending} onClick={() => changeField(row, field, draft.before)}>Скасувати</button></small>
+      <FieldControl field={field} sku={row.sku} value={proposed?.value ?? field.value}
+        disabled={!field.editable || stale || pending || reviewing || draft.isPending} onChange={(value) => changeField(row, field, value)} />
+      {manual || changed ? <small>{!manual && 'Авто · '}Було · {field.value || 'порожньо'}
+        {manual && <button type="button" className="gs-link" disabled={pending}
+          onClick={() => changeField(row, field, auto?.value ?? field.value)}>Скасувати</button>}</small>
         : <small>{!field.editable ? (field.scope === 'common' ? 'Спільне поле · Лише перегляд' :
           !field.mapped && field.key.startsWith('top.') ? 'Потрібне зіставлення' : 'Лише перегляд') :
           field.dictionary || (['select','multi','color'].includes(field.type) ? 'Варіанти з каталогу' : fieldKinds[field.kind])}</small>}
@@ -143,32 +169,33 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
         <Values operation={op} />
       </details>)}
     </section> : <>
-      {changes.length > 0 && <section className="gs-panel mp-actions">
-        <div className="gs-heading"><strong>Змінено полів · {changes.length} з 100</strong>
+      <section className="gs-panel mp-actions">
+        <div className="gs-heading">
+          <div>
+            <strong>{count ? 'Відібрано полів · ' + count : 'Змін немає'}</strong>
+            <small>{draft.isPending ? 'Завантажуємо чернетку…' : suggestions.size
+              ? 'Автозаповнення · ' + suggestions.size + ' · Ручні правки · ' + changes.length
+              : 'Ручні правки та відібрані характеристики з усіх сторінок'}</small>
+          </div>
           <div className="gs-actions">
-            <button type="button" className="gs-link" disabled={pending} onClick={() => void reset()}>Скасувати всі зміни</button>
-            {!reviewing && <button className="button button--primary" disabled={pending || stale || invalid}
-              onClick={() => preview.mutate()}>{preview.isPending ? 'Звіряємо…' : 'Перевірити зміни'}</button>}
+            {changes.length > 0 && <button type="button" className="gs-link" disabled={pending}
+              onClick={() => void reset()}>Скасувати ручні правки</button>}
+            <button type="button" className="button button--primary"
+              disabled={!count || pending || stale || invalid || draft.isPending || draft.isError}
+              onClick={() => preview.mutate()}>Передати в Хорошоп</button>
           </div>
         </div>
-        {invalid && <p role="alert">Заповніть непорожні значення. За одну передачу можна змінити до 100 полів.</p>}
-        {preview.error && <p role="alert">{preview.error.message}</p>}
-        {publish.error && <p role="alert">{publish.error.message} Перед повторною дією перевірте історію та поточні значення.</p>}
-      </section>}
-      {result && <section className="gs-panel" aria-label="Перевірка змін">
-        <div className="gs-heading"><h2>{statuses[result.status]}</h2>
-          {reviewing && <button type="button" className="gs-link" disabled={pending} onClick={() => setResult(undefined)}>До редагування</button>}
-        </div>
-        {reviewing && result.changes.some((change) => ['characteristic', 'different'].includes(change.kind)) &&
-          <p className="gs-note">Хорошоп не підтвердив рівень окремих характеристик. Звірте їх із модифікованими параметрами шаблону, оскільки спільна характеристика може змінитися у всього товару.</p>}
-        <Values operation={result} />
-        {reviewing ? <div className="gs-heading">
-          <small>Перегляд чинний до {new Date(result.expiresAt).toLocaleTimeString('uk-UA')}</small>
-          <button type="button" className="button button--primary" disabled={pending || stale}
-            onClick={() => void send(result)}>{publish.isPending ? 'Передаємо…' : 'Передати в Хорошоп'}</button>
-        </div> : <button className="gs-link" onClick={() => setResult(undefined)}>Закрити результат</button>}
-      </section>}
-      {!reviewing && <section className="gs-panel">
+        {invalid && <p role="alert">Заповніть непорожні значення. За одну передачу можна змінити вручну до 100 полів.</p>}
+        {draft.error && <p role="alert">{draft.error.message} <button className="gs-link" onClick={() => void draft.refetch()}>Оновити</button></p>}
+        {result && <div role="status">
+          <strong>{statuses[result.status]} · {result.results.filter(r => r.status === 'verified').length} із {result.changes.length}</strong>
+          {result.status !== 'verified' && <details><summary>Результати передачі</summary><Values operation={result} /></details>}
+        </div>}
+      </section>
+      {reviewing && <ParameterTransferDialog preview={preview.data} sending={publish.isPending}
+        error={preview.error?.message ?? (publish.error ? publish.error.message + ' Перевірте результат у «Мої передачі».' : undefined)}
+        onClose={closePreview} onConfirm={operationId => publish.mutate(operationId)} />}
+      <section className="gs-panel">
         <div className="gs-heading">
           <form className="gs-actions" onSubmit={searchRows}>
             <input type="search" aria-label="Назва або артикул" placeholder="Назва або артикул" value={text} onChange={(event) => setText(event.target.value)} />
@@ -178,7 +205,8 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
           <div className="gs-actions">
             <label className="mp-source"><input type="checkbox" checked={live} disabled={changes.length > 0}
               onChange={(event) => setLive(event.target.checked)} /> Дані з Хорошопа</label>
-            <button className="button button--secondary" type="button" disabled={pending || page.isFetching} onClick={() => void page.refetch()}>Оновити</button>
+            <button className="button button--secondary" type="button" disabled={pending || page.isFetching}
+              onClick={() => { void page.refetch(); void draft.refetch(); }}>Оновити</button>
           </div>
         </div>
         <small>{live ? 'Поточні значення з API Хорошопа' : 'Дані останньої синхронізації. Перед передачею значення буде звірено з магазином.'}
@@ -213,7 +241,7 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
           <button type="button" className="button button--secondary" disabled={page.data.nextOffset === null}
             onClick={() => setOffset(page.data?.nextOffset ?? offset)}>Далі</button>
         </div>}
-      </section>}
+      </section>
     </>}
   </>;
 }
@@ -230,7 +258,7 @@ export function HoroshopParametersPage() {
   return <div className="gs-page mp-page">
     <header><p className="eyebrow">Керування Хорошопом через API</p>
       <h1>Модифіковані параметри товарів</h1>
-      <p>Змініть колір та інші параметри за артикулом. Перед передачею перевірте, які значення отримає Хорошоп.</p>
+      <p>Перегляньте результати автозаповнення, внесіть правки й передайте їх у Хорошоп.</p>
     </header>
     {access.data && !access.data.includes('horoshop_selections') ? <p role="alert">Для роботи потрібен також доступ до вибірок товарів Хорошоп.</p> : <>
       <div className="gs-tabs mp-navigation" aria-label="Розділи параметрів">
@@ -243,7 +271,7 @@ export function HoroshopParametersPage() {
       <SelectionPicker tool="parameters" disabled={busy} onParameters={(selection) => {
         setActive(selection); setVersion((value) => value + 1);
       }} />
-      {active && tab === 'fill' ? <ParameterFill key={version} selection={active} Values={Values} onBusy={setBusy} /> :
+      {active && tab === 'fill' ? <ParameterFill key={version} selection={active} onEditor={() => setTab('editor')} onBusy={setBusy} /> :
         active ? <Editor key={version} selection={active} onBusy={setBusy} /> :
         <section className="gs-panel mp-empty">
           <Icon name="viewList" size={28} /><h2>Оберіть глобальну вибірку</h2>

@@ -55,6 +55,12 @@ test('parameter registry enforces manual locks, exact keys, dictionary ID unique
   assert.equal(settings.dictionaries[0].options.length, 3);
 });
 
+test('boolean store flags match their labels without converting numeric fields', () => {
+  const registry = { lookup: (_category, key) => ({ field: { type: key.endsWith('size') ? 'number' : 'boolean' } }) };
+  const fields = describeParameters({ characteristics: { speakers: '1', light: 0, size: '1' } }, [], registry);
+  assert.deepEqual(fields.filter(f => f.key.startsWith('characteristics.')).map(f=>f.value), ['Так', 'Ні', '1']);
+});
+
 test('mapped single and multi values validate against lists and serialize to their original API locations', () => {
   const { registry } = setup();
   const target = { productId: 'p', modificationId: 'm', sku: source.article };
