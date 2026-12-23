@@ -139,6 +139,8 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
       created && !field.publication ? 'pf-new' : 'ready';
     title.append(make('span',status,'badge '+tone));
     detail.append(title);
+    if (field.scope==='common') detail.append(make('small','Спільна характеристика товару','muted'));
+    if (field.currentValue) detail.append(make('small','У Хорошопі · '+field.currentValue,'muted'));
     if (field.value) detail.append(make('strong',field.value));
     else if (field.proposed?.length) detail.append(make('span','Не прийнято · ' + field.proposed.join(', '),'muted'));
     if (created) detail.append(make('small','Додано в довідник · ' + field.created.join(', '),'muted'));
@@ -241,7 +243,7 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
       note(data.fillId ? 'Виконавців ' + data.working + '/' + data.workerLimit + ' · У черзі ' + data.pending +
         ' · Оновлено ' + new Date().toLocaleTimeString('uk-UA') :
         sentAt && Date.now()-sentAt<30000 ? 'Завдання передано координатору Codex.' :
-          'Чергу ще не створено. Codex шукатиме лише порожні характеристики за допомогою до 10 субагентів.');
+          'Чергу ще не створено. За замовчуванням Codex заповнює порожні характеристики, крім кольору.');
     } catch (error) {
       if (request === generation) {
         locked = true;
@@ -324,7 +326,7 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
     for(const [i,field] of (operation?.changes || []).entries()) {
       const row=make('div',null,'pf-change');
       const result=operation.results?.[i];
-      row.append(make('b',field.title),make('small',field.sku+' · '+field.label,'muted'),
+      row.append(make('b',field.title),make('small',field.sku+' · '+field.label+(field.scope==='common'?' · Увесь товар':''),'muted'),
         make('span',(field.before || 'Не заповнено')+' → '+field.value));
       if (result) row.append(make('b',labels[result.status] + (result.status==='failed' ?
         ' · У магазині '+(result.actual || 'порожньо') : ''),result.status==='verified'?'pf-ok':'danger'));

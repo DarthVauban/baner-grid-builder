@@ -37,11 +37,15 @@ test('parameter registry preserves exact template boundaries, excludes system fi
   assert.equal(registry.lookup('C', 'characteristics.vaga').field, undefined);
   assert.deepEqual([...registry.lookup('A', 'characteristics.vaga').values], ['80 г', '40 г']);
   const fields = describeParameters(source, [], registry, 'A');
-  assert.equal(fields.find((field) => field.label === 'Вага').editable, false);
+  assert.equal(fields.find((field) => field.label === 'Вага').editable, true);
+  assert.deepEqual(fields.filter(f=>!f.editable).map(f=>f.key),['color']);
   const volume = fields.find((field) => field.label === 'Об’єм');
   assert.equal(volume.value, '32 ГБ');
   assert.deepEqual(volume.options, ['32 ГБ', '128 ГБ']);
-  assert.equal(describeParameters(source, [], registry, 'C').find((field) => field.key === 'top.devices').editable, false);
+  const devices = describeParameters(source, [], registry, 'C').find((field) => field.key === 'top.devices');
+  assert.equal(devices.editable, true);
+  assert.equal(devices.type, 'multi');
+  assert.equal(devices.value, 'Камера; Телефон');
 });
 
 test('parameter registry enforces manual locks, exact keys, dictionary ID uniqueness and explicit merges', () => {
@@ -68,7 +72,8 @@ test('mapped single and multi values validate against lists and serialize to the
   const rows = [{ ...target, fields, registryRevision: 2, categoryId: 'A' }];
   const volume = { ...target, key: 'top.volumeAlias', before: '32 ГБ', value: '128 ГБ' };
   assert.throws(() => validateChanges(rows, [{ ...volume, value: '64 ГБ' }]), { code: 'PARAMETERS_VALUE' });
-  assert.throws(() => validateChanges(rows, [{ ...volume, key: 'characteristics.vaga' }]), { code: 'PARAMETERS_FIELD' });
+  assert.equal(validateChanges(rows, [{ ...volume, key: 'characteristics.vaga', value: '100 г' }])[0].value, '100 г');
+  assert.throws(() => validateChanges(rows, [{ ...volume, key: 'color' }]), { code: 'PARAMETERS_FIELD' });
   assert.equal(fields.find(f => f.key === 'top.devices').value, 'Камера; Телефон');
   const empty = fields.map(f => ({ ...f, value: '' }));
   const multi = validateChanges([{ ...rows[0], fields: empty }], [

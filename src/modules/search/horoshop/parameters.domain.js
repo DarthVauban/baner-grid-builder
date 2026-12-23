@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AppError } from '../../../lib/app-error.js';
-import { parameterEntries, parameterValues, scalar, validParameterKey } from './parameter-keys.js';
+import { isColor, parameterEntries, parameterValues, scalar, validParameterKey } from './parameter-keys.js';
 const uuid = z.string().uuid();
 const fieldKey = z.string().refine(validParameterKey);
 export const readParameters = z.object({
@@ -14,7 +14,7 @@ export const previewParameters = z.object({
   revision: z.number().int().positive(),
   changes: z.array(z.object({
     productId: uuid, modificationId: uuid.nullable(), sku: z.string().trim().min(1).max(500),
-    key: fieldKey, before: z.string().max(4000), value: z.string().trim().min(1).max(4000)
+    key: fieldKey, before: z.string(), value: z.string().trim().min(1).max(4000)
   }).strict()).min(1).max(100)
 }).strict();
 export const publishParameters = z.object({ operationId: uuid, confirm: z.literal(true) }).strict();
@@ -35,41 +35,41 @@ function fieldValue(value, type) {
   const formatted = formatValue(value, type === 'multi');
   if (type === 'boolean' && formatted === '1') return 'Так';
   if (type === 'boolean' && formatted === '0') return 'Ні';
-  return formatted;
+  if (formatted !== null) return formatted;
+  // An unfamiliar non-empty value is still existing data. Display it and allow replacement.
+  return parameterValues(value).join('; ') || JSON.stringify(value);
 }
 
 // Keep API keys distinct even when two fields have the same visible Ukrainian name.
 export function describeParameters(record, siblings = [], registry, category = '') {
   const groups = [record, ...siblings].map((item) => new Map(parameterEntries(item)));
   const keys = new Set(groups.flatMap((group) => [...group.keys()]));
+  for (const key of registry?.keys?.get(category) ?? []) if (validParameterKey(key)) keys.add(key);
   const fields = [];
   for (const key of keys) {
-    const top = key.startsWith('top.');
     const color = key === 'color';
     const name = key.slice(key.indexOf('.') + 1);
     const values = groups.map((group) => group.get(key));
-    const { field, dictionary, values: observed } = registry?.lookup(category, key) ?? {};
+    const { field, dictionary, values: observed, hint } = registry?.lookup(category, key) ?? {};
     const metadata = values.find((item) => item && typeof item === 'object' && Object.hasOwn(item, 'value'));
     const label = scalar(metadata?.title ?? metadata?.name);
     const flags = values.map((item) => item?.is_modification ?? item?.isModification);
-    const common = flags.some((flag) => [false, 0, '0', 'false'].includes(flag));
-    if (common && !field) continue;
+    const common = field?.scope === 'common' || flags.some((flag) => [false, 0, '0', 'false'].includes(flag));
     const variant = field?.scope === 'variant' || flags.some((flag) => [1, true, '1', 'true'].includes(flag));
-    const multi = field?.type === 'multi';
-    const normalized = values.map((item) => fieldValue(item, field?.type));
+    const type = field?.type || (color ? 'color' : values.some(Array.isArray) ? 'multi' : hint || 'text');
+    const multi = type === 'multi';
+    const normalized = values.map((item) => fieldValue(item, type));
     const different = new Set(normalized.filter(Boolean)).size > 1;
     const kind = color ? 'color' : variant && !common ? 'variant' : different ? 'different' : 'characteristic';
-    const value = !normalized[0] && normalized.includes(null) ? null : normalized[0];
-    const type = field?.type || (color ? 'color' : 'text');
+    const value = normalized[0];
     const choices = ['color', 'select', 'multi'].includes(type);
     const observedValues = [...(observed ?? []), ...values.flatMap(parameterValues)];
     const options = type === 'boolean' ? ['Так', 'Ні'] : dictionary ? dictionary.options.map((option) => option.label)
       : choices ? [...new Set(observedValues.flatMap((v) => multi ? v.split(';').map((s) => s.trim()) : [v]).filter(Boolean))]
         .sort((a, b) => a.localeCompare(b, 'uk', { numeric: true })) : [];
-    const editable = value !== null && value.length <= 4000 && !common && field?.scope !== 'common' &&
-      (!top || (field?.scope === 'variant' && observed && groups[0].has(key))) && (!choices || options.length > 0);
-    fields.push({ key, label: field?.label || label || labels.get(name) || name, type, kind,
-      value: value ?? 'Складене значення', editable: !!editable, options, mapped: !!field,
+    const title = field?.label || label || labels.get(name) || name;
+    fields.push({ key, label: title, type, kind,
+      value, editable: !isColor({ key, type, kind, label: title }), options, mapped: !!field,
       dictionary: dictionary?.name || '', scope: common ? 'common' : field?.scope || (color ? 'variant' : ''),
       swatches: color && dictionary ? Object.fromEntries(dictionary.options.filter((opt) => opt.hex).map((opt) => [opt.label, opt.hex])) : {} });
   }
@@ -78,7 +78,9 @@ export function describeParameters(record, siblings = [], registry, category = '
 
 function validateValue(field, raw) {
   const values = field.type === 'multi' ? raw.split(';').map((v) => v.trim()) : [raw];
-  if ((['select','color','multi','boolean'].includes(field.type) && values.some((v) => !field.options.includes(v))) ||
+  const list = field.type === 'select' || field.type === 'multi';
+  if ((field.type === 'boolean' || (list && field.dictionary && field.options.length)) && values.some(v => !field.options.includes(v)) ||
+    (list && values.some(v => !v || v.length > 500 || /[;\r\n\t]/u.test(v))) ||
     (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(raw)) || new Set(values).size !== values.length) {
     throw new AppError(422, 'PARAMETERS_VALUE', 'Перевірте тип або допустимі значення поля «' + field.label + '».');
   }
@@ -114,22 +116,23 @@ export function validateChanges(rows, changes) {
     }
     articles.set(row.sku, id);
     const field = row.fields.find((entry) => entry.key === change.key);
-    if (!field?.editable) throw new AppError(422, 'PARAMETERS_FIELD', 'Цей параметр недоступний для зміни у ' + row.sku + '.');
+    if (!field || isColor(field) || isColor(change)) throw new AppError(422, 'PARAMETERS_FIELD', 'Цей параметр недоступний для зміни у ' + row.sku + '.');
     const value = validateValue(field, change.value);
     if (seen.has(id + ':' + field.key)) throw new AppError(422, 'PARAMETERS_NO_CHANGE', 'Приберіть повтори полів.');
     seen.add(id + ':' + field.key);
     // The preview compares against the shop, even for a draft prepared when the field was empty.
-    return { ...change, before: field.value, value, label: field.label, kind: field.kind, type: field.type, title: row.title,
+    return { ...change, before: field.value, value, label: field.label, kind: field.kind, scope: field.scope, type: field.type, title: row.title,
       productSku: row.productSku, registryRevision: row.registryRevision, categoryId: row.categoryId };
   });
 }
 
 export function parameterPayload(changes) {
   const records = new Map();
-  for (const { sku, key, type, value } of changes) {
+  for (const change of changes) {
+    const { sku, key, type, value } = change;
     const record = records.get(sku) ?? { article: sku };
-    if (key === 'color') record.color = value;
-    else if (key.startsWith('top.') && validParameterKey(key)) record[key.slice(4)] = type === 'multi' ? value.split(';').map(part => part.trim()) : value;
+    if (isColor(change) || !validParameterKey(key)) throw new AppError(422, 'PARAMETERS_FIELD', 'Недоступне поле.');
+    if (key.startsWith('top.')) record[key.slice(4)] = type === 'multi' ? value.split(';').map(part => part.trim()) : value;
     else {
       record.characteristics ??= {};
       record.characteristics[key.slice(16)] = value;

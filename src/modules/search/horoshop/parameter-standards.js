@@ -96,6 +96,8 @@ export function canonical(raw, field, data, rule) {
   if (alias) return available.includes(alias.to) ? alias.to : null;
   const sample = rule?.sample;
   const measured = /\d/u.test(input);
+  // With no template examples the first sourced value establishes the format.
+  if (!sample && !observed.length && !available.length && field.type !== 'boolean') return input;
   if (sample && ![...observed,...available].includes(sample)) return null;
   if (sample && equivalent(sample) === equivalent(input) && available.includes(sample)) return sample;
   const local = observed.filter(x => equivalent(x) === normalized);

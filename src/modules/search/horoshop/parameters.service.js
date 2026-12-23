@@ -5,9 +5,7 @@ import { HoroshopClient, horoshopCatalogExportPageSize } from './horoshop.client
 import { horoshopCatalogService } from './catalog.service.js';
 import { HoroshopProductFieldsOperationsRepository } from './product-fields-operations.repository.js';
 import { readRegistry } from './parameter-registry.service.js';
-import { customAlias } from './parameter-keys.js';
 import { parameterSelection } from './selections.service.js';
-import { isColor } from './parameter-fill.domain.js';
 import { describeParameters, indexOffers, parameterPayload, parameterTarget, validateChanges } from './parameters.domain.js';
 
 const pageSize = 25;
@@ -15,7 +13,6 @@ const unavailable = () => new AppError(409, 'PARAMETERS_EXPIRED', 'Перегл�
 const stale = () => new AppError(409, 'PARAMETERS_SELECTION_CHANGED', 'Вибірку змінено. Застосуйте її повторно.');
 const remoteFailure = () => new AppError(502, 'PARAMETERS_EXPORT', 'Не вдалося прочитати параметри з Хорошопа. Перевірте підключення.');
 const lock = new HoroshopProductFieldsOperationsRepository();
-const autoColor = (change) => !change.manual && isColor(change);
 const changed = ({ before, value }) => before !== value;
 
 async function localValues(connection, items) {
@@ -49,7 +46,7 @@ function selectTargets(selection, changes, revision) {
   return items;
 }
 
-async function readOffers({ client, token }, items, full) {
+async function readOffers({ client, token }, items) {
   if (!items.length) return new Map();
   const wanted = new Set(items.map((item) => item.sku));
   if (wanted.size !== items.length) throw stale();
@@ -57,8 +54,8 @@ async function readOffers({ client, token }, items, full) {
   let offset = 0;
   try {
     do {
-      const result = await client.exportCatalog(token, offset, horoshopCatalogExportPageSize, [...wanted],
-        full ? {} : { includedParams: ['color', 'characteristics'] });
+      // A new top-level template alias can exist before the next catalog sync.
+      const result = await client.exportCatalog(token, offset, horoshopCatalogExportPageSize, [...wanted], {});
       products.push(...result.products);
       if (result.nextOffset !== null && (result.nextOffset <= offset || products.length > horoshopCatalogExportPageSize)) {
         throw remoteFailure();
@@ -72,8 +69,7 @@ async function readOffers({ client, token }, items, full) {
 async function describe(selection, items, session, snapshot) {
   const groups = await localValues(selection.connection, items);
   const registry = snapshot ?? await readRegistry(selection.connection);
-  const full = [...groups.values()].some((rows) => [...rows.values()].some((r) => Object.keys(r).some(customAlias)));
-  const remote = session ? await readOffers(session, items, full) : null;
+  const remote = session ? await readOffers(session, items) : null;
   const byTarget = new Map();
   for (const item of items) {
     const local = groups.get(item.productId)?.get(item.modificationId);
@@ -147,7 +143,6 @@ export class HoroshopParametersService {
       const targets = selectTargets(selection, batch, revision);
       const rows = await describe(selection, targets, session);
       for (const change of validateChanges(rows, batch)) {
-        if (fill && autoColor(change)) throw stale();
         checked++;
         if (changed(change)) verified.push(change);
         if (verified.length === 100) break;
@@ -185,7 +180,6 @@ export class HoroshopParametersService {
       const session = await this.session(connection);
       const current = await describe(selection, items, session);
       const checked = validateChanges(current, row.changes);
-      if (row.review_revision != null && (row.changes.some(autoColor) || checked.some(autoColor))) throw stale();
       if (checked.some((change, i) => change.type !== row.changes[i].type ||
         change.registryRevision !== row.changes[i].registryRevision || change.categoryId !== row.changes[i].categoryId)) throw stale();
       const refreshed = await parameterSelection(userId, row.selection_id);

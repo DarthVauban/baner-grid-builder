@@ -40,7 +40,7 @@ export function ParameterTransferDialog({ preview, sending, error, onClose, onCo
         {Array.from(products, ([sku, fields]) => <section key={sku}>
           <h3><span>{sku}</span> {fields[0].title}</h3>
           {fields.map(field => <div className="mp-diff" key={field.key}>
-            <span>{field.label}</span>
+            <span title={field.key}>{field.label}{field.scope === 'common' && <small className="mp-common">Увесь товар</small>}</span>
             <span className="mp-before">{field.before || 'Не заповнено'}</span>
             <strong>{field.value}</strong>
           </div>)}
@@ -50,7 +50,7 @@ export function ParameterTransferDialog({ preview, sending, error, onClose, onCo
     <footer>
       {error && <p role="alert">{error}</p>}
       {!!preview?.remaining && <small>У наступних групах залишиться перевірити ще {preview.remaining} полів.</small>}
-      {changes.some(c => c.kind === 'different' || c.kind === 'characteristic') &&
+      {changes.some(c => c.scope === 'common' || c.kind === 'different' || c.kind === 'characteristic') &&
         <small>Спільні характеристики можуть змінитися для всіх модифікацій товару.</small>}
       <div className="gs-heading">
         <button type="button" className="button button--secondary" disabled={sending} onClick={onClose}>До редагування</button>
