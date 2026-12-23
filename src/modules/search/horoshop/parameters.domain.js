@@ -31,6 +31,13 @@ function formatValue(value, multi) {
   return [...new Set(parts.flatMap((part) => part.split(';')).map((s) => s.trim()).filter(Boolean))].sort().join('; ');
 }
 
+function fieldValue(value, type) {
+  const formatted = formatValue(value, type === 'multi');
+  if (type === 'boolean' && formatted === '1') return 'Так';
+  if (type === 'boolean' && formatted === '0') return 'Ні';
+  return formatted;
+}
+
 // Keep API keys distinct even when two fields have the same visible Ukrainian name.
 export function describeParameters(record, siblings = [], registry, category = '') {
   const groups = [record, ...siblings].map((item) => new Map(parameterEntries(item)));
@@ -49,7 +56,7 @@ export function describeParameters(record, siblings = [], registry, category = '
     if (common && !field) continue;
     const variant = field?.scope === 'variant' || flags.some((flag) => [1, true, '1', 'true'].includes(flag));
     const multi = field?.type === 'multi';
-    const normalized = values.map((item) => formatValue(item, multi));
+    const normalized = values.map((item) => fieldValue(item, field?.type));
     const different = new Set(normalized.filter(Boolean)).size > 1;
     const kind = color ? 'color' : variant && !common ? 'variant' : different ? 'different' : 'characteristic';
     const value = !normalized[0] && normalized.includes(null) ? null : normalized[0];
@@ -109,15 +116,10 @@ export function validateChanges(rows, changes) {
     const field = row.fields.find((entry) => entry.key === change.key);
     if (!field?.editable) throw new AppError(422, 'PARAMETERS_FIELD', 'Цей параметр недоступний для зміни у ' + row.sku + '.');
     const value = validateValue(field, change.value);
-    const before = field.type === 'multi' ? formatValue(change.before, true) : change.before;
-    if (seen.has(id + ':' + field.key) || before === value) {
-      throw new AppError(422, 'PARAMETERS_NO_CHANGE', 'Приберіть повтори та незмінені значення.');
-    }
+    if (seen.has(id + ':' + field.key)) throw new AppError(422, 'PARAMETERS_NO_CHANGE', 'Приберіть повтори полів.');
     seen.add(id + ':' + field.key);
-    if (before !== field.value) {
-      throw new AppError(409, 'PARAMETERS_STALE', 'Для ' + row.sku + ' значення «' + field.label + '» вже змінилося. Оновіть з Хорошопа.');
-    }
-    return { ...change, before, value, label: field.label, kind: field.kind, type: field.type, title: row.title,
+    // The preview compares against the shop, even for a draft prepared when the field was empty.
+    return { ...change, before: field.value, value, label: field.label, kind: field.kind, type: field.type, title: row.title,
       productSku: row.productSku, registryRevision: row.registryRevision, categoryId: row.categoryId };
   });
 }

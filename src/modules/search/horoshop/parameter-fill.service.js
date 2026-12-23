@@ -206,17 +206,27 @@ async function release(userId,input) {
 // Keep publication outcomes separate from the immutable search evidence.
 async function jobsFor(db,fill) {
   const {rows:jobs}=await db.query('SELECT * FROM search_horoshop_parameter_jobs WHERE fill_id=$1 ORDER BY position',[fill.id]);
-  const {rows:operations}=await db.query(`SELECT status,changes,results FROM search_horoshop_parameter_operations
-    WHERE fill_id=$1 AND status <> 'preview' ORDER BY created_at`,[fill.id]);
+  const {rows:operations}=await db.query(`SELECT fill_id,status,changes,results FROM search_horoshop_parameter_operations
+    WHERE (fill_id=$1 AND status <> 'preview') OR
+      (fill_id IS NULL AND actor_id=$2 AND selection_id=$3 AND selection_revision=$4 AND generation=$5
+        AND status IN ('verified','partial') AND finished_at >= $6)
+    ORDER BY created_at`,[fill.id,fill.actor_id,fill.selection_id,fill.selection_revision,fill.generation,fill.created_at]);
   const outcomes=new Map();
+  // Older editor imports were not linked to the fill. Only count the exact verified value.
+  const manual=new Map();
   for(const op of operations) op.changes.forEach((change,i)=>{
-    outcomes.set(fieldId(change.sku,change.key),op.results?.[i]?.status || op.status);
+    const id=fieldId(change.sku,change.key);
+    if(op.fill_id) outcomes.set(id,op.results?.[i]?.status || op.status);
+    else if(op.results?.[i]?.status==='verified') manual.set(id,op.results[i].actual);
   });
   return jobs.map(job=>{
     const busy=active(job);
-    const fields=(job.report?.fields || []).filter(f=>!isColor(f)).map(f=>({...f,
-      ...(f.type==='multi' && f.value ? {value:f.value.split(';').map(v=>v.trim()).join('; ')} : {}),
-      publication:outcomes.get(fieldId(job.target.sku,f.key))}));
+    const fields=(job.report?.fields || []).filter(f=>!isColor(f)).map(f=>{
+      const id=fieldId(job.target.sku,f.key);
+      const value=f.type==='multi' && f.value ? f.value.split(';').map(v=>v.trim()).join('; ') : f.value;
+      const matched=value && manual.get(id)===value;
+      return {...f,...(value ? {value} : {}),publication:matched?'verified':outcomes.get(id)};
+    });
     return {...job.target,jobId:job.id,status:job.report ? reportStatus(fields) : (busy?'working':'pending'),fields,
       activity:busy?job.activity || 'searching':undefined,
       worker:busy?job.worker:job.report?.worker,claimId:busy?job.claim_id:undefined,leaseUntil:busy?job.lease_until:undefined,
@@ -299,17 +309,32 @@ async function revise(userId,input,retry) {
   });
 }
 
-async function preview(userId,input) {
+function acceptedChanges(jobs) {
+  return jobs.flatMap(({productId,modificationId,sku,fields})=>fields.filter(f=>f.accepted && f.value && !f.publication)
+    .map(({key,value})=>({productId,modificationId,sku,key,before:'',value})));
+}
+
+// Compact editor overlay for all pages. Shared selections never expose another user's draft.
+async function draft(userId,{selectionId}) {
+  const selection=await parameterSelection(userId,selectionId,{withItems:false});
+  const {connection}=selection;
+  const {rows:[fill]}=await pool.query(`SELECT * FROM search_horoshop_parameter_fills
+    WHERE connection_id=$1 AND generation=$2 AND selection_id=$3 AND selection_revision=$4 AND actor_id=$5`,
+  [connection.id,connection.generation,selection.id,selection.revision,userId]);
+  if(!fill || fill.status!=='finished') return {revision:selection.revision,fillId:null,status:fill?.status ?? null,changes:[]};
+  return {...stamp(fill),changes:acceptedChanges(await jobsFor(pool,fill))};
+}
+
+async function preview(userId,input,edits=[]) {
   const selection=await parameterSelection(userId,input.selectionId,{withItems:false});
   const fill=await find(pool,selection,userId,input);
   if(fill.status!=='finished') throw stale();
-  const jobs=await jobsFor(pool,fill);
-  const changes=jobs.flatMap(({productId,modificationId,sku,fields})=>fields.filter(f=>f.accepted && !f.publication)
-    .map(({key,value})=>({productId,modificationId,sku,key,before:'',value})));
+  const manual=new Set(edits.map(f=>fieldId(f.sku,f.key)));
+  const proposed=acceptedChanges(await jobsFor(pool,fill)).filter(f=>!manual.has(fieldId(f.sku,f.key)));
+  const changes=[...edits.map(edit=>({...edit,manual:true})),...proposed];
   if(!changes.length) throw fillError('Немає вибраних полів для передачі.');
-  const op=await horoshopParameters.preview(userId,{selectionId:selection.id,revision:selection.revision,changes:changes.slice(0,100)},fill);
-  return {...op,remaining:Math.max(0,changes.length-100)};
+  return horoshopParameters.preview(userId,{selectionId:selection.id,revision:selection.revision,changes},fill);
 }
 
-export const parameterFill = { start,status,claim,progress,submit,release,control,preview,
+export const parameterFill = { start,status,claim,progress,submit,release,control,preview,draft,
   review:(userId,input)=>revise(userId,input,false),retry:(userId,input)=>revise(userId,input,true) };

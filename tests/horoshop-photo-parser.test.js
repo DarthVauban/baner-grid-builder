@@ -181,7 +181,7 @@ test('global selections preserve variants, manual changes, per-user access and i
   }
 });
 
-test('modification parameters stay on exact SKUs and require review, access, verification and fresh values', async (context) => {
+test('modification parameters overwrite confirmed fields on exact SKUs and skip equal values', async (context) => {
   const { horoshopParameters } = await import('../src/modules/search/horoshop/parameters.service.js');
   const cookie = env.COOKIE_NAME + '=' + createAccessToken({ id: ids.admin, role: 'admin' });
   const post = (path, input) => request(app).post('/api/search/horoshop/' + path).set('Cookie', cookie)
@@ -228,18 +228,25 @@ test('modification parameters stay on exact SKUs and require review, access, ver
   await preview([{ ...color, key: 'price' }]).expect(422);
   await preview([color, color]).expect(422);
   await preview([{ ...color, value: 'Not in the dictionary' }]).expect(422);
+  const same = (await preview([{ ...color, before: '', value: 'Black' }]).expect(200)).body.data;
+  assert.equal(same.status, 'unchanged');
+  assert.equal(same.operationId, null);
+  assert.deepEqual(same.changes, []);
+  remote.characteristics.size = 'M';
   const op = (await preview([color, size]).expect(200)).body.data;
+  assert.equal(op.changes[1].before, 'M');
   await post('parameters/publish', { operationId: op.operationId }).expect(422);
-  remote.color = 'Red';
-  await publish(op.operationId).expect(409);
+  remote.characteristics.size = 'L';
   assert.equal(imports.length, 0);
-  remote.color = 'Black';
   const confirmed = (await publish(op.operationId).expect(200)).body.data;
+  assert.equal(confirmed.changes[1].before, 'L');
   assert.equal(confirmed.status, 'partial');
   assert.deepEqual(confirmed.results.map((item) => item.status), ['verified', 'failed']);
   assert.deepEqual(imports, [[{ article: 'PHONE-1-BLACK', color: 'White', characteristics: { size: 'XL' } }]]);
   await publish(op.operationId).expect(409);
-  const another = (await preview([{ ...color, before: 'White', value: 'Silver' }]).expect(200)).body.data;
+  const another = (await preview([color, { ...size, value: 'XS' }]).expect(200)).body.data;
+  assert.equal(another.unchanged, 1);
+  assert.deepEqual(another.changes.map(c=>c.key),[size.key]);
   assert.equal((await publish(another.operationId).expect(200)).body.data.status, 'unverified');
   assert.equal(imports.length, 2);
   assert.equal((await post('parameters/history', { selectionId: selection.id }).expect(200)).body.data.operations.length, 2);
@@ -349,18 +356,44 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     assert.equal(state.clockRunning, false);
     assert.ok(state.elapsedMs >= paused.elapsedMs);
     assert.equal((await fill('start', { revision: live.revision })).status, 'finished');
+    offer.typeOfDevice = ['Камера'];
     const old = await fill('preview', { fillId, reviewRevision: state.reviewRevision });
+    assert.equal(old.changes[0].before,'Камера');
     const rejected = await fill('review', { fillId, reviewRevision: state.reviewRevision, jobId: report.jobId,
       key: item.key, accepted: false });
     await assert.rejects(call('parameters_publish', { operationId: old.operationId, confirm: true }));
     assert.equal(imports.length, 1);
     const accepted = await fill('review', { fillId, reviewRevision: rejected.reviewRevision, accepted: true });
+    const editor = (path, args = {}) => request(app).post('/api/search/horoshop/parameters/fill/' + path)
+      .set('Cookie', env.COOKIE_NAME + '=' + createAccessToken({ id: ids.admin, role: 'admin' }))
+      .set('Origin', new URL(photoMcpIssuer).origin).send({ selectionId, ...args });
+    const overlay = (await editor('draft').expect(200)).body.data;
+    assert.equal(overlay.fillId, fillId);
+    assert.equal(overlay.changes.length, 1);
+    const refDraft = { fillId, reviewRevision: overlay.reviewRevision };
+    const edit = { ...overlay.changes[0], value: 'Телефон' };
+    await editor('preview', { ...refDraft, edits: [edit, edit] }).expect(422);
+    await editor('preview', { ...refDraft, edits: [{ ...edit, manual: true }] }).expect(422);
+    const combined = (await editor('preview', { ...refDraft, edits: [edit] }).expect(200)).body.data;
+    assert.deepEqual(combined.changes.map(c => [c.key, c.before, c.value]), [[item.key, 'Камера', 'Телефон']]);
+    assert.equal(imports.length, 1);
+    offer.typeOfDevice = ['Планшет', 'Камера'];
+    const equal = (await editor('preview', refDraft).expect(200)).body.data;
+    assert.equal(equal.status, 'unchanged');
+    assert.equal(equal.operationId, null);
+    offer.typeOfDevice = ['Телефон'];
     const draft = await fill('preview', { fillId, reviewRevision: accepted.reviewRevision });
     assert.equal(draft.changes.length,1);
     assert.equal(draft.changes[0].value, 'Камера; Планшет');
     const sent = await call('parameters_publish', { operationId: draft.operationId, confirm: true });
     assert.equal(sent.status, 'verified');
     assert.equal((await fill('status')).published, 1);
+    assert.deepEqual((await editor('draft').expect(200)).body.data.changes, []);
+    // A previous version used standalone editor imports even for accepted suggestions.
+    await pool.query('UPDATE search_horoshop_parameter_operations SET fill_id=NULL,review_revision=NULL WHERE id=$1',
+      [sent.operationId]);
+    assert.equal((await fill('status')).published, 1);
+    assert.deepEqual((await editor('draft').expect(200)).body.data.changes, []);
     await call('selections_delete', { selectionId, revision: selection.revision });
   } finally {
     await pool.query('UPDATE search_horoshop_modifications SET source_data = $1::jsonb WHERE id = $2',

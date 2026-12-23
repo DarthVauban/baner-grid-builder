@@ -15,6 +15,8 @@ const unavailable = () => new AppError(409, 'PARAMETERS_EXPIRED', 'Перегл�
 const stale = () => new AppError(409, 'PARAMETERS_SELECTION_CHANGED', 'Вибірку змінено. Застосуйте її повторно.');
 const remoteFailure = () => new AppError(502, 'PARAMETERS_EXPORT', 'Не вдалося прочитати параметри з Хорошопа. Перевірте підключення.');
 const lock = new HoroshopProductFieldsOperationsRepository();
+const autoColor = (change) => !change.manual && isColor(change);
+const changed = ({ before, value }) => before !== value;
 
 async function localValues(connection, items) {
   if (!items.length) return new Map();
@@ -136,16 +138,30 @@ export class HoroshopParametersService {
   async preview(userId, { selectionId, revision, changes }, fill) {
     const selection = await parameterSelection(userId, selectionId);
     const { connection } = selection;
-    const targets = selectTargets(selection, changes, revision);
-    const rows = await describe(selection, targets, await this.session(connection));
-    const verified = validateChanges(rows, changes);
-    if (fill && verified.some(isColor)) throw stale();
+    const session = await this.session(connection);
+    const verified = [];
+    let checked = 0;
+    // Equal fields consume no space in the batch. A prefix of 100 matches must not hide later edits.
+    while (checked < changes.length && verified.length < 100) {
+      const batch = changes.slice(checked, checked + 100);
+      const targets = selectTargets(selection, batch, revision);
+      const rows = await describe(selection, targets, session);
+      for (const change of validateChanges(rows, batch)) {
+        if (fill && autoColor(change)) throw stale();
+        checked++;
+        if (changed(change)) verified.push(change);
+        if (verified.length === 100) break;
+      }
+    }
+    const counts = { unchanged: checked - verified.length, remaining: changes.length - checked };
+    if (!verified.length) return { ...counts, operationId: null, selectionId, revision, selectionName: selection.name,
+      status: 'unchanged', changes: [], results: [] };
     const result = await pool.query(`INSERT INTO search_horoshop_parameter_operations
       (connection_id, generation, actor_id, selection_id, selection_revision, selection_name, changes, fill_id, review_revision)
       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9) RETURNING *`,
     [connection.id, connection.generation, userId, selectionId, revision, selection.name, JSON.stringify(verified),
       fill?.id ?? null, fill?.review_revision ?? null]);
-    return operation(result.rows[0]);
+    return { ...operation(result.rows[0]), ...counts };
   }
 
   async history(userId, { selectionId }) {
@@ -169,8 +185,8 @@ export class HoroshopParametersService {
       const session = await this.session(connection);
       const current = await describe(selection, items, session);
       const checked = validateChanges(current, row.changes);
-      if (row.review_revision != null && (row.changes.some(isColor) || checked.some(isColor))) throw stale();
-      if (checked.some((change, i) => change.kind !== row.changes[i].kind ||
+      if (row.review_revision != null && (row.changes.some(autoColor) || checked.some(autoColor))) throw stale();
+      if (checked.some((change, i) => change.type !== row.changes[i].type ||
         change.registryRevision !== row.changes[i].registryRevision || change.categoryId !== row.changes[i].categoryId)) throw stale();
       const refreshed = await parameterSelection(userId, row.selection_id);
       selectTargets(refreshed, row.changes, row.selection_revision);
@@ -183,8 +199,8 @@ export class HoroshopParametersService {
           [row.fill_id, userId, row.review_revision]);
           if (!check.rowCount) throw stale();
         }
-        const claimed = await db.query(`UPDATE search_horoshop_parameter_operations SET status = 'running', started_at = NOW()
-          WHERE id = $1 AND status = 'preview' AND selection_id = $2 AND actor_id = $3`, [operationId, selection.id, userId]);
+        const claimed = await db.query(`UPDATE search_horoshop_parameter_operations SET status = 'running', started_at = NOW(), changes = $4::jsonb
+          WHERE id = $1 AND status = 'preview' AND selection_id = $2 AND actor_id = $3`, [operationId, selection.id, userId, JSON.stringify(checked)]);
         if (!claimed.rowCount) throw unavailable();
         await db.query('COMMIT');
       } catch (error) {
@@ -193,11 +209,14 @@ export class HoroshopParametersService {
       }
 
       // One import only. A lost response does not establish whether the shop applied the changes.
-      try { await session.client.importCatalog(session.token, parameterPayload(checked), { maxAttempts: 1 }); }
-      catch { /* Confirm each individual value by reading it back below. */ }
-      let observed;
-      try { observed = await describe(selection, items, session); }
-      catch { observed = []; }
+      const writes = checked.filter(changed);
+      let observed = current;
+      if (writes.length) {
+        try { await session.client.importCatalog(session.token, parameterPayload(writes), { maxAttempts: 1 }); }
+        catch { /* Confirm each individual value by reading it back below. */ }
+        try { observed = await describe(selection, items, session); }
+        catch { observed = []; }
+      }
       const results = checked.map((change) => {
         const current = observed.find((item) => parameterTarget(item) === parameterTarget(change));
         const field = current?.fields.find((entry) => entry.key === change.key);

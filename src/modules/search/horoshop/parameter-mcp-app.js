@@ -348,6 +348,10 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
     }));
   }
   function preview(op) {
+    if (op.status==='unchanged') {
+      display('Змін немає','Усі вибрані значення вже є в Хорошопі.',null);
+      return;
+    }
     const id=op.operationId;
     display('Перевірте передачу',op.selectionName+' · Змін у цій групі '+op.changes.length+
       ' · Залишиться '+op.remaining+' · Перегляд чинний до '+new Date(op.expiresAt).toLocaleTimeString('uk-UA'),

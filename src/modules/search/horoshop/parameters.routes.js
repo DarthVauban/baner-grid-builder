@@ -27,7 +27,18 @@ for (const [action, schema] of Object.entries({
   }));
 }
 
-for (const action of ['start','status','control','review','retry','preview']) {
+router.post('/fill/draft', asyncHandler(async (req, res) => {
+  const input = parseInput(parametersHistory, req.body);
+  res.json({ data: await parameterFill.draft(req.user.id, input) });
+}));
+
+const editorPreview = fillSchemas.preview.extend({ edits: previewParameters.shape.changes.optional() });
+router.post('/fill/preview', asyncHandler(async (req, res) => {
+  const { edits, ...input } = parseInput(editorPreview, req.body);
+  res.json({ data: await parameterFill.preview(req.user.id, input, edits) });
+}));
+
+for (const action of ['start','status','control','review','retry']) {
   router.post('/fill/' + action, asyncHandler(async (req, res) => {
     const input = parseInput(fillSchemas[action], req.body);
     res.json({ data: await parameterFill[action](req.user.id, input) });

@@ -67,8 +67,18 @@ async function setup(t, initial=report, preferred=selectionId) {
   const el=id=>dom.window.document.getElementById(id);
   const click=async id=>{ el(id).click(); await flush(); };
   const calls=name=>log.filter(event=>event.name===name).map(event=>event.args);
-  return {el,click,calls,log,data,tick};
+  return {el,click,calls,log,data,tick,preview};
 }
+
+test('matching live values end review without a publish option',async t=>{
+  const {el,click,calls,preview}=await setup(t);
+  Object.assign(preview,{status:'unchanged',operationId:null,changes:[]});
+  await click('fill-preview');
+  assert.equal(el('fill-confirm').hidden,true);
+  assert.match(el('fill-info').textContent,/вже є в Хорошопі/);
+  await click('fill-confirm');
+  assert.equal(calls('publish').length,0);
+});
 
 test('direct dashboard opens read-only, reviews one field, cancels preview, publishes only on separate approval',async t=>{
   const {el,click,calls}=await setup(t);

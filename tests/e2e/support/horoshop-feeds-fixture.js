@@ -110,6 +110,17 @@ export function createFeedFixtureApplication(app) {
       res.json({ productIds });
     } catch (error) { next(error); }
   });
+  wrapper.post('/__e2e/horoshop-feeds/parameter-report', async (req, res, next) => {
+    try {
+      const { rows: [fill] } = await pool.query('SELECT id FROM search_horoshop_parameter_fills WHERE selection_id=$1',
+        [req.body.selectionId]);
+      const report = { worker: 1, skippedExisting: 0, fields: [{ key: 'characteristics.size', label: 'Розмір',
+        type: 'text', value: 'M', accepted: true, created: [], sources: [], proposed: ['M'] }] };
+      const { rowCount } = await pool.query('UPDATE search_horoshop_parameter_jobs SET report=$2::jsonb WHERE fill_id=$1',
+        [fill.id, JSON.stringify(report)]);
+      res.json({ count: rowCount });
+    } catch (error) { next(error); }
+  });
   wrapper.get('/__e2e/horoshop-feeds/state', (_req, res) => res.json({ exports: exportCalls, imports, remote }));
   wrapper.post('/__e2e/horoshop-feeds/clear', async (_req, res, next) => {
     try {

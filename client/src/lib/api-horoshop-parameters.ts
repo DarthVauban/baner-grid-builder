@@ -1,7 +1,7 @@
 import { jsonBody, request } from './api-client';
 import type { ParametersPage, ParameterChange, ParameterOperation, RegistryPage, DictionaryPage,
   MappingInput, DictionaryInput, RegistryVersion, StandardAudit, ParameterStandard,
-  FillReport, FillRef, FillReview, FillFilter } from '../types/horoshop-parameters';
+  FillReport, FillRef, FillReview, FillFilter, EditorDraft, ParameterPreview } from '../types/horoshop-parameters';
 
 const base = '/api/search/horoshop/parameters/';
 const post = <T>(action: string, input: unknown, signal?: AbortSignal) => request<T>(base + action, {
@@ -21,7 +21,9 @@ export const horoshopParameters = {
   reviewFill: (input: FillReview, accepted: boolean, jobId?: string, key?: string) =>
     post<{ changed: number }>('fill/review', { ...input, accepted, jobId, key }),
   retryFill: (input: FillReview, jobIds: string[]) => post<{ changed: number }>('fill/retry', { ...input, jobIds }),
-  previewFill: (input: FillReview) => post<ParameterOperation & { remaining: number }>('fill/preview', input),
+  draft: (selectionId: string, signal?: AbortSignal) => post<EditorDraft>('fill/draft', { selectionId }, signal),
+  previewFill: (input: FillReview, edits: ParameterChange[]) =>
+    post<ParameterPreview>('fill/preview', { ...input, edits: edits.length ? edits : undefined }),
   registry: (input: { categoryId?: string; search?: string; onlyNew?: boolean; offset?: number }, signal?: AbortSignal) =>
     post<RegistryPage>('registry', input, signal),
   dictionaryValues: (dictionary: string, offset: number, signal?: AbortSignal) =>
@@ -31,7 +33,7 @@ export const horoshopParameters = {
   list: (selectionId: string, offset: number, search: string, live: boolean, signal?: AbortSignal) =>
     post<ParametersPage>('list', { selectionId, offset, search, live }, signal),
   preview: (selectionId: string, revision: number, changes: ParameterChange[]) =>
-    post<ParameterOperation>('preview', { selectionId, revision, changes }),
+    post<ParameterPreview>('preview', { selectionId, revision, changes }),
   publish: (operationId: string) => post<ParameterOperation>('publish', { operationId, confirm: true }),
   history: (selectionId: string, signal?: AbortSignal) =>
     post<{ operations: ParameterOperation[] }>('history', { selectionId }, signal)

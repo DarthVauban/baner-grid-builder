@@ -91,6 +91,17 @@ export interface ParameterChange extends SelectionTarget {
   value: string;
 }
 
+export interface EditorDraft {
+  revision: number;
+  fillId: string | null;
+  reviewRevision?: number;
+  status: FillReport['status'] | null;
+  changes: ParameterChange[];
+}
+
+export type ParameterPreview = { unchanged: number; remaining: number; selectionName: string } &
+  (ParameterOperation | { status: 'unchanged'; operationId: null; changes: []; results: [] });
+
 export interface ParameterOperation {
   operationId: string;
   selectionId: string;
