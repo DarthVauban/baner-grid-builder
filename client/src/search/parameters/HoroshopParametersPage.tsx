@@ -29,7 +29,8 @@ function Values({ operation }: { operation: ParameterOperation }) {
       const result = operation.results[index];
       return <div key={change.sku + ':' + change.key} className="mp-change">
         <span><b>{change.title}</b><small>{change.sku} · {change.label}</small>
-          {['different', 'characteristic'].includes(change.kind) && <small>Звірте призначення поля в шаблоні</small>}</span>
+          {change.scope === 'common' ? <small>Увесь товар</small> :
+            ['different', 'characteristic'].includes(change.kind) && <small>Звірте призначення поля в шаблоні</small>}</span>
         <span className="mp-pair"><del>{change.before || 'Не заповнено'}</del> → <strong>{change.value}</strong></span>
         {result && <span className={result.status === 'verified' ? 'mp-ok' : 'gs-danger'}>
           {statuses[result.status]}{result.status === 'failed' && <small>У магазині — {result.actual || 'порожньо'}</small>}</span>}
@@ -143,12 +144,11 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
       <span title={field.key}>{field.label}</span>
       <FieldControl field={field} sku={row.sku} value={proposed?.value ?? field.value}
         disabled={!field.editable || stale || pending || reviewing || draft.isPending} onChange={(value) => changeField(row, field, value)} />
-      {manual || changed ? <small>{!manual && 'Авто · '}Було · {field.value || 'порожньо'}
+      {manual || changed ? <small>{field.scope === 'common' && 'Увесь товар · '}{!manual && 'Авто · '}Було · {field.value || 'порожньо'}
         {manual && <button type="button" className="gs-link" disabled={pending}
           onClick={() => changeField(row, field, auto?.value ?? field.value)}>Скасувати</button>}</small>
-        : <small>{!field.editable ? (field.scope === 'common' ? 'Спільне поле · Лише перегляд' :
-          !field.mapped && field.key.startsWith('top.') ? 'Потрібне зіставлення' : 'Лише перегляд') :
-          field.dictionary || (['select','multi','color'].includes(field.type) ? 'Варіанти з каталогу' : fieldKinds[field.kind])}</small>}
+        : <small>{!field.editable ? 'Лише перегляд' : field.scope === 'common' ? 'Спільна для всіх модифікацій' :
+          field.dictionary || (['select','multi'].includes(field.type) && field.options.length ? 'Варіанти з каталогу' : fieldKinds[field.kind])}</small>}
     </div>;
   }
   return <>

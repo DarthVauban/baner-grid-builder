@@ -9,7 +9,7 @@ import { readParameters, previewParameters, publishParameters, parametersHistory
 export function registerParameterTools(server, userId, runTool) {
   server.registerTool('horoshop_parameters_list', {
     title: 'Модифіковані параметри за артикулами',
-    description: 'Read exact selected SKUs. Use live=true for current Horoshop values. Follow nextOffset. Only edit returned keys with editable=true. Use exact options for lists. Separate multi labels with a semicolon and one space (A; B). Read horoshop_parameters_registry for mappings and dictionaries. A characteristic may be shared across the product unless marked variant. Never infer changes from titles alone.',
+    description: 'Read exact selected SKUs. Use live=true and follow nextOffset. All returned characteristics except color are editable, including common and unmapped fields. A common characteristic can affect all variants. Use exact list labels and separate multi values with a semicolon and one space (A; B). Only update existing values on direct user request.',
     inputSchema: readParameters, annotations: { readOnlyHint: true, openWorldHint: true }
   }, runTool((args) => horoshopParameters.list(userId, args)));
   server.registerTool('horoshop_parameters_preview', {
@@ -50,7 +50,7 @@ export function registerParameterTools(server, userId, runTool) {
   const actions = {
     start: ['Розпочати автозаповнення', 'Start or retrieve a persistent draft for the selected revision. Always exclude color from automatic filling, including retries and legacy drafts. Request 10 workers. Codex must launch workerLimit independent subagents, one per worker number.'],
     status: ['Прогрес і звіт автозаповнення', 'Read counters, worker leases and paged evidence. Follow nextOffset for the report. No fillId means no draft for this revision.'],
-    claim: ['Отримати одну позицію', 'Worker 1..workerLimit claims one exclusive SKU or renews its own 10-minute lease. Research only returned empty fields. Report verifying via fill_progress when checking sources. waiting means temporarily busy, empty means no unclaimed work.'],
+    claim: ['Отримати одну позицію', 'Claim one SKU or renew the same worker lease. Research returned fields including common and unmapped fields. Empty fields only by default. Only on explicit user request pass includeExisting with the requested keys, or true for all existing values. Never process color. Repeat the same scope on renewal. Report verifying via fill_progress. waiting means temporarily busy, empty means no unclaimed work.'],
     progress: ['Повідомити етап перевірки характеристик', 'Only for your live claim. Use verifying when checking sources and searching when returning to search. Renew the lease, never submit a result through this command.'],
     submit: ['Зберегти характеристики в чернетці', 'Worker submits just its current claim. One entry per key, values as individual strings, exact variant URLs, evidence and confidence. Omit unknowns or give issue. Canonicalizes and extends unlocked local dictionaries automatically. No shop write.'],
     release: ['Звільнити перерване завдання', 'Release an interrupted worker by its exact active claimId only. Never release a working agent.'],

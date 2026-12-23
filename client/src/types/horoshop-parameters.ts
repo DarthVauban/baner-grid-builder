@@ -16,7 +16,8 @@ export interface FillItem {
   jobId: string; title: string; sku: string; status: Exclude<FillFilter,'all' | 'created' | 'issues'>;
   lastIssue: string | null; worker?: number; skippedExisting: number;
   fields: { key: string; label: string; sources: string[]; evidence: string; confidence: 'high' | 'medium' | 'low' | null;
-    value?: string; accepted: boolean; created: string[]; proposed: string[]; issue?: string; publication?: string }[];
+    value?: string; currentValue?: string; scope?: ParameterScope;
+    accepted: boolean; created: string[]; proposed: string[]; issue?: string; publication?: string }[];
 }
 export interface FillReport {
   revision: number; reviewRevision: number; fillId: string; workerLimit: number; status: 'running' | 'paused' | 'finished';
@@ -107,7 +108,7 @@ export interface ParameterOperation {
   selectionId: string;
   revision: number;
   selectionName: string;
-  changes: (ParameterChange & Pick<ParameterField, 'label' | 'kind'> & { title: string; productSku: string })[];
+  changes: (ParameterChange & Pick<ParameterField, 'label' | 'kind'> & { title: string; productSku: string; scope?: ParameterScope })[];
   results: { sku: string; key: string; actual: string | null; status: 'verified' | 'failed' | 'unverified' }[];
   status: 'preview' | 'running' | 'verified' | 'partial' | 'failed' | 'unverified';
   createdAt: string;

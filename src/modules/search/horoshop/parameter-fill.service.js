@@ -3,7 +3,8 @@ import { pool } from '../../../db/pool.js';
 import { parameterSelection, transaction } from './selections.service.js';
 import { horoshopParameters } from './parameters.service.js';
 import { readRegistry, saveRegistry } from './parameter-registry.service.js';
-import { describeClaim, fieldId, fillError, isColor, reportFor, reportStatus } from './parameter-fill.domain.js';
+import { describeClaim, eligible, fieldId, fillError, reportFor, reportStatus } from './parameter-fill.domain.js';
+import { isColor } from './parameter-keys.js';
 
 const leaseMs = 10 * 60_000;
 const json = JSON.stringify;
@@ -127,11 +128,12 @@ async function claim(userId,input) {
     const target=currentTarget(selection,job);
     const registry=await readRegistry(selection.connection);
     const row=await horoshopParameters.inspect(selection,target,registry);
-    const fields=describeClaim(row,registry);
+    const fields=describeClaim(row,registry,input.includeExisting);
     const q=await pool.query(`UPDATE search_horoshop_parameter_jobs SET claim_fields=$3::jsonb,
       activity=CASE WHEN activity='reading' THEN 'searching' ELSE activity END
       WHERE id=$1 AND claim_id=$2 AND lease_until>$4`,[job.id,job.claim_id,
-      json({template:row.template,keys:fields.map(f=>f.key),definitions:fields.map(definition)}),new Date()]);
+      json({template:row.template,keys:fields.map(f=>f.key),definitions:fields.map(definition),
+        includeExisting:input.includeExisting ?? false}),new Date()]);
     if(!q.rowCount) throw expired();
     return { ...ref, status:'claimed', leaseUntil:job.lease_until, target:targetOf(target),template:row.template,fields };
   } catch(error) {
@@ -180,9 +182,10 @@ async function saveReport(selection,userId,input,job,row) {
     const current=await bound(db,fill.id,input);
     if(fill.status!=='running'||current.claim_fields?.template!==row.template) throw expired();
     const registry=await readRegistry(selection.connection,db);
-    if(row.fields.some(f=>!f.value && current.claim_fields.keys.includes(f.key) &&
+    const {includeExisting=false}=current.claim_fields;
+    if(row.fields.some(f=>eligible(f,includeExisting) && current.claim_fields.keys.includes(f.key) &&
       !current.claim_fields.definitions.includes(definition(f)))) throw stale();
-    const report=reportFor(row,registry,input.answers,current.claim_fields.keys);
+    const report=reportFor(row,registry,input.answers,current.claim_fields.keys,includeExisting);
     const additions=report.fields.filter(f=>f.created.length).map(f=>({key:f.key,dictionary:f.dictionary,values:f.created}));
     if(additions.length) await saveRegistry(db,[selection.connection.id,selection.connection.generation],userId,
       registry,'mcp',{fillId:fill.id,jobId:job.id,additions});
@@ -331,7 +334,7 @@ async function preview(userId,input,edits=[]) {
   if(fill.status!=='finished') throw stale();
   const manual=new Set(edits.map(f=>fieldId(f.sku,f.key)));
   const proposed=acceptedChanges(await jobsFor(pool,fill)).filter(f=>!manual.has(fieldId(f.sku,f.key)));
-  const changes=[...edits.map(edit=>({...edit,manual:true})),...proposed];
+  const changes=[...edits,...proposed];
   if(!changes.length) throw fillError('Немає вибраних полів для передачі.');
   return horoshopParameters.preview(userId,{selectionId:selection.id,revision:selection.revision,changes},fill);
 }

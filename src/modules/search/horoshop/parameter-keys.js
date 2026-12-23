@@ -27,6 +27,10 @@ export const validParameterKey = (key) => key === 'color' ||
   (key.startsWith('characteristics.') && characteristicAlias(key.slice(16))) ||
   (key.startsWith('top.') && customAlias(key.slice(4)));
 
+export const isColor = field => field.type === 'color' || field.kind === 'color' ||
+  /^(?:(?:top|characteristics)\.)?(?:colou?r|колір|kolir|цвет)$/iu.test(field.key) ||
+  /^(?:колір|colou?r|цвет)$/iu.test(field.label?.trim() || '');
+
 export function scalar(value, depth = 0) {
   if (value === null || value === undefined) return '';
   if (typeof value === 'string' || typeof value === 'number') return String(value).trim();

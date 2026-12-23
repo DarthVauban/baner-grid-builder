@@ -29,11 +29,12 @@ export function createFeedFixtureApplication(app) {
       const body = JSON.parse(init.body);
       if (url.pathname.endsWith('/auth/')) return response({ token: 'fixture-token' });
       if (url.pathname.endsWith('/catalog/export/')) {
-        assert.deepEqual(body.includedParams, ['color', 'characteristics']);
+        assert.equal(body.includedParams, undefined);
         const products = remote.filter((offer) => body.expr.article.includes(offer.article)).map((offer) => ({
           article: offer.article, parent_article: offer.parent_article,
           color: offer.color ?? (offer.article.endsWith('BLACK') ? 'Чорний' : 'Білий'),
-          characteristics: { size: { value: offer.characteristics?.size ?? '', is_modification: true } }
+          characteristics: { size: { value: offer.characteristics?.size ?? '', is_modification: true },
+            material: { title: 'Матеріал', value: offer.characteristics?.material ?? '', is_modification: false } }
         }));
         return response({ products, total: products.length });
       }

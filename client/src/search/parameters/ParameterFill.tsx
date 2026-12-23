@@ -22,6 +22,8 @@ type Props = { selection: ParameterSelectionResult; onEditor: () => void;
 function Evidence({ field }: { field: FillItem['fields'][number] }) {
   return <div className="mp-evidence">
     <b>{field.label}</b>
+    {field.scope === 'common' && <small>Спільна для всіх модифікацій</small>}
+    {field.currentValue && <small>У Хорошопі · {field.currentValue}</small>}
     {field.value && <strong>{field.value}</strong>}
     {field.created.length > 0 && <small className="mp-ok">Додано до довідника · {field.created.join(', ')}</small>}
     {field.issue && <span className="mp-skip">{reasons[field.issue]}{field.proposed.length ? ' · ' + field.proposed.join(', ') : ''}</span>}
@@ -84,7 +86,8 @@ export function ParameterFill({ selection, onEditor, onBusy }: Props) {
     {page.isPending && <p role="status">Завантажуємо чергу…</p>}
     {(page.error || change.error) && <p role="alert">{(page.error || change.error)?.message}</p>}
       {!done && <div className="gs-note">
-        <p>Запустіть пошук у Codex із плагіном Mobile Trend Workspace. До 10 виконавців перевірятимуть лише порожні поля модифікацій.
+        <p>Запустіть пошук у Codex із плагіном Mobile Trend Workspace. За замовчуванням до 10 виконавців заповнюють порожні характеристики, крім кольору.
+          Для перевірки вже заповнених полів вкажіть їх у завданні Codex.
           Нові значення автоматично потраплять у довідник робочого простору. Передачу в магазин ви підтверджуєте окремо.</p>
         <div className="gs-actions">
           {page.data?.fillId === null && <button className="button button--primary" disabled={busy}

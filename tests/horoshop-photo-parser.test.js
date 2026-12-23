@@ -202,7 +202,7 @@ test('modification parameters overwrite confirmed fields on exact SKUs and skip 
     importCatalog: async (_token, records, options) => {
       assert.equal(options.maxAttempts, 1);
       imports.push(records);
-      remote.color = records[0].color;
+      if (records[0].characteristics.material) remote.characteristics.material = records[0].characteristics.material;
       if (imports.length === 2) failRead = true;
       throw new Error('uncertain response after partial write');
     }
@@ -218,22 +218,24 @@ test('modification parameters overwrite confirmed fields on exact SKUs and skip 
   const item = list.items[0];
   assert.equal(item.fields[0].value, 'Black');
   assert.equal(item.fields.find((field) => field.key === 'characteristics.size').value, '');
-  assert.ok(!item.fields.find((field) => field.key === 'characteristics.locked'));
+  assert.ok(item.fields.find((field) => field.key === 'characteristics.locked').editable);
+  assert.equal(item.fields[0].editable, false);
   const color = { productId: ids.phone, modificationId: ids.black, sku: item.sku, key: 'color', before: 'Black', value: 'White' };
   const size = { ...color, key: 'characteristics.size', before: '', value: 'XL' };
+  const material = { ...color, key: 'characteristics.material', before: 'Aluminium', value: 'Steel' };
   const preview = (changes) => post('parameters/preview', { ...target, changes });
   const publish = (id) => post('parameters/publish', { operationId: id, confirm: true });
   await preview([{ ...color, modificationId: ids.blue }]).expect(409);
   await preview([{ ...color, key: 'characteristics.unknown' }]).expect(422);
   await preview([{ ...color, key: 'price' }]).expect(422);
-  await preview([color, color]).expect(422);
-  await preview([{ ...color, value: 'Not in the dictionary' }]).expect(422);
-  const same = (await preview([{ ...color, before: '', value: 'Black' }]).expect(200)).body.data;
+  await preview([size, size]).expect(422);
+  await preview([color]).expect(422);
+  const same = (await preview([{ ...material, before: '', value: 'Aluminium' }]).expect(200)).body.data;
   assert.equal(same.status, 'unchanged');
   assert.equal(same.operationId, null);
   assert.deepEqual(same.changes, []);
   remote.characteristics.size = 'M';
-  const op = (await preview([color, size]).expect(200)).body.data;
+  const op = (await preview([material, size]).expect(200)).body.data;
   assert.equal(op.changes[1].before, 'M');
   await post('parameters/publish', { operationId: op.operationId }).expect(422);
   remote.characteristics.size = 'L';
@@ -242,9 +244,9 @@ test('modification parameters overwrite confirmed fields on exact SKUs and skip 
   assert.equal(confirmed.changes[1].before, 'L');
   assert.equal(confirmed.status, 'partial');
   assert.deepEqual(confirmed.results.map((item) => item.status), ['verified', 'failed']);
-  assert.deepEqual(imports, [[{ article: 'PHONE-1-BLACK', color: 'White', characteristics: { size: 'XL' } }]]);
+  assert.deepEqual(imports, [[{ article: 'PHONE-1-BLACK', characteristics: { material: 'Steel', size: 'XL' } }]]);
   await publish(op.operationId).expect(409);
-  const another = (await preview([color, { ...size, value: 'XS' }]).expect(200)).body.data;
+  const another = (await preview([material, { ...size, value: 'XS' }]).expect(200)).body.data;
   assert.equal(another.unchanged, 1);
   assert.deepEqual(another.changes.map(c=>c.key),[size.key]);
   assert.equal((await publish(another.operationId).expect(200)).body.data.status, 'unverified');
@@ -308,15 +310,17 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     const published = await call('parameters_publish', { operationId: preview.operationId, confirm: true });
     assert.equal(published.status, 'verified');
     assert.deepEqual(imports, [[{ article: offer.article, typeOfDevice: ['Камера', 'Телефон'] }]]);
-    offer.typeOfDevice = [];
     const fill = (action, args = {}) => call('parameters_fill_' + action, { selectionId, ...args });
     const started = await fill('start', { revision: live.revision });
     assert.equal(started.workerLimit, 1);
     const { fillId } = started;
     const ref = { fillId, worker: 1 };
     const job = await fill('claim', ref);
-    assert.ok(job.fields.some(f => f.key === item.key), JSON.stringify(job));
-    assert.equal((await fill('claim', ref)).claimId, job.claimId);
+    assert.ok(!job.fields.some(f => f.key === item.key || f.key === 'color'));
+    const expanded = await fill('claim', { ...ref, includeExisting: [item.key] });
+    assert.equal(expanded.claimId, job.claimId);
+    assert.equal(expanded.fields.find(f=>f.key === item.key).currentValue, 'Камера; Телефон');
+    assert.ok(!expanded.fields.some(f=>f.key==='color'));
     await fill('progress', { ...ref, claimId: job.claimId, activity: 'verifying' });
     const tracking = await fill('status');
     assert.equal(tracking.workers[0].activity, 'verifying');
@@ -331,7 +335,7 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     assert.equal((await fill('status')).elapsedMs, paused.elapsedMs);
     assert.equal((await fill('claim', ref)).status, 'paused');
     await fill('control', { fillId, action: 'resume' });
-    const next = await fill('claim', ref);
+    const next = await fill('claim', { ...ref, includeExisting: true });
     assert.notEqual(next.claimId, job.claimId);
     const answers = [{ key: item.key, values: ['камера', 'Планшет'], confidence: 'high',
       sources: ['https://example.com/model'], evidence: 'Точна модифікація та характеристики' }];
@@ -350,6 +354,7 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     assert.equal((await fill('claim', ref)).status, 'empty');
     await fill('control', { fillId, action: 'finish' });
     const state = await fill('status');
+    assert.equal(state.items[0].fields.find(f=>f.key===item.key).currentValue,'Камера; Телефон');
     assert.ok(!state.items[0].fields.some(f=>f.key==='color'));
     assert.equal(state.done, 1);
     assert.equal(state.accepted, 1);

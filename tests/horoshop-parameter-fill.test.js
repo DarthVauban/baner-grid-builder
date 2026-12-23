@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildRegistry } from '../src/modules/search/horoshop/parameter-registry.domain.js';
 import { auditStandard, canonical, equivalent, setStandard } from '../src/modules/search/horoshop/parameter-standards.js';
 import { describeClaim, reportFor, fillSchemas } from '../src/modules/search/horoshop/parameter-fill.domain.js';
+import { describeParameters, validateChanges, parameterPayload } from '../src/modules/search/horoshop/parameters.domain.js';
 
 const template = 'Монітори';
 const key = 'characteristics.refreshRate';
@@ -44,10 +45,10 @@ test('ambiguous styles require a pinned sample or approved alias and do not merg
   assert.equal(data.dictionary.options.length,4);
 });
 
-test('only empty variant fields are claimed and supported values extend the dictionary exactly once', () => {
+test('empty common and variant fields are claimed and supported values extend the dictionary exactly once', () => {
   const {registry,field,row,answer}=fixture();
   row.fields.push({...field,key:'color',value:'Blue'}, {...field,key:'common',scope:'common'});
-  assert.deepEqual(describeClaim(row,registry).map(f=>f.key),[key]);
+  assert.deepEqual(describeClaim(row,registry).map(f=>f.key),[key,'common']);
   const first=reportFor(row,registry,[answer],[key]);
   assert.equal(first.skippedExisting,0);
   assert.deepEqual(first.fields[0].created,['175 Гц']);
@@ -57,6 +58,40 @@ test('only empty variant fields are claimed and supported values extend the dict
   assert.equal(registry.settings.dictionaries[0].options.length,4);
   assert.throws(()=>reportFor(row,registry,[{...answer,key:'color'}],[key]));
   assert.throws(()=>reportFor(row,registry,[answer,answer],[key]));
+});
+
+test('an explicit claim includes existing values only in scope, never colour', () => {
+  const {registry,field,row,answer}=fixture();
+  field.value='120 Гц';
+  row.fields.push({...field,key:'characteristics.volume',value:'10 л'}, {...field,key:'characteristics.colour'},
+    {...field,key:'top.shade',label:'Колір'});
+  assert.deepEqual(describeClaim(row,registry),[]);
+  assert.deepEqual(describeClaim(row,registry,[key]).map(f=>f.currentValue),['120 Гц']);
+  assert.deepEqual(describeClaim(row,registry,true).map(f=>f.key),[key,'characteristics.volume']);
+  assert.equal(reportFor(row,registry,[answer],[key]).skippedExisting,2);
+  const result=reportFor(row,registry,[answer],[key],[key]);
+  assert.equal(result.skippedExisting,1);
+  assert.equal(result.fields[0].value,'175 Гц');
+  assert.equal(result.fields[0].currentValue,'120 Гц');
+  assert.equal(reportFor(row,registry,[{...answer,values:['120Hz']}],[key],[key]).fields.length,0);
+});
+
+test('unmapped aliases, common fields and a template-only empty multi list can all reach import', () => {
+  const {registry,answer}=fixture([]);
+  const raw = { color:'Black', price:12, newAlias:'', characteristics:{
+    surface:{value:'',is_modification:false}, feature:{title:'Колір',value:'Сірий'}, title:'', locked:false } };
+  const fields=describeParameters(raw,[],registry,categoryId);
+  const row={productId:'a',modificationId:null,sku:'SKU',fields,categoryId,template};
+  const keys=describeClaim(row,registry).map(f=>f.key);
+  assert.deepEqual(new Set(keys),new Set([key,'top.newAlias','characteristics.surface']));
+  const results=reportFor(row,registry,keys.map(k=>({...answer,key:k,values:k===key?['175Hz']:['Матова']})),keys);
+  assert.ok(results.fields.every(f=>f.accepted));
+  const changes=results.fields.map(f=>({productId:'a',modificationId:null,sku:'SKU',key:f.key,before:'',value:f.value}));
+  const refreshed={...row,fields:describeParameters(raw,[],registry,categoryId)};
+  assert.deepEqual(parameterPayload(validateChanges([refreshed],changes)),
+    [{article:'SKU',newAlias:'Матова',characteristics:{surface:'Матова',refreshRate:'175 Гц'}}]);
+  assert.throws(()=>validateChanges([row],[{...changes[0],key:'characteristics.feature'}]),{code:'PARAMETERS_FIELD'});
+  assert.throws(()=>parameterPayload([{sku:'SKU',key:'color',value:'Black'}]),{code:'PARAMETERS_FIELD'});
 });
 
 test('colour is excluded from automatic work even for old claims and bound dictionaries', () => {

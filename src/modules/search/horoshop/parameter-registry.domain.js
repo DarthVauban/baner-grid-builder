@@ -98,13 +98,25 @@ export function buildRegistry(observed, settings, revision) {
   const fields = new Map(settings.fields.map((v) => [JSON.stringify([v.template, v.key]), v]));
   const dictionaries = new Map(settings.dictionaries.map((v) => [v.name, v]));
   const options = new Map();
+  const keys = new Map();
+  const hints = new Map();
+  const byTemplate = new Map();
+  for (const field of settings.fields) {
+    if (!byTemplate.has(field.template)) byTemplate.set(field.template, []);
+    byTemplate.get(field.template).push(field.key);
+  }
+  for (const [category, template] of templates) keys.set(category, new Set(byTemplate.get(template)));
   function group(category, key) {
     if (key === 'color') return 'color';
     const template = templates.get(category);
     return JSON.stringify([template ? 'template' : 'category', template || category, key]);
   }
   for (const entry of observed) {
+    if (!keys.has(entry.categoryId)) keys.set(entry.categoryId, new Set());
+    keys.get(entry.categoryId).add(entry.key);
     const id = group(entry.categoryId, entry.key);
+    if (entry.multi) hints.set(id, 'multi');
+    else if (entry.list && !hints.has(id)) hints.set(id, 'select');
     if (!options.has(id)) options.set(id, new Set());
     for (const value of entry.values) options.get(id).add(value);
   }
@@ -112,7 +124,8 @@ export function buildRegistry(observed, settings, revision) {
     const template = templates.get(category);
     const field = template && fields.get(JSON.stringify([template, key]));
     const dictionary = field?.dictionary ? dictionaries.get(field.dictionary) : null;
-    return { template, field, dictionary, values: options.get(group(category, key)) };
+    const id = group(category, key);
+    return { template, field, dictionary, values: options.get(id), hint: hints.get(id) };
   }
-  return { observed, settings, revision, templates, dictionaries, lookup };
+  return { observed, settings, revision, templates, dictionaries, lookup, keys };
 }
