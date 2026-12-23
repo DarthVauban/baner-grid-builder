@@ -12,11 +12,11 @@ interface Props {
 
 function MultiChoice({ field, value, disabled, onChange, label }: Props & { label: string }) {
   const [search, setSearch] = useState('');
-  const chosen = new Set(value.split(';').filter(Boolean));
+  const chosen = new Set(value.split(';').map(part => part.trim()).filter(Boolean));
   const available = [...new Set([...chosen, ...field.options])].filter((v) =>
     v.toLocaleLowerCase('uk-UA').includes(search.toLocaleLowerCase('uk-UA')));
   return <details className="mp-multi">
-    <summary aria-label={label}>{[...chosen].join(', ') || 'Оберіть значення'}</summary>
+    <summary aria-label={label}>{[...chosen].join('; ') || 'Оберіть значення'}</summary>
     <input type="search" aria-label={'Пошук · ' + label} placeholder="Пошук" value={search}
       onChange={(event) => setSearch(event.target.value)} />
     <div>{available.map((option) => <label className="gs-item" key={option}>
@@ -24,7 +24,7 @@ function MultiChoice({ field, value, disabled, onChange, label }: Props & { labe
         onChange={(event) => {
           if (event.target.checked) chosen.add(option);
           else chosen.delete(option);
-          onChange([...chosen].sort().join(';'));
+          onChange([...chosen].sort().join('; '));
         }} />{option}
     </label>)}</div>
   </details>;

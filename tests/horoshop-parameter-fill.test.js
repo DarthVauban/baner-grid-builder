@@ -49,7 +49,7 @@ test('only empty variant fields are claimed and supported values extend the dict
   row.fields.push({...field,key:'color',value:'Blue'}, {...field,key:'common',scope:'common'});
   assert.deepEqual(describeClaim(row,registry).map(f=>f.key),[key]);
   const first=reportFor(row,registry,[answer],[key]);
-  assert.equal(first.skippedExisting,1);
+  assert.equal(first.skippedExisting,0);
   assert.deepEqual(first.fields[0].created,['175 Гц']);
   const next=reportFor(row,registry,[{...answer,values:['175  ГЦ']}],[key]);
   assert.deepEqual(next.fields[0].created,[]);
@@ -59,12 +59,13 @@ test('only empty variant fields are claimed and supported values extend the dict
   assert.throws(()=>reportFor(row,registry,[answer,answer],[key]));
 });
 
-test('a built-in colour without a binding is limited to existing options', () => {
+test('colour is excluded from automatic work even for old claims and bound dictionaries', () => {
   const {registry,field,row,answer}=fixture();
-  row.fields=[{...field,key:'color',dictionary:'',type:'color',mapped:false,options:['White','Black']}];
-  const check=value=>reportFor(row,registry,[{...answer,key:'color',values:[value]}],['color']).fields[0];
-  assert.equal(check('white').value,'White');
-  assert.equal(check('Silver').issue,'protected');
+  row.fields=[{...field,key:'color',type:'color',options:['White','Black']},
+    {...field,key:'top.shade',label:'Колір'}];
+  assert.deepEqual(describeClaim(row,registry),[]);
+  assert.deepEqual(reportFor(row,registry,[{...answer,key:'color',values:['White']}],['color']),
+    {status:'unchanged',fields:[],skippedExisting:0});
 });
 
 test('unresolved claims stay in the report and never mutate protected dictionaries', () => {

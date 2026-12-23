@@ -22,7 +22,7 @@ type Props = { selection: ParameterSelectionResult; Values: ComponentType<{ oper
 function Evidence({ field }: { field: FillItem['fields'][number] }) {
   return <div className="mp-evidence">
     <b>{field.label}</b>
-    {field.value && <strong>{field.value.split(';').join(', ')}</strong>}
+    {field.value && <strong>{field.value}</strong>}
     {field.created.length > 0 && <small className="mp-ok">Додано до довідника · {field.created.join(', ')}</small>}
     {field.issue && <span className="mp-skip">{reasons[field.issue]}{field.proposed.length ? ' · ' + field.proposed.join(', ') : ''}</span>}
     {field.publication && <span>{reasons[field.publication]}</span>}

@@ -37,8 +37,15 @@ export const fillSchemas = {
 };
 export const fillError = (message, status=409) => new AppError(status,'PARAMETER_FILL',message);
 export const fieldId = (sku, name) => JSON.stringify([sku,name]);
-export const eligible = field => field.editable && !field.value && field.scope === 'variant' &&
-  (field.mapped || field.key === 'color');
+export const isColor = field => field.type === 'color' || field.kind === 'color' ||
+  /^(?:(?:top|characteristics)\.)?(?:colou?r|колір)$/iu.test(field.key) ||
+  /^колір$/iu.test(field.label?.trim() || '');
+export const eligible = field => !isColor(field) && field.editable && !field.value &&
+  field.scope === 'variant' && field.mapped;
+export function reportStatus(fields) {
+  const found = fields.filter(f=>f.value).length;
+  return !fields.length?'unchanged':!found?'missing':found===fields.length?'ready':'partial';
+}
 
 export function describeClaim(row, registry) {
   return row.fields.filter(eligible).map(f => {
@@ -58,16 +65,14 @@ function resolveAnswer(field, answer, registry, row) {
   if (!answer || answer.issue || !answer.values.length) return issue(answer?.issue || 'missing');
   if (!answer.sources.length || !answer.evidence || !answer.confidence || answer.confidence==='low') return issue('unconfirmed');
   const data = registry.lookup(row.categoryId,key);
-  // The built-in colour can reuse an observed option even before a dictionary is bound.
-  const systemColor = key === 'color' && type === 'color' && !field.mapped && !data.field;
-  if (!systemColor && (!data.field || data.template !== row.template || data.field.scope !== 'variant' ||
-      data.field.type !== type || (data.field.dictionary || '') !== dictionary)) return issue('unmapped');
+  if (!data.field || data.template !== row.template || data.field.scope !== 'variant' ||
+      data.field.type !== type || (data.field.dictionary || '') !== dictionary) return issue('unmapped');
   const rule = ruleFor(registry,row.template,key);
   const resolved = answer.values.map(value => canonical(value, field, data, rule));
   if (resolved.some(v => !v) || (type!=='multi' && resolved.length!==1) ||
       (type==='number' && !/^-?\d+([.,]\d+)?$/u.test(resolved[0]))) return issue('format');
   const distinct = [...new Set(resolved)];
-  const value = distinct.sort().join(';');
+  const value = distinct.sort().join('; ');
   if (value.length>4000 || new Set(distinct.map(equivalent)).size!==distinct.length) return issue('format');
   if (['color','select','multi'].includes(type)) {
     const options = data.dictionary?.options;
@@ -86,9 +91,8 @@ export function reportFor(row, registry, answers, allowed) {
   if (byKey.size!==answers.length || answers.some(a=>!allowed.includes(a.key))) {
     throw fillError('Отримано повтор або поле поза завданням.',422);
   }
-  const fields = row.fields.filter(f=>!f.value && f.scope!=='common').map(f=>
+  const fields = row.fields.filter(f=>!isColor(f) && !f.value && f.scope!=='common').map(f=>
     resolveAnswer(f,allowed.includes(f.key)?byKey.get(f.key):undefined,registry,row));
-  const found = fields.filter(f=>f.value).length;
-  return { status: !fields.length?'unchanged':!found?'missing':found===fields.length?'ready':'partial',
-    fields, skippedExisting:row.fields.filter(f=>f.value && f.scope!=='common').length };
+  return { status: reportStatus(fields),
+    fields, skippedExisting:row.fields.filter(f=>!isColor(f) && f.value && f.scope!=='common').length };
 }
