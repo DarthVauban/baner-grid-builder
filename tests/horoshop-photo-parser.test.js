@@ -331,9 +331,19 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     await assert.rejects(fill('submit', { ...ref, claimId: job.claimId, answers }));
     const report = await fill('submit', { ...ref, claimId: next.claimId, answers });
     assert.deepEqual(report.created[0].values, ['Планшет']);
+    const stored = await pool.query('SELECT report FROM search_horoshop_parameter_jobs WHERE id=$1',[report.jobId]);
+    const legacy = stored.rows[0].report;
+    const multi = legacy.fields.find(f => f.key === item.key);
+    assert.equal(multi.value, 'Камера; Планшет');
+    multi.value = 'Камера;Планшет';
+    legacy.fields.push({key:'color',label:'Колір',type:'color',accepted:true,value:'Black',created:[]});
+    await pool.query('UPDATE search_horoshop_parameter_jobs SET report=$2::jsonb WHERE id=$1',
+      [report.jobId, JSON.stringify(legacy)]);
+    assert.equal((await fill('status')).items[0].fields.find(f => f.key === item.key).value, 'Камера; Планшет');
     assert.equal((await fill('claim', ref)).status, 'empty');
     await fill('control', { fillId, action: 'finish' });
     const state = await fill('status');
+    assert.ok(!state.items[0].fields.some(f=>f.key==='color'));
     assert.equal(state.done, 1);
     assert.equal(state.accepted, 1);
     assert.equal(state.clockRunning, false);
@@ -346,7 +356,8 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     assert.equal(imports.length, 1);
     const accepted = await fill('review', { fillId, reviewRevision: rejected.reviewRevision, accepted: true });
     const draft = await fill('preview', { fillId, reviewRevision: accepted.reviewRevision });
-    assert.equal(draft.changes[0].value, 'Камера;Планшет');
+    assert.equal(draft.changes.length,1);
+    assert.equal(draft.changes[0].value, 'Камера; Планшет');
     const sent = await call('parameters_publish', { operationId: draft.operationId, confirm: true });
     assert.equal(sent.status, 'verified');
     assert.equal((await fill('status')).published, 1);
@@ -609,7 +620,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.equal(projected.data.partialProductCount, 1);
     assert.equal((await call('horoshop_selections_delete', { selectionId: globalId, revision: 1 })).data.deleted, true);
     const appTool = list.body.result.tools.find((tool) => tool.name === 'mobile_trend_workspace');
-    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/workspace-v6');
+    assert.equal(appTool._meta.ui.resourceUri, 'ui://mobile-trend-workspace/workspace-v7');
     assert.deepEqual(appTool._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
     const resources = await rpc('resources/list', {}).expect(200);
     assert.equal(resources.body.result.resources[0].uri, appTool._meta.ui.resourceUri);

@@ -14,7 +14,7 @@ import { selectionUserTools } from './selections.service.js';
 import { photoFeedSelectionInput } from './photo-feed-selection.js';
 
 const router = Router();
-const workspaceAppUri = 'ui://mobile-trend-workspace/workspace-v6';
+const workspaceAppUri = 'ui://mobile-trend-workspace/workspace-v7';
 const selectionId = z.string().uuid();
 const searchId = z.string().uuid();
 const worker = z.number().int().min(1).max(10);

@@ -3,7 +3,7 @@ import { pool } from '../../../db/pool.js';
 import { parameterSelection, transaction } from './selections.service.js';
 import { horoshopParameters } from './parameters.service.js';
 import { readRegistry, saveRegistry } from './parameter-registry.service.js';
-import { describeClaim, fieldId, fillError, reportFor } from './parameter-fill.domain.js';
+import { describeClaim, fieldId, fillError, isColor, reportFor, reportStatus } from './parameter-fill.domain.js';
 
 const leaseMs = 10 * 60_000;
 const json = JSON.stringify;
@@ -214,8 +214,10 @@ async function jobsFor(db,fill) {
   });
   return jobs.map(job=>{
     const busy=active(job);
-    const fields=(job.report?.fields || []).map(f=>({...f,publication:outcomes.get(fieldId(job.target.sku,f.key))}));
-    return {...job.target,jobId:job.id,status:job.report?.status || (busy?'working':'pending'),fields,
+    const fields=(job.report?.fields || []).filter(f=>!isColor(f)).map(f=>({...f,
+      ...(f.type==='multi' && f.value ? {value:f.value.split(';').map(v=>v.trim()).join('; ')} : {}),
+      publication:outcomes.get(fieldId(job.target.sku,f.key))}));
+    return {...job.target,jobId:job.id,status:job.report ? reportStatus(fields) : (busy?'working':'pending'),fields,
       activity:busy?job.activity || 'searching':undefined,
       worker:busy?job.worker:job.report?.worker,claimId:busy?job.claim_id:undefined,leaseUntil:busy?job.lease_until:undefined,
       skippedExisting:job.report?.skippedExisting || 0,lastIssue:job.last_issue};

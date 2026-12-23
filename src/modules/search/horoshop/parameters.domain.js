@@ -28,7 +28,7 @@ function formatValue(value, multi) {
   if (!multi) return scalar(value);
   const parts = (Array.isArray(value) ? value : [value]).map((part) => scalar(part));
   if (parts.includes(null)) return null;
-  return [...new Set(parts.flatMap((part) => part.split(';')).map((s) => s.trim()).filter(Boolean))].sort().join(';');
+  return [...new Set(parts.flatMap((part) => part.split(';')).map((s) => s.trim()).filter(Boolean))].sort().join('; ');
 }
 
 // Keep API keys distinct even when two fields have the same visible Ukrainian name.
@@ -75,7 +75,7 @@ function validateValue(field, raw) {
     (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(raw)) || new Set(values).size !== values.length) {
     throw new AppError(422, 'PARAMETERS_VALUE', 'Перевірте тип або допустимі значення поля «' + field.label + '».');
   }
-  return field.type === 'multi' ? values.sort().join(';') : raw;
+  return field.type === 'multi' ? values.sort().join('; ') : raw;
 }
 
 export function indexOffers(products, wanted) {
@@ -109,14 +109,15 @@ export function validateChanges(rows, changes) {
     const field = row.fields.find((entry) => entry.key === change.key);
     if (!field?.editable) throw new AppError(422, 'PARAMETERS_FIELD', 'Цей параметр недоступний для зміни у ' + row.sku + '.');
     const value = validateValue(field, change.value);
-    if (seen.has(id + ':' + field.key) || change.before === value) {
+    const before = field.type === 'multi' ? formatValue(change.before, true) : change.before;
+    if (seen.has(id + ':' + field.key) || before === value) {
       throw new AppError(422, 'PARAMETERS_NO_CHANGE', 'Приберіть повтори та незмінені значення.');
     }
     seen.add(id + ':' + field.key);
-    if (change.before !== field.value) {
+    if (before !== field.value) {
       throw new AppError(409, 'PARAMETERS_STALE', 'Для ' + row.sku + ' значення «' + field.label + '» вже змінилося. Оновіть з Хорошопа.');
     }
-    return { ...change, value, label: field.label, kind: field.kind, type: field.type, title: row.title,
+    return { ...change, before, value, label: field.label, kind: field.kind, type: field.type, title: row.title,
       productSku: row.productSku, registryRevision: row.registryRevision, categoryId: row.categoryId };
   });
 }
@@ -126,7 +127,7 @@ export function parameterPayload(changes) {
   for (const { sku, key, type, value } of changes) {
     const record = records.get(sku) ?? { article: sku };
     if (key === 'color') record.color = value;
-    else if (key.startsWith('top.') && validParameterKey(key)) record[key.slice(4)] = type === 'multi' ? value.split(';') : value;
+    else if (key.startsWith('top.') && validParameterKey(key)) record[key.slice(4)] = type === 'multi' ? value.split(';').map(part => part.trim()) : value;
     else {
       record.characteristics ??= {};
       record.characteristics[key.slice(16)] = value;

@@ -63,6 +63,14 @@ test('mapped single and multi values validate against lists and serialize to the
   const volume = { ...target, key: 'top.volumeAlias', before: '32 ГБ', value: '128 ГБ' };
   assert.throws(() => validateChanges(rows, [{ ...volume, value: '64 ГБ' }]), { code: 'PARAMETERS_VALUE' });
   assert.throws(() => validateChanges(rows, [{ ...volume, key: 'characteristics.vaga' }]), { code: 'PARAMETERS_FIELD' });
+  assert.equal(fields.find(f => f.key === 'top.devices').value, 'Камера; Телефон');
+  const empty = fields.map(f => ({ ...f, value: '' }));
+  const multi = validateChanges([{ ...rows[0], fields: empty }], [
+    { ...target, key: 'top.devices', before: '', value: 'Телефон;Камера' },
+    { ...target, key: 'characteristics.features', before: '', value: 'А;   Б' }
+  ]);
+  assert.deepEqual(parameterPayload(multi), [{ article: 'SKU-A', devices: ['Камера','Телефон'],
+    characteristics: { features: 'А; Б' } }]);
   const changes = validateChanges(rows, [volume, { ...target, key: 'top.devices', before: 'Камера;Телефон', value: 'Камера' },
     { ...target, key: 'characteristics.features', before: 'А;Б', value: 'Б' }]);
   assert.deepEqual(parameterPayload(changes), [{ article: 'SKU-A', volumeAlias: '128 ГБ',

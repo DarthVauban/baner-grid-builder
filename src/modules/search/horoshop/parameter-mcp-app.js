@@ -139,7 +139,7 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
       created && !field.publication ? 'pf-new' : 'ready';
     title.append(make('span',status,'badge '+tone));
     detail.append(title);
-    if (field.value) detail.append(make('strong',field.value.split(';').join(', ')));
+    if (field.value) detail.append(make('strong',field.value));
     else if (field.proposed?.length) detail.append(make('span','Не прийнято · ' + field.proposed.join(', '),'muted'));
     if (created) detail.append(make('small','Додано в довідник · ' + field.created.join(', '),'muted'));
     if (field.evidence) detail.append(make('p',field.evidence,'pf-proof'));

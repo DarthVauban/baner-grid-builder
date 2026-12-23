@@ -7,6 +7,7 @@ import { HoroshopProductFieldsOperationsRepository } from './product-fields-oper
 import { readRegistry } from './parameter-registry.service.js';
 import { customAlias } from './parameter-keys.js';
 import { parameterSelection } from './selections.service.js';
+import { isColor } from './parameter-fill.domain.js';
 import { describeParameters, indexOffers, parameterPayload, parameterTarget, validateChanges } from './parameters.domain.js';
 
 const pageSize = 25;
@@ -138,6 +139,7 @@ export class HoroshopParametersService {
     const targets = selectTargets(selection, changes, revision);
     const rows = await describe(selection, targets, await this.session(connection));
     const verified = validateChanges(rows, changes);
+    if (fill && verified.some(isColor)) throw stale();
     const result = await pool.query(`INSERT INTO search_horoshop_parameter_operations
       (connection_id, generation, actor_id, selection_id, selection_revision, selection_name, changes, fill_id, review_revision)
       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9) RETURNING *`,
@@ -167,6 +169,7 @@ export class HoroshopParametersService {
       const session = await this.session(connection);
       const current = await describe(selection, items, session);
       const checked = validateChanges(current, row.changes);
+      if (row.review_revision != null && (row.changes.some(isColor) || checked.some(isColor))) throw stale();
       if (checked.some((change, i) => change.kind !== row.changes[i].kind ||
         change.registryRevision !== row.changes[i].registryRevision || change.categoryId !== row.changes[i].categoryId)) throw stale();
       const refreshed = await parameterSelection(userId, row.selection_id);
