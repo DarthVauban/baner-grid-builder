@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { sellerLinkApi } from '../lib/api-seller-photos';
 import type { Frame } from './drafts';
 
-export function Photo({ frame, token, alt }: { frame: Frame; token: string; alt: string }) {
+export function Photo({ frame, token, alt, eager = false }: { frame: Frame; token: string; alt: string; eager?: boolean }) {
   const ref = useRef<HTMLImageElement>(null);
   const [src, setSrc] = useState('');
   const [failed, setFailed] = useState(false);
@@ -29,13 +29,14 @@ export function Photo({ frame, token, alt }: { frame: Frame; token: string; alt:
         void load();
       }
     }, { rootMargin: '200px' });
-    if (ref.current) observer.observe(ref.current);
+    if (eager) void load();
+    else if (ref.current) observer.observe(ref.current);
     return () => {
       observer.disconnect();
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [frame, token]);
+  }, [frame, token, eager]);
 
   return <img ref={ref} src={src || undefined} alt={failed ? 'Фото недоступне' : alt} className={src || failed ? '' : 'sf-wait'} />;
 }

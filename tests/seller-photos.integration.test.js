@@ -59,7 +59,8 @@ test('independent lists require a grant, valid items and an unguessable public l
   await admin.post(endpoint).send({ items: [{ name: '  ' }] }).expect(422);
   await admin.post(endpoint).send({ items: [] }).expect(422);
   const { body: { data } } = await admin.post(endpoint).send(input).expect(201);
-  assert.match(data.sharePath, /^\/seller-photos#[\w-]{43}$/u);
+  assert.equal(data.sharePath.split('#')[0], '/seller-photos?id=' + data.id);
+  assert.match(data.sharePath.split('#')[1], /^[\w-]{43}$/u);
   await member.get(endpoint + '/' + data.id).expect(404);
   await member.put(endpoint + '/' + data.id + '/sharing').send({ active: false }).expect(404);
   await visitor.get(shared).expect(404);
@@ -87,6 +88,13 @@ test('independent lists require a grant, valid items and an unguessable public l
   await visitor.get(shared + filePath).set(tokenHeader, other.sharePath.split('#')[1]).expect(404);
   await visitor.get('/media/catalog/.seller-photos/' + data.id + '/AirPods%20Max/' + first.id + '.webp').expect(404);
   await member.get(endpoint + filePath).expect(404);
+  await member.get(endpoint + filePath + '?format=png').expect(404);
+  await visitor.get(shared + filePath + '?format=png').set(tokenHeader, token).expect(422);
+  await admin.get(endpoint + filePath + '?format=invalid').expect(422);
+  const png = await admin.get(endpoint + filePath + '?format=png').expect('Content-Type', /image\/png/).expect(200);
+  assert.equal((await sharp(png.body).metadata()).format, 'png');
+  assert.deepEqual(await sharp(png.body).raw().toBuffer(), await sharp(result.body).raw().toBuffer());
+  assert.equal((await readdir(path.join(dir, 'AirPods Max'))).length, 2);
   const summary = (await admin.get(endpoint).expect(200)).body.data[0];
   assert.deepEqual([summary.itemCount, summary.covered, summary.photoCount], [5, 5, 6]);
   assert.equal((await admin.get(endpoint + '/' + data.id).expect(200)).body.data.items[0].photos.length, 2);
@@ -98,4 +106,19 @@ test('independent lists require a grant, valid items and an unguessable public l
   const renewed = (await admin.put(sharing).send({ active: true }).expect(200)).body.data;
   assert.notEqual(renewed.sharePath, data.sharePath);
   await visitor.get(shared).set(tokenHeader, token).expect(404);
+
+  const newToken = renewed.sharePath.split('#')[1];
+  await visitor.delete(endpoint + '/' + data.id).expect(401);
+  await member.delete(endpoint + '/' + data.id).expect(404);
+  await visitor.get(shared).set(tokenHeader, newToken).expect(200);
+  await admin.delete(endpoint + '/' + data.id).expect(204);
+  await admin.delete(endpoint + '/' + data.id).expect(404);
+  await visitor.get(renewed.sharePath.split('#')[0]).expect(404).expect(/404/);
+  await visitor.get(shared).set(tokenHeader, newToken).expect(404);
+  await upload(newToken, list.items[0].id).expect(404);
+  await admin.get(endpoint + filePath).expect(404);
+  await admin.get(endpoint + filePath + '?format=png').expect(404);
+  await assert.rejects(readdir(dir), { code: 'ENOENT' });
+  assert.equal((await admin.get(endpoint).expect(200)).body.data.length, 0);
+  await member.get(endpoint + '/' + other.id).expect(200);
 });

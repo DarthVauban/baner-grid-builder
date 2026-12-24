@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pool, query } from '../../db/pool.js';
 import { AppError } from '../../lib/app-error.js';
@@ -91,6 +91,23 @@ export async function ownedSelection(owner, id) {
   return selectionDetail(row, true);
 }
 
+export async function removeSelection(owner, id) {
+  // DELETE waits for the same selection lock held by savePhoto. Both child tables cascade.
+  const { rows: [removed] } = await query(
+    'DELETE FROM seller_photo_selections WHERE id=$1 AND owner_id=$2 RETURNING id', [id, owner]
+  );
+  if (!removed) throw missing();
+  // The committed deletion revokes all access even if the disk is unavailable.
+  await rm(path.join(root, removed.id), { recursive: true, force: true, maxRetries: 3 }).catch(error => {
+    console.error('Seller photo folder cleanup failed', removed.id, error.code);
+  });
+}
+
+export async function selectionIsActive(id) {
+  const { rows } = await query('SELECT id FROM seller_photo_selections WHERE id=$1 AND share_token IS NOT NULL', [id]);
+  return rows.length > 0;
+}
+
 export async function setSharing(owner, id, active) {
   const { rows: [row] } = await query(
     'UPDATE seller_photo_selections SET share_token=$1 WHERE id=$2 AND owner_id=$3 RETURNING *',
@@ -120,7 +137,7 @@ export async function selectionDetail(selection, owner = false) {
   }
   return {
     ...summary(selection), items: [...items.values()],
-    ...(owner && { sharePath: selection.share_token ? '/seller-photos#' + selection.share_token : null })
+    ...(owner && { sharePath: selection.share_token ? '/seller-photos?id=' + selection.id + '#' + selection.share_token : null })
   };
 }
 

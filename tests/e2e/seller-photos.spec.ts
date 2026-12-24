@@ -37,9 +37,13 @@ adminTest('seller can capture, switch layouts, recover drafts and send each fram
       };
     });
     let requests = 0;
-    await seller.route('**/api/public/seller-photos/items/**', route => {
+    let release!: () => void;
+    const holdSecond = new Promise<void>(resolve => { release = resolve; });
+    await seller.route('**/api/public/seller-photos/items/**', async route => {
       requests++;
-      return requests === 2 ? route.abort() : route.continue();
+      if (requests !== 2) return route.continue();
+      await holdSecond;
+      return route.abort();
     });
     await seller.goto(link);
     const button = (name: string) => seller.getByRole('button', { name, exact: true });
@@ -72,8 +76,34 @@ adminTest('seller can capture, switch layouts, recover drafts and send each fram
     await button('Наступне фото').click();
     await expect(seller.getByText('2 із 2')).toBeVisible();
     await button('Закрити повноекранний перегляд').click();
+    const slides = seller.locator('.sf-preview .swiper-wrapper');
+    await slides.evaluate(node => node.addEventListener('transitionrun', () => {
+      node.setAttribute('data-slide-animated', 'true');
+    }));
+    await button('Кадр 1').click();
+    await expect(slides).toHaveAttribute('data-slide-animated', 'true');
+    await expect(button('Кадр 1')).toHaveAttribute('aria-pressed', 'true');
+    await expect(slides).toHaveCSS('transition-duration', '0s');
+    const bounds = (await slides.boundingBox())!;
+    const touch = await phone.newCDPSession(seller);
+    const y = bounds.y + bounds.height / 2;
+    for (const position of [0.9, 0.7, 0.5, 0.3, 0.1]) {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: position === 0.9 ? 'touchStart' : 'touchMove', touchPoints: [{ x: bounds.x + bounds.width * position, y }]
+      });
+    }
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(button('Кадр 2')).toHaveAttribute('aria-pressed', 'true');
     await button('До списку товарів').click();
     await upload.click();
+    const sending = seller.locator('.sf-upload[aria-busy=true]');
+    try {
+      await expect(sending).toContainText(/2 із 2.*%/);
+      await expect.poll(() => sending.locator('.sf-upload-fill').evaluate(fill => fill.getBoundingClientRect().width)).toBeGreaterThan(20);
+      await expect(sending).toBeDisabled();
+    } finally {
+      release();
+    }
     await expect(seller.getByRole('alert')).toContainText('Залишилося завантажити: 1');
     await upload.click();
     await expect(seller.getByRole('status')).toContainText('Завантажено фото: 1');
@@ -83,6 +113,16 @@ adminTest('seller can capture, switch layouts, recover drafts and send each fram
     await expect(seller.locator('.sf-thumb img')).toHaveJSProperty('naturalWidth', 320);
     await page.getByRole('button', { name: 'Оновити', exact: true }).click();
     await expect(page.getByRole('link', { name: 'WebP' })).toHaveCount(2);
+    await page.getByRole('button', { name: 'AirPods Max · фото 2' }).click();
+    const viewer = page.getByRole('dialog', { name: 'Перегляд фото' });
+    await expect(viewer).toContainText('2 / 2');
+    await page.keyboard.press('ArrowLeft');
+    await expect(viewer).toContainText('1 / 2');
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+    const download = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'PNG' }).first().click();
+    expect((await download).suggestedFilename()).toBe('AirPods Max-1.png');
     await page.getByRole('button', { name: 'Вимкнути посилання' }).click();
     await page.getByRole('button', { name: 'Вимкнути', exact: true }).click();
     await expect(page.getByText('Створити нове посилання')).toBeVisible();
@@ -90,6 +130,46 @@ adminTest('seller can capture, switch layouts, recover drafts and send each fram
     await expect(seller.getByRole('alert')).toContainText('посилання вже не діє');
   } finally {
     await phone.close();
+  }
+});
+
+adminTest('bulk paste appends names and articles, deleting invalidates new and legacy links', async ({ page, browser }) => {
+  await page.goto('/tools/seller-photos');
+  await page.getByLabel('Торгова точка').fill('Тест таблиці');
+  await page.getByLabel('Назва товару 1').fill('Перша позиція');
+  const paste = page.getByRole('button', { name: 'Вставити таблицю' });
+  const text = page.getByRole('textbox', { name: /Масова вставка/ });
+  await paste.click();
+  await text.fill('Кабель USB-C\n\nСкло');
+  await expect(page.getByRole('table')).toContainText('Кабель USB-C');
+  await page.getByRole('button', { name: 'Додати до вибірки · 2' }).click();
+  await expect(page.getByLabel('Назва товару 1')).toHaveValue('Перша позиція');
+  await expect(page.getByLabel('Назва товару 3')).toHaveValue('Скло');
+  await expect(page.getByLabel('Артикул 3')).toHaveValue('');
+  await paste.click();
+  await text.fill('Чохол\t0042\nНавушники\tAX-32');
+  await page.getByRole('button', { name: 'Додати до вибірки · 2' }).click();
+  await expect(page.getByLabel('Артикул 4')).toHaveValue('0042');
+  await page.getByRole('button', { name: 'Зберегти й отримати посилання' }).click();
+  const link = await page.getByLabel('Посилання для продавця').inputValue();
+  const seller = await browser.newPage({ storageState: { cookies: [], origins: [] } });
+  try {
+    const remove = page.getByRole('button', { name: 'Видалити вибірку' });
+    await remove.click();
+    await page.getByRole('button', { name: 'Скасувати' }).click();
+    expect((await seller.goto(link))?.status()).toBe(200);
+    await expect(seller.locator('.sf-items article')).toHaveCount(5);
+    await remove.click();
+    await page.getByRole('button', { name: 'Видалити', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Нова вибірка' })).toBeVisible();
+    await expect(page.getByText('Тест таблиці')).toHaveCount(0);
+    expect((await seller.reload())?.status()).toBe(404);
+    await expect(seller.getByRole('alert')).toContainText('404');
+    await seller.goto(link.replace(/\?id=[^#]+/, ''));
+    await expect(seller.getByRole('alert')).toContainText('404');
+    expect((await seller.reload())?.status()).toBe(404);
+  } finally {
+    await seller.close();
   }
 });
 
