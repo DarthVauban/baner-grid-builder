@@ -1,4 +1,4 @@
-import { useState, type ClipboardEvent } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../components/Icon';
 import { CatalogImageLightbox } from '../components/CatalogImageLightbox';
@@ -6,11 +6,10 @@ import { useConfirmDialog } from '../dialogs/ConfirmDialogContext';
 import { api } from '../lib/api';
 import { useToast } from '../toast/ToastContext';
 import type { OwnedSellerSelection, SellerProduct, SellerSelectionSummary } from '../types/seller-photos';
-import { lengthError, maxProducts, parseTable } from './table';
+import { emptyRow, hasProduct, lengthError, maxProducts, pasteProducts } from './table';
 import './workspace.css';
 
 const libraryKey = ['seller-photos'];
-const emptyRow = () => ({ name: '', sku: '' });
 const date = (value: string) => new Date(value).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
 
 function CreateSelection({ saved, changed }: {
@@ -19,31 +18,56 @@ function CreateSelection({ saved, changed }: {
 }) {
   const [store, setStore] = useState('');
   const [rows, setRows] = useState<SellerProduct[]>([emptyRow()]);
-  const [bulk, setBulk] = useState<string | null>(null);
-  const filled = rows.filter(row => row.name.trim() || row.sku.trim());
-  const preview = parseTable(bulk || '', maxProducts - filled.length);
+  const [bulk, setBulk] = useState<SellerProduct[] | null>(null);
+  const filled = rows.filter(hasProduct);
+  const additions = bulk?.filter(hasProduct) ?? [];
+  const remaining = maxProducts - filled.length;
   const [error, setError] = useState('');
   const create = useMutation({ mutationFn: api.sellerPhotos.create, onSuccess: saved });
 
-  function paste(event: ClipboardEvent<HTMLInputElement>, index: number, field: keyof SellerProduct) {
-    const text = event.clipboardData.getData('text/plain');
-    if (!/[\r\n\t]/.test(text)) return;
-    event.preventDefault();
-    const parsed = parseTable(text, maxProducts - index, field);
-    if (parsed.error) return setError(parsed.error);
-    const next = [...rows];
-    parsed.products.forEach((product, i) => {
-      next[index + i] = text.includes('\t') ? product
-        : { ...(next[index + i] ?? emptyRow()), [field]: product[field] };
-    });
+  function updateProducts(next: SellerProduct[]) {
     setError('');
-    changed();
-    setRows(next);
+    if (!bulk) return setRows(next);
+    if (next.length < remaining && hasProduct(next[next.length - 1])) next.push(emptyRow());
+    setBulk(next);
+  }
+
+  function moveInColumn(event: KeyboardEvent<HTMLInputElement>, index: number, field: keyof SellerProduct) {
+    if (event.nativeEvent.isComposing || !['Enter', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const up = event.key === 'ArrowUp' || (event.key === 'Enter' && event.shiftKey);
+    const row = event.currentTarget.closest('tbody')?.rows[index + (up ? -1 : 1)];
+    row?.querySelector<HTMLInputElement>(`[data-field="${field}"]`)?.focus();
+  }
+
+  function cell(index: number, field: keyof SellerProduct) {
+    const active = bulk ?? rows;
+    const isSku = field === 'sku';
+    return <input data-field={field} aria-label={`${isSku ? 'Артикул' : 'Назва товару'} ${index + 1}`}
+      value={active[index][field]} maxLength={isSku ? 100 : 200}
+      placeholder={bulk ? undefined : isSku ? 'MX432' : 'AirPods Max'}
+      autoFocus={!!bulk && !index && isSku} autoComplete="off"
+      onFocus={bulk ? event => event.target.select() : undefined}
+      onKeyDown={bulk ? event => moveInColumn(event, index, field) : undefined}
+      onChange={event => {
+        const next = [...active];
+        next[index] = { ...next[index], [field]: event.target.value };
+        updateProducts(next);
+      }}
+      onPaste={event => {
+        const text = event.clipboardData.getData('text/plain');
+        if (!text || (!bulk && !/[\r\n\t]/.test(text))) return;
+        event.preventDefault();
+        const result = pasteProducts(active, text, index, field, bulk ? remaining : maxProducts);
+        if (result.error) return setError(result.error);
+        updateProducts(result.rows);
+        changed();
+      }} />;
   }
 
   return <form className="sp-panel" onChange={changed} onSubmit={event => {
     event.preventDefault();
-    if (create.isPending || bulk?.trim()) return;
+    if (create.isPending || bulk) return;
     const items = filled.map(({ name, sku }) => ({ name: name.trim(), sku: sku.trim() }));
     if (!items.length) return setError('Вкажіть назву або артикул хоча б одного товару.');
     if (items.some(item => item.name.length > 200 || item.sku.length > 100)) {
@@ -59,58 +83,55 @@ function CreateSelection({ saved, changed }: {
     <div>
       <div className="sp-actions">
         <h3>Товари · {filled.length} із {maxProducts}</h3>
-        {bulk === null && <button type="button" className="button button--secondary button--small"
-          onClick={() => { setBulk(''); setError(''); }}><Icon name="copy" size={17} />Вставити таблицю</button>}
+        {!bulk && <button type="button" className="button button--secondary button--small" disabled={!remaining}
+          onClick={() => { setBulk(Array.from({ length: Math.min(6, remaining) }, emptyRow)); setError(''); }}>
+          <Icon name="copy" size={17} />Вставити таблицю</button>}
       </div>
       <p>Достатньо назви або артикулу. Порожні рядки пропускаються.</p>
     </div>
-    {bulk !== null && <div className="sp-share sp-bulk">
-      <label>Масова вставка
-        <span>Скопіюйте без заголовків одну колонку з назвами або дві — назву й артикул. Кожен товар з нового рядка.</span>
-        <textarea autoFocus rows={5} value={bulk} onChange={event => setBulk(event.target.value)}
-          placeholder={'AirPods Max\tMX432\nЧохол MagSafe'} />
-      </label>
-      {preview.error && <p role="alert">{preview.error}</p>}
-      {preview.products.length > 0 && <div className="sp-table-preview">
-        <table aria-label="Попередній перегляд товарів">
-          <thead><tr><th>Назва товару</th><th>Артикул</th></tr></thead>
-          <tbody>{preview.products.map((item, i) => <tr key={i}>
-            <td>{item.name || '—'}</td><td>{item.sku || '—'}</td>
+    {bulk ? <div className="sp-share sp-bulk">
+      <div>
+        <h3>Масова вставка</h3>
+        <p>Заповнюйте комірки вручну або вставте стовпець з Excel чи Google Таблиць. Щоб вставити обидва стовпці, почніть з артикулу.</p>
+      </div>
+      <div className="sp-table-editor">
+        <table aria-label="Масова вставка">
+          <thead><tr><th scope="col">Артикул</th><th scope="col">Назва товару</th></tr></thead>
+          <tbody>{bulk.map((_, i) => <tr key={i}>
+            <td>{cell(i, 'sku')}</td><td>{cell(i, 'name')}</td>
           </tr>)}</tbody>
         </table>
-      </div>}
+      </div>
+      {error && <p role="alert">{error}</p>}
       <div className="sp-actions">
-        <button type="button" className="button button--primary" disabled={!preview.products.length} onClick={() => {
-          setRows([...filled, ...preview.products]);
+        <button type="button" className="button button--primary" disabled={!additions.length} onClick={() => {
+          setRows([...filled, ...additions]);
           setBulk(null);
           setError('');
           changed();
-        }}>Додати до вибірки · {preview.products.length}</button>
-        <button type="button" className="button button--secondary" onClick={() => setBulk(null)}>Скасувати</button>
+        }}>Додати до вибірки · {additions.length}</button>
+        <button type="button" className="button button--secondary" onClick={() => { setBulk(null); setError(''); }}>Скасувати</button>
       </div>
-    </div>}
-    <div className="sp-rows">
-      <div className="sp-row"><b>Назва товару</b><b>Артикул</b></div>
-      {rows.map((row, index) => <div key={index} className="sp-row">
-        {(['name', 'sku'] as const).map(field => <input key={field}
-          aria-label={`${field === 'name' ? 'Назва товару' : 'Артикул'} ${index + 1}`}
-          placeholder={field === 'name' ? 'AirPods Max' : 'MX432'} value={row[field]}
-          maxLength={field === 'name' ? 200 : 100} onPaste={e => paste(e, index, field)}
-          onChange={e => setRows(rows.map((item, i) => index === i ? { ...item, [field]: e.target.value } : item))} />)}
-        <button className="icon-button" type="button" aria-label={`Прибрати рядок ${index + 1}`}
-          onClick={() => setRows(rows.length === 1 ? [emptyRow()] : rows.filter((_, i) => index !== i))}>
-          <Icon name="delete" size={18} />
+    </div> : <>
+      <div className="sp-rows">
+        <div className="sp-row"><b>Артикул</b><b>Назва товару</b></div>
+        {rows.map((_, index) => <div key={index} className="sp-row">
+          {cell(index, 'sku')}{cell(index, 'name')}
+          <button className="icon-button" type="button" aria-label={`Прибрати рядок ${index + 1}`}
+            onClick={() => setRows(rows.length === 1 ? [emptyRow()] : rows.filter((_, i) => index !== i))}>
+            <Icon name="delete" size={18} />
+          </button>
+        </div>)}
+      </div>
+      <div className="sp-actions">
+        <button type="button" className="button button--secondary" disabled={rows.length >= maxProducts}
+          onClick={() => setRows([...rows, emptyRow()])}><Icon name="add" />Додати товар</button>
+        <button className="button button--primary" disabled={create.isPending}>
+          <Icon name="link" />{create.isPending ? 'Збереження…' : 'Зберегти й отримати посилання'}
         </button>
-      </div>)}
-    </div>
-    <div className="sp-actions">
-      <button type="button" className="button button--secondary" disabled={rows.length >= maxProducts}
-        onClick={() => setRows([...rows, emptyRow()])}><Icon name="add" />Додати товар</button>
-      <button className="button button--primary" disabled={create.isPending || !!bulk?.trim()}>
-        <Icon name="link" />{create.isPending ? 'Збереження…' : 'Зберегти й отримати посилання'}
-      </button>
-    </div>
-    {(error || create.error) && <p role="alert">{error || create.error?.message}</p>}
+      </div>
+      {(error || create.error) && <p role="alert">{error || create.error?.message}</p>}
+    </>}
   </form>;
 }
 
