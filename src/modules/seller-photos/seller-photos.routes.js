@@ -1,5 +1,7 @@
 import { Router, raw } from 'express';
+import { readFile } from 'node:fs/promises';
 import { rateLimit } from 'express-rate-limit';
+import sharp from 'sharp';
 import { z } from 'zod';
 import { requireAuth } from '../../middleware/auth.js';
 import { AppError } from '../../lib/app-error.js';
@@ -7,7 +9,8 @@ import { asyncHandler } from '../../lib/async-handler.js';
 import { parseInput } from '../../lib/validation.js';
 import { requireToolAccess } from '../access/access.service.js';
 import {
-  createSelection, listSelections, ownedSelection, photoPath, savePhoto, selectionDetail, setSharing, sharedSelection
+  createSelection, listSelections, ownedSelection, photoPath, removeSelection, savePhoto,
+  selectionDetail, selectionIsActive, setSharing, sharedSelection
 } from './seller-photos.service.js';
 
 const id = z.string().uuid();
@@ -25,14 +28,36 @@ function privateResponse(_req, res, next) {
 
 function fileRoute(isOwner) {
   return asyncHandler(async (req, res, next) => {
+    const format = parseInput(isOwner ? z.enum(['webp', 'png']).optional() : z.literal('webp').optional(), req.query.format);
     const file = await photoPath(parseInput(id, req.params.id),
       isOwner ? { owner: req.user.id } : { token: res.locals.selection.share_token });
+    if (format === 'png') {
+      const bytes = await readFile(file).catch(error => {
+        if (error.code === 'ENOENT') throw new AppError(404, 'PHOTO_NOT_FOUND', 'Фотографію не знайдено.');
+        throw error;
+      });
+      return res.type('png').send(await sharp(bytes).png().toBuffer());
+    }
     res.sendFile(file, { dotfiles: 'allow', cacheControl: false }, error => {
       if (error) next(error.status === 404
         ? new AppError(404, 'PHOTO_NOT_FOUND', 'Фотографію не знайдено.') : error);
     });
   });
 }
+
+export const sellerPhotoPage = asyncHandler(async (req, res, next) => {
+  // The URL fragment stays in the browser. Older links only carry that fragment.
+  if (req.query.id === undefined && req.query.missing === undefined) return next();
+  const selectionId = id.safeParse(req.query.id);
+  if (selectionId.success && await selectionIsActive(selectionId.data)) return next();
+  res.status(404).type('html').send(`<!doctype html><html lang="uk"><head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>404 · Вибірку не знайдено</title>
+    <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;text-align:center;background:#f5f7fb;color:#172033;font:16px system-ui}
+    main{padding:24px}strong{color:#6d5dfc;font-size:48px}h1{font-size:24px}p{color:#475467}</style>
+    </head><body><main role="alert"><strong>404</strong><h1>Вибірку не знайдено або посилання вже не діє.</h1>
+    <p>Зверніться до автора вибірки за новим посиланням.</p></main></body></html>`);
+});
 
 router.use(privateResponse, requireAuth, requireToolAccess('seller_photos'));
 router.get('/', asyncHandler(async (req, res) => {
@@ -44,6 +69,10 @@ router.post('/', asyncHandler(async (req, res) => {
 router.get('/photos/:id', fileRoute(true));
 router.get('/:id', asyncHandler(async (req, res) => {
   res.json({ data: await ownedSelection(req.user.id, parseInput(id, req.params.id)) });
+}));
+router.delete('/:id', asyncHandler(async (req, res) => {
+  await removeSelection(req.user.id, parseInput(id, req.params.id));
+  res.status(204).end();
 }));
 router.put('/:id/sharing', asyncHandler(async (req, res) => {
   const { active } = parseInput(z.object({ active: z.boolean() }).strict(), req.body);

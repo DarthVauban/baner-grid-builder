@@ -14,10 +14,12 @@ import PhotoLibraryRounded from '@mui/icons-material/PhotoLibraryRounded';
 import StorefrontRounded from '@mui/icons-material/StorefrontRounded';
 import ViewListRounded from '@mui/icons-material/ViewListRounded';
 import ZoomOutMapRounded from '@mui/icons-material/ZoomOutMapRounded';
+import { ApiError } from '../lib/api-client';
 import { sellerLinkApi } from '../lib/api-seller-photos';
 import type { SellerSelection } from '../types/seller-photos';
 import { Camera } from './Camera';
 import { Photo } from './Photo';
+import { PhotoSlider } from './PhotoSlider';
 import { putDraft, removeDraft, restoreItems, type Draft, type Product } from './drafts';
 
 const setting = 'mt.seller-photos.layout';
@@ -55,8 +57,8 @@ export function SellerApp({ token }: { token: string }) {
   const [screen, setScreen] = useState<'products' | 'detail' | 'camera' | 'gallery'>('products');
   const [index, setIndex] = useState(0);
   const [current, setCurrent] = useState(0);
-  const [sending, setSending] = useState('');
-  const swipe = useRef<number | null>(null);
+  const [sending, setSending] = useState<{ index: number; count: number; percent: number } | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
   const scroll = useRef(0);
   const cameraReturn = useRef<'products' | 'detail'>('products');
   const product = items[index];
@@ -78,7 +80,12 @@ export function SellerApp({ token }: { token: string }) {
         setItems(products);
         setSelection(result);
       } catch (e) {
-        if (!controller.signal.aborted) setFailed(message(e));
+        if (controller.signal.aborted) return;
+        if (e instanceof ApiError && e.status === 404 && token) {
+          window.location.replace('/seller-photos?missing=1');
+          return;
+        }
+        setFailed(message(e));
       }
     }
     void load();
@@ -89,6 +96,11 @@ export function SellerApp({ token }: { token: string }) {
     if (screen === 'products') window.scrollTo(0, scroll.current);
     else window.scrollTo(0, 0);
   }, [screen]);
+
+  useEffect(() => {
+    if (screen !== 'detail') return;
+    strip.current?.children[current]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current, screen, index]);
 
   useEffect(() => {
     if (!volatile || !pending.length) return;
@@ -147,10 +159,18 @@ export function SellerApp({ token }: { token: string }) {
     setNotice('');
     setError('');
     let completed = 0;
+    let sentBytes = 0;
+    const totalBytes = pending.reduce((sum, draft) => sum + draft.file.size, 0);
     try {
       for (const draft of pending) {
-        setSending(`Завантаження · ${completed + 1} із ${pending.length}`);
-        const photo = await sellerLinkApi.upload(token, draft.itemId, draft.uploadId, draft.file);
+        const progress = (loaded: number) => setSending({
+          index: completed + 1, count: pending.length,
+          // Only confirmation from the server completes the last frame.
+          percent: Math.min(99, Math.floor((sentBytes + loaded) / totalBytes * 100))
+        });
+        progress(0);
+        const photo = await sellerLinkApi.upload(token, draft.itemId, draft.uploadId, draft.file, progress);
+        sentBytes += draft.file.size;
         setItems(previous => previous.map(item => item.id === draft.itemId ? {
           ...item, photos: item.photos.map(existing => existing.uploadId === draft.uploadId ? photo : existing)
         } : item));
@@ -161,21 +181,13 @@ export function SellerApp({ token }: { token: string }) {
     } catch (err) {
       setError(`${message(err)} Залишилося завантажити: ${pending.length - completed}.`);
     } finally {
-      setSending('');
+      setSending(null);
     }
   }
 
   const counter = product.photos.length;
-  const view = frame && <Photo key={frame.uploadId} frame={frame} token={token} alt={`${product.name || product.sku} · фото ${current + 1}`} />;
-  const swipeProps = {
-    onTouchStart: (event: React.TouchEvent) => { swipe.current = event.touches.length === 1 ? event.touches[0].clientX : null; },
-    onTouchEnd: (event: React.TouchEvent) => {
-      if (swipe.current === null) return;
-      const moved = event.changedTouches[0].clientX - swipe.current;
-      if (Math.abs(moved) > 50) advance(moved > 0 ? -1 : 1);
-      swipe.current = null;
-    }
-  };
+  const slider = frame && <PhotoSlider key={product.id + ':' + counter} product={product} token={token}
+    current={current} select={setCurrent} expand={screen === 'detail' ? () => setScreen('gallery') : undefined} />;
 
   if (screen === 'camera') return <Camera product={product} token={token} add={add}
     done={() => { setCurrent(Math.max(0, counter - 1)); setScreen(cameraReturn.current); }}
@@ -187,7 +199,7 @@ export function SellerApp({ token }: { token: string }) {
       <div><strong>{product.name || product.sku}</strong><small>{current + 1} із {counter}</small></div>
       {'file' in frame ? <button aria-label="Видалити кадр" onClick={discard}><DeleteOutlineRounded /></button> : <span />}
     </div>
-    <div className="sf-full" {...swipeProps}>{view}</div>
+    <div className="sf-full">{slider}</div>
     {counter > 1 && <nav><button aria-label="Попереднє фото" onClick={() => advance(-1)}><ChevronLeftRounded /></button>
       <button aria-label="Наступне фото" onClick={() => advance(1)}><ChevronRightRounded /></button></nav>}
   </div>;
@@ -205,12 +217,14 @@ export function SellerApp({ token }: { token: string }) {
           <button disabled={index + 1 === items.length} aria-label="Наступний товар" onClick={() => open(index + 1, 'detail')}><ChevronRightRounded /></button>
         </div>
       </div>
-      <button className="sf-preview" {...swipeProps} aria-label={frame ? 'На весь екран' : 'Додати перше фото'}
-        onClick={() => frame ? setScreen('gallery') : open(index, 'camera')}>
-        {frame ? <>{view}<span className="sf-expand"><ZoomOutMapRounded /></span>
-          <span className="sf-badge">{current + 1} / {counter}</span></> : <AddPhotoAlternateOutlined />}
-      </button>
-      <div className="sf-strip">
+      {frame ? <div className="sf-preview">
+        {slider}
+        <span className="sf-expand"><ZoomOutMapRounded /></span>
+        <span className="sf-badge">{current + 1} / {counter}</span>
+      </div> : <button className="sf-preview" aria-label="Додати перше фото" onClick={() => open(index, 'camera')}>
+        <AddPhotoAlternateOutlined />
+      </button>}
+      <div className="sf-strip" ref={strip}>
         {product.photos.map((photo, i) => <button key={photo.uploadId} aria-pressed={i === current} onClick={() => setCurrent(i)}>
           <Photo frame={photo} token={token} alt={`Кадр ${i + 1}`} />
         </button>)}
@@ -264,8 +278,11 @@ export function SellerApp({ token }: { token: string }) {
       {notice && <p role="status">{notice}</p>}
       {volatile && !!pending.length && <p role="alert">{warning}</p>}
       {error && <p role="alert">{error}</p>}
-      <button className="button button--primary" disabled={!!sending || !pending.length} onClick={upload}>
-        <CloudUploadRounded />{sending || 'Завантажити фото'}{!sending && pending.length > 0 && <b>{pending.length}</b>}
+      <button className="button button--primary sf-upload" aria-busy={!!sending} disabled={!!sending || !pending.length} onClick={upload}>
+        <span className="sf-upload-fill" aria-hidden="true"
+          style={{ transform: `scaleX(${sending ? sending.percent / 100 : notice ? 1 : 0})` }} />
+        <CloudUploadRounded />{sending ? `Завантаження · ${sending.index} із ${sending.count}` : 'Завантажити фото'}
+        {sending ? <b>{sending.percent}%</b> : pending.length > 0 && <b>{pending.length}</b>}
       </button>
     </footer>
   </main>;

@@ -57,7 +57,7 @@ import siteThemeRoutes from './modules/site-themes/site-theme.routes.js';
 import publicSiteThemeRoutes from './modules/site-themes/site-theme.public.routes.js';
 import productSelectionRoutes from './modules/product-selections/product-selection.routes.js';
 import utmQrRoutes, { publicUtmQrApiRoutes, publicUtmQrRoutes } from './modules/utm-qr/utm-qr.routes.js';
-import sellerPhotoRoutes, { publicSellerPhotoRoutes } from './modules/seller-photos/seller-photos.routes.js';
+import sellerPhotoRoutes, { publicSellerPhotoRoutes, sellerPhotoPage } from './modules/seller-photos/seller-photos.routes.js';
 import publicProductSelectionRoutes from './modules/product-selections/product-selection.public.routes.js';
 import { campaignRoutes, publicCampaignRoutes } from './modules/product-selections/campaign.routes.js';
 import horoshopCatalogMenuRoutes from './modules/horoshop-catalog-menu/catalog-menu.routes.js';
@@ -480,7 +480,7 @@ app.get('/support-chat/widget', asyncHandler(async (req, res) => {
   return sendBuiltHtml(res, supportChatIndex, 'Support chat widget');
 }));
 
-app.get('/seller-photos', (_req, res) => {
+app.get('/seller-photos', (_req, res, next) => {
   res.set({
     'Cache-Control': 'no-store',
     'Referrer-Policy': 'no-referrer',
@@ -488,8 +488,8 @@ app.get('/seller-photos', (_req, res) => {
     'Permissions-Policy': 'camera=(self), microphone=()',
     'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   });
-  return sendBuiltHtml(res, path.join(webDistDir, 'seller-photos.html'), 'Seller photos');
-});
+  next();
+}, sellerPhotoPage, (_req, res) => sendBuiltHtml(res, path.join(webDistDir, 'seller-photos.html'), 'Seller photos'));
 
 app.get('/mcp-connect/:id', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');

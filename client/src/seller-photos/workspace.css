@@ -24,7 +24,17 @@
 .sp-received { display: grid; gap: 5px; padding-top: 16px; border-top: 1px solid var(--line); }
 .sp-files { justify-content: flex-start; margin-top: 8px; }
 .sp-files figure { display: grid; gap: 5px; margin: 0; }
-.sp-files img { display: block; width: 120px; height: 120px; object-fit: contain; border-radius: 12px; background: var(--surface-soft); }
+.sp-files .sp-open-photo { padding: 0; border: 1px solid var(--line); background: var(--surface-soft); cursor: zoom-in; border-radius: 12px; overflow: hidden; }
+.sp-files img { display: block; width: 148px; height: 148px; object-fit: contain; }
+.sp-files figcaption { display: flex; gap: 4px; }
+.sp-files figcaption .button { flex: 1; font-size: 12px; padding: 6px; gap: 4px; }
+.sp-bulk label span { font-weight: 500; }
+.sp-bulk textarea { font: inherit; font-size: 14px; font-weight: 500; line-height: 1.55; resize: vertical; padding: 12px; border: 1px solid #d9dee8; border-radius: 11px; min-width: 0; tab-size: 12; }
+.sp-table-preview { max-height: 218px; overflow: auto; border-radius: 10px; border: 1px solid var(--line); }
+.sp-table-preview table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 13px; text-align: left; background: white; }
+.sp-table-preview th, .sp-table-preview td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.sp-table-preview th { position: sticky; top: 0; background: var(--brand-soft); }
+.sp-table-preview th:first-child { width: 64%; }
 @media(max-width: 1100px) {
   .sp-columns { grid-template-columns: minmax(0, 1fr); }
   .sp-saved { max-height: 200px; grid-template-columns: repeat(auto-fill,minmax(200px,1fr)); }
