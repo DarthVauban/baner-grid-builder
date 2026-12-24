@@ -1,6 +1,7 @@
 import { storeMapRegistrationApi } from './api-store-map-registration';
 import { loadPublicStoreMap } from './api-store-map-public';
 import { utmQrApi } from './api-utm-qr';
+import { sellerPhotosApi } from './api-seller-photos';
 import type {
   LoginInput,
   LoginResponse,
@@ -205,6 +206,7 @@ export { ApiError } from './api-client';
 
 export const api = {
   utmQr: utmQrApi,
+  sellerPhotos: sellerPhotosApi,
   thematicCampaigns: {
     list: (signal?: AbortSignal) => request<CampaignSummary[]>('/api/thematic-campaigns', { signal }),
     get: (id: string) => request<CampaignDetail>(`/api/thematic-campaigns/${encodeURIComponent(id)}`),
