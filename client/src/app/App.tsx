@@ -31,6 +31,7 @@ const HoroshopStickersPage = lazy(() => import('../pages/HoroshopStickersPage').
 const HoroshopPopularityPage = lazy(() => import('../pages/HoroshopPopularityPage').then((module) => ({ default: module.HoroshopPopularityPage })));
 const HoroshopWidgetsPage = lazy(() => import('../pages/HoroshopWidgetsPage').then((module) => ({ default: module.HoroshopWidgetsPage })));
 const InformationPagesPage = lazy(() => import('../pages/InformationPagesPage'));
+const SellerPhotosPage = lazy(() => import('../seller-photos/SellerPhotosPage'));
 const UtmGeneratorPage = lazy(() => import('../pages/UtmGeneratorPage').then((module) => ({ default: module.UtmGeneratorPage })));
 const SiteThemesPage = lazy(() => import('../pages/SiteThemesPage').then((module) => ({ default: module.SiteThemesPage })));
 
@@ -244,6 +245,9 @@ export function App() {
           <Route path="analytics" element={<Suspense fallback={<LoadingScreen />}><AnalyticsPage /></Suspense>} />
           <Route path="analytics/:tool" element={<Suspense fallback={<LoadingScreen />}><AnalyticsPage /></Suspense>} />
           <Route path="tools" element={<ToolsPage />} />
+          <Route element={<ToolAccessRoute tool="seller_photos" />}>
+            <Route path="tools/seller-photos" element={<Suspense fallback={<LoadingScreen />}><SellerPhotosPage /></Suspense>} />
+          </Route>
           <Route element={<ToolAccessRoute tool="utm_generator" />}>
             <Route path="tools/utm-generator" element={<Suspense fallback={<LoadingScreen />}><UtmGeneratorPage /></Suspense>} />
           </Route>

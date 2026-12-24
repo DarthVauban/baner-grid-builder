@@ -19,6 +19,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         workspace: 'client/index.html',
+        sellerPhotos: 'client/seller-photos.html',
         storefront: 'client/storefront.html',
         tradeIn: 'client/trade-in.html',
         tradeInCalculator: 'client/trade-in-calculator.html',

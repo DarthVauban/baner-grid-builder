@@ -57,6 +57,7 @@ import siteThemeRoutes from './modules/site-themes/site-theme.routes.js';
 import publicSiteThemeRoutes from './modules/site-themes/site-theme.public.routes.js';
 import productSelectionRoutes from './modules/product-selections/product-selection.routes.js';
 import utmQrRoutes, { publicUtmQrApiRoutes, publicUtmQrRoutes } from './modules/utm-qr/utm-qr.routes.js';
+import sellerPhotoRoutes, { publicSellerPhotoRoutes } from './modules/seller-photos/seller-photos.routes.js';
 import publicProductSelectionRoutes from './modules/product-selections/product-selection.public.routes.js';
 import { campaignRoutes, publicCampaignRoutes } from './modules/product-selections/campaign.routes.js';
 import horoshopCatalogMenuRoutes from './modules/horoshop-catalog-menu/catalog-menu.routes.js';
@@ -273,6 +274,8 @@ app.use('/api/promo-codes', promoCodeRoutes);
 app.use('/api/site-themes', siteThemeRoutes);
 app.use('/api/product-selections', productSelectionRoutes);
 app.use('/api/utm-qr', utmQrRoutes);
+app.use('/api/seller-photos', sellerPhotoRoutes);
+app.use('/api/public/seller-photos', publicSellerPhotoRoutes);
 app.use('/api/thematic-campaigns', campaignRoutes);
 app.use('/api/horoshop-catalog-menu', horoshopCatalogMenuRoutes);
 app.use('/api/horoshop-cart-theme', horoshopCartThemeRoutes);
@@ -476,6 +479,17 @@ app.get('/support-chat/widget', asyncHandler(async (req, res) => {
   );
   return sendBuiltHtml(res, supportChatIndex, 'Support chat widget');
 }));
+
+app.get('/seller-photos', (_req, res) => {
+  res.set({
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Permissions-Policy': 'camera=(self), microphone=()',
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  });
+  return sendBuiltHtml(res, path.join(webDistDir, 'seller-photos.html'), 'Seller photos');
+});
 
 app.get('/mcp-connect/:id', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');

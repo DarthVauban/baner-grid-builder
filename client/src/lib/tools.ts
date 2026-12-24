@@ -176,6 +176,14 @@ export const tools: ToolDefinition[] = [
     category: 'workspace'
   },
   {
+    id: 'seller_photos',
+    name: 'Фото від продавців',
+    description: 'Створюйте списки товарів для торгових точок і отримуйте фото за посиланням.',
+    path: '/tools/seller-photos',
+    icon: 'image',
+    category: 'workspace'
+  },
+  {
     id: 'utm_generator',
     name: 'Генератор UTM-міток',
     description: 'Посилання з UTM-мітками та QR-код для завантаження у PNG.',
