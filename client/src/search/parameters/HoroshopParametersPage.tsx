@@ -14,13 +14,21 @@ import { SelectionPicker } from '../selections/SelectionPicker';
 import '../../styles/horoshop-parameters.css';
 
 const parameters = api.horoshopParameters;
-const statuses = { preview: 'Попередній перегляд', running: 'Передається', verified: 'Підтверджено',
+const statuses = { preview: 'Попередній перегляд', running: 'Передається', verified: 'Підтверджено', sent: 'Передано',
   unverified: 'Не вдалося перевірити', partial: 'Частково підтверджено', failed: 'Не збігається' };
 const fieldKinds = { color: 'Колір', variant: 'Параметр модифікації', different: 'Відрізняється у варіантів',
   characteristic: 'Характеристика шаблону' };
 
 function cellKey(row: ParameterRow | ParameterChange, key: string) {
   return (row.modificationId || row.productId) + ':' + key;
+}
+
+function deliveryNote(op: ParameterOperation) {
+  if (!op.delivery || op.checkedAt) return '';
+  return { sent: 'Передано. Перевіримо під час синхронізації.',
+    timeout: 'Час очікування відповіді вичерпано. Перевірте результат перед повторною передачею.',
+    rate_limited: 'Хорошоп повідомив про ліміт запитів. Дочекайтеся синхронізації.',
+    unknown: 'Результат передачі невідомий. Перевірте його перед повторною передачею.' }[op.delivery];
 }
 
 function Values({ operation }: { operation: ParameterOperation }) {
@@ -32,7 +40,7 @@ function Values({ operation }: { operation: ParameterOperation }) {
           {change.scope === 'common' ? <small>Увесь товар</small> :
             ['different', 'characteristic'].includes(change.kind) && <small>Звірте призначення поля в шаблоні</small>}</span>
         <span className="mp-pair"><del>{change.before || 'Не заповнено'}</del> → <strong>{change.value}</strong></span>
-        {result && <span className={result.status === 'verified' ? 'mp-ok' : 'gs-danger'}>
+        {operation.status === 'sent' ? <span>Очікує перевірки</span> : result && <span className={result.status === 'verified' ? 'mp-ok' : 'gs-danger'}>
           {statuses[result.status]}{result.status === 'failed' && <small>У магазині — {result.actual || 'порожньо'}</small>}</span>}
       </div>;
     })}
@@ -46,7 +54,7 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState('');
   const [text, setText] = useState('');
-  const [live, setLive] = useState(true);
+  const [live, setLive] = useState(false);
   const [history, setHistory] = useState(false);
   const [edits, setEdits] = useState<Record<string, ParameterChange>>({});
   const [result, setResult] = useState<ParameterOperation>();
@@ -79,26 +87,50 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
     },
     retry: false
   });
+  async function refreshLocal() {
+    setLive(false);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['horoshop-parameters', id], refetchType: 'none' }),
+      client.invalidateQueries({ queryKey: ['horoshop-parameter-history', id] }),
+      client.invalidateQueries({ queryKey: ['parameter-fill', id] }),
+      ...(!live && !history ? [page.refetch()] : [])
+    ]);
+  }
+  const verify = useMutation({
+    mutationFn: parameters.verify, retry: false,
+    onSuccess: async operation => {
+      if (operation.operationId === result?.operationId) setResult(operation);
+      await refreshLocal();
+    }
+  });
+  function checkButton(operation: ParameterOperation) {
+    if (!deliveryNote(operation)) return null;
+    return <div className="gs-actions">
+      <button type="button" className="button button--secondary" disabled={verify.isPending || publish.isPending}
+        onClick={() => verify.mutate(operation.operationId)}>
+        {verify.isPending && verify.variables === operation.operationId ? 'Звіряємо…' : 'Перевірити в Хорошопі'}
+      </button>
+      {verify.variables === operation.operationId && verify.error && <small role="alert">{verify.error.message}</small>}
+    </div>;
+  }
   const publish = useMutation({
     mutationFn: (operationId: string) => parameters.publish(operationId), retry: false,
     onSuccess: async (operation) => {
       setResult(operation);
       setEdits({});
-      setLive(true);
       preview.reset();
-      await Promise.all(['horoshop-parameters', 'horoshop-parameter-history', 'parameter-fill'].map(name =>
-        client.invalidateQueries({ queryKey: [name, id] })));
+      await refreshLocal();
       onBusy(false);
     },
     onError: () => {
       void client.invalidateQueries({ queryKey: ['horoshop-parameter-history', id] });
     }
   });
-  const pending = preview.isPending || publish.isPending;
+  const pending = preview.isPending || publish.isPending || verify.isPending;
   const reviewing = !preview.isIdle;
   const stale = (!!page.data && page.data.revision !== selection.revision) ||
     (!!draft.data && draft.data.revision !== selection.revision);
-  const invalid = changes.some((change) => !change.value.trim()) || changes.length > 100;
+  const invalid = changes.some((change) => !change.value.trim());
   function changeField(row: ParameterRow, field: ParameterField, value: string) {
     const key = cellKey(row, field.key);
     const updated = { ...edits };
@@ -126,7 +158,7 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
     publish.reset();
     if (unchanged || preview.isError || publish.isError) {
       void draft.refetch();
-      void page.refetch();
+      if (!live) void page.refetch();
     }
   }
   function searchRows(event: FormEvent) {
@@ -165,7 +197,8 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
       {operations.error && <p role="alert">{operations.error.message}</p>}
       {operations.data?.operations.length === 0 && <p>Ще немає передач.</p>}
       {operations.data?.operations.map((op) => <details key={op.operationId}>
-        <summary>{new Date(op.createdAt).toLocaleString('uk-UA')} · {statuses[op.status]} · {op.changes.length} змін</summary>
+        <summary>{new Date(op.createdAt).toLocaleString('uk-UA')} · {deliveryNote(op) || statuses[op.status]} · {op.changes.length} змін</summary>
+        {checkButton(op)}
         <Values operation={op} />
       </details>)}
     </section> : <>
@@ -185,10 +218,11 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
               onClick={() => preview.mutate()}>Передати в Хорошоп</button>
           </div>
         </div>
-        {invalid && <p role="alert">Заповніть непорожні значення. За одну передачу можна змінити вручну до 100 полів.</p>}
+        {invalid && <p role="alert">Заповніть непорожні значення.</p>}
         {draft.error && <p role="alert">{draft.error.message} <button className="gs-link" onClick={() => void draft.refetch()}>Оновити</button></p>}
         {result && <div role="status">
-          <strong>{statuses[result.status]} · {result.results.filter(r => r.status === 'verified').length} із {result.changes.length}</strong>
+          <strong>{deliveryNote(result) || statuses[result.status] + ' · ' + result.results.filter(r => r.status === 'verified').length + ' із ' + result.changes.length}</strong>
+          {checkButton(result)}
           {result.status !== 'verified' && <details><summary>Результати передачі</summary><Values operation={result} /></details>}
         </div>}
       </section>
@@ -209,7 +243,7 @@ function Editor({ selection, onBusy }: { selection: ParameterSelectionResult; on
               onClick={() => { void page.refetch(); void draft.refetch(); }}>Оновити</button>
           </div>
         </div>
-        <small>{live ? 'Поточні значення з API Хорошопа' : 'Дані останньої синхронізації. Перед передачею значення буде звірено з магазином.'}
+        <small>{live ? 'Поточні значення з API Хорошопа' : 'Локальні дані останньої синхронізації або ручної перевірки.'}
           {' · '}{page.data?.total || 0} позицій. Кожний артикул редагується окремо.</small>
         {stale && <p role="alert">Склад вибірки змінено. Скасуйте незбережені зміни й застосуйте вибірку повторно.</p>}
         {page.isFetching && <p role="status">Завантажуємо параметри…</p>}

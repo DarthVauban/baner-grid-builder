@@ -110,7 +110,9 @@ export interface ParameterOperation {
   selectionName: string;
   changes: (ParameterChange & Pick<ParameterField, 'label' | 'kind'> & { title: string; productSku: string; scope?: ParameterScope })[];
   results: { sku: string; key: string; actual: string | null; status: 'verified' | 'failed' | 'unverified' }[];
-  status: 'preview' | 'running' | 'verified' | 'partial' | 'failed' | 'unverified';
+  status: 'preview' | 'running' | 'sent' | 'verified' | 'partial' | 'failed' | 'unverified';
+  delivery: 'sent' | 'timeout' | 'rate_limited' | 'unknown' | null;
+  checkedAt: string | null;
   createdAt: string;
   finishedAt: string | null;
   expiresAt: string;

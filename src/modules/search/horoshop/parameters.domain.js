@@ -7,7 +7,7 @@ export const readParameters = z.object({
   selectionId: uuid,
   offset: z.number().int().min(0).max(5000).default(0),
   search: z.string().trim().max(160).default(''),
-  live: z.boolean().default(true)
+  live: z.boolean().default(false)
 }).strict();
 export const previewParameters = z.object({
   selectionId: uuid,
@@ -15,9 +15,10 @@ export const previewParameters = z.object({
   changes: z.array(z.object({
     productId: uuid, modificationId: uuid.nullable(), sku: z.string().trim().min(1).max(500),
     key: fieldKey, before: z.string(), value: z.string().trim().min(1).max(4000)
-  }).strict()).min(1).max(100)
+  }).strict()).min(1)
 }).strict();
 export const publishParameters = z.object({ operationId: uuid, confirm: z.literal(true) }).strict();
+export const verifyParameters = z.object({ operationId: uuid }).strict();
 export const parametersHistory = z.object({ selectionId: uuid }).strict();
 export const parameterTarget = (item) => item.productId + ':' + (item.modificationId || 'product');
 
@@ -31,7 +32,7 @@ function formatValue(value, multi) {
   return [...new Set(parts.flatMap((part) => part.split(';')).map((s) => s.trim()).filter(Boolean))].sort().join('; ');
 }
 
-function fieldValue(value, type) {
+export function fieldValue(value, type) {
   const formatted = formatValue(value, type === 'multi');
   if (type === 'boolean' && formatted === '1') return 'Так';
   if (type === 'boolean' && formatted === '0') return 'Ні';
@@ -120,7 +121,7 @@ export function validateChanges(rows, changes) {
     const value = validateValue(field, change.value);
     if (seen.has(id + ':' + field.key)) throw new AppError(422, 'PARAMETERS_NO_CHANGE', 'Приберіть повтори полів.');
     seen.add(id + ':' + field.key);
-    // The preview compares against the shop, even for a draft prepared when the field was empty.
+    // Always use the Workspace snapshot, never the caller's untrusted before value.
     return { ...change, before: field.value, value, label: field.label, kind: field.kind, scope: field.scope, type: field.type, title: row.title,
       productSku: row.productSku, registryRevision: row.registryRevision, categoryId: row.categoryId };
   });

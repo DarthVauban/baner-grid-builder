@@ -163,6 +163,15 @@ test('local Telegram Bot API is pinned, private, and reloads encrypted workspace
   assert.match(workflow, /docker exec "\$CONTAINER_ID" test -w \/app\/storage\/telegram-bot-api-config/);
 });
 
+test('MCP and parameter publications have time for authorization plus the full import', () => {
+  for (const proxy of [nginx, productionHostNginx]) {
+    const block = proxy.split('location ~ ^/(mcp|api/search/horoshop/parameters/(publish|verify))/?$ {')[1]?.split('}')[0];
+    assert.ok(block);
+    assert.match(block, /proxy_read_timeout\s+165s/);
+    assert.match(block, /proxy_set_header Host\s+\$host;/);
+  }
+});
+
 test('reverse proxy accepts Telegram backup restore archives', () => {
   assert.match(nginx, /client_max_body_size\s+520m/);
   assert.match(nginx, /location \/api\/admin\/backups\/\s*\{[\s\S]*client_body_timeout\s+900s/);

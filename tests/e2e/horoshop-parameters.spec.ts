@@ -68,9 +68,12 @@ for (const name of ['Desktop Chrome', 'iPhone 13']) {
       expect(await state()).toEqual([]);
       await send.click();
       await preview.getByRole('button', { name: 'Підтвердити й передати (2)' }).click();
-      await expect(page.locator('.mp-actions')).toContainText('Підтверджено · 2 із 2');
+      await expect(page.locator('.mp-actions')).toContainText('Передано. Перевіримо під час синхронізації.');
       await expect(preview).toHaveCount(0);
       expect(await state()).toEqual([[{ article: 'FEED-001-BLACK', characteristics: { size: 'XL', material: 'Алюміній' } }]]);
+      expect((await (await request.get('/__e2e/horoshop-feeds/state')).json()).exports).toBe(0);
+      await page.getByRole('button', { name: 'Перевірити в Хорошопі' }).click();
+      await expect(page.locator('.mp-actions')).toContainText('Підтверджено · 2 із 2');
       await expect(size).toHaveValue('XL');
       await page.getByRole('button', { name: 'Мої передачі' }).click();
       await expect(page.locator('.mp-page summary')).toContainText('Підтверджено');
@@ -95,6 +98,7 @@ for (const name of ['Desktop Chrome', 'iPhone 13']) {
       expect(await state()).toHaveLength(1);
       await preview.getByRole('button', { name: 'Підтвердити й передати (2)' }).click();
       await expect(send).toBeDisabled();
+      await page.getByRole('button', { name: 'Перевірити в Хорошопі' }).click();
       await expect(size).toHaveValue('XXL');
       await expect(page.locator('.mp-actions')).toContainText('Змін немає');
       expect((await state())[1]).toEqual([{ article: 'FEED-001-BLACK', characteristics: { size: 'XXL' } },

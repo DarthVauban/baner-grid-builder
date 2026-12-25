@@ -35,6 +35,7 @@ export const horoshopParameters = {
   preview: (selectionId: string, revision: number, changes: ParameterChange[]) =>
     post<ParameterPreview>('preview', { selectionId, revision, changes }),
   publish: (operationId: string) => post<ParameterOperation>('publish', { operationId, confirm: true }),
+  verify: (operationId: string) => post<ParameterOperation>('verify', { operationId }),
   history: (selectionId: string, signal?: AbortSignal) =>
     post<{ operations: ParameterOperation[] }>('history', { selectionId }, signal)
 };

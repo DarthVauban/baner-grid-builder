@@ -33,10 +33,10 @@ export function ParameterTransferDialog({ preview, sending, error, onClose, onCo
       <button type="button" className="gs-link" aria-label="Закрити" disabled={sending} onClick={onClose}>×</button>
     </header>
     <div className="mp-transfer-list">
-      {!preview && !error && <p role="status">Завантажуємо поточні значення з Хорошопа…</p>}
-      {preview?.status === 'unchanged' && <p role="status">Усі вибрані значення вже є в Хорошопі. Передавати нічого.</p>}
+      {!preview && !error && <p role="status">Порівнюємо з даними робочого простору…</p>}
+      {preview?.status === 'unchanged' && <p role="status">Усі значення збігаються з локальними даними. Передавати нічого.</p>}
       {changes.length > 0 && <>
-        <div className="mp-diff mp-diff-head"><span>Характеристика</span><span>У Хорошопі</span><span>Стане</span></div>
+        <div className="mp-diff mp-diff-head"><span>Характеристика</span><span>У робочому просторі</span><span>Передамо</span></div>
         {Array.from(products, ([sku, fields]) => <section key={sku}>
           <h3><span>{sku}</span> {fields[0].title}</h3>
           {fields.map(field => <div className="mp-diff" key={field.key}>
@@ -49,7 +49,7 @@ export function ParameterTransferDialog({ preview, sending, error, onClose, onCo
     </div>
     <footer>
       {error && <p role="alert">{error}</p>}
-      {!!preview?.remaining && <small>У наступних групах залишиться перевірити ще {preview.remaining} полів.</small>}
+      {!!changes.length && <small>Усі зміни підуть одним запитом. Локальні дані можуть відрізнятися від значень у магазині.</small>}
       {changes.some(c => c.scope === 'common' || c.kind === 'different' || c.kind === 'characteristic') &&
         <small>Спільні характеристики можуть змінитися для всіх модифікацій товару.</small>}
       <div className="gs-heading">

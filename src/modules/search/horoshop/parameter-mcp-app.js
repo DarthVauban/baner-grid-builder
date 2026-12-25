@@ -14,7 +14,7 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
     ready: 'Заповнено', partial: 'Частково', missing: 'Без пропозицій', unchanged: 'Без змін',
     pending: 'У черзі', working: 'У роботі', reading: 'Читання з магазину', searching: 'Пошук характеристик',
     verifying: 'Перевірка джерел', saving: 'Збереження результатів', verified: 'Підтверджено',
-    failed: 'Не збігається', unverified: 'Не підтверджено' };
+    sent: 'Передано, очікує перевірки', failed: 'Не збігається', unverified: 'Не підтверджено' };
   const reasons = { missing: 'Не знайдено', conflict: 'Суперечливі джерела', protected: 'Список захищено',
     format: 'Невідомий формат', unconfirmed: 'Недостатньо доказів', unmapped: 'Перевірте зіставлення' };
   const confidence = {high:'Висока', medium:'Середня', low:'Низька'};
@@ -169,9 +169,9 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
     const container = byId('fill-items');
     byId('fill-matched').textContent = '· ' + d.matched;
     byId('fill-range').textContent = (offset+1) + '–' + (offset + d.items.length) + ' із ' + d.matched;
-    byId('fill-preview').textContent = 'Перевірити зміни (' + Math.min(100,d.accepted) + ')';
+    byId('fill-preview').textContent = 'Перевірити зміни (' + d.accepted + ')';
     byId('fill-scope').textContent = d.status==='finished' ?
-      'Відбір і передача охоплюють увесь звіт незалежно від фільтра. До 100 полів за раз.' :
+      'Усі відібрані поля з усіх сторінок підуть одним запитом незалежно від фільтра.' :
       'Відбір для передачі стане доступним після завершення пошуку.';
     const next = JSON.stringify([d.status,d.reviewRevision,filter.value,offset,d.items]);
     if (next === fingerprint) return;
@@ -328,7 +328,7 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
       const result=operation.results?.[i];
       row.append(make('b',field.title),make('small',field.sku+' · '+field.label+(field.scope==='common'?' · Увесь товар':''),'muted'),
         make('span',(field.before || 'Не заповнено')+' → '+field.value));
-      if (result) row.append(make('b',labels[result.status] + (result.status==='failed' ?
+      if (result && (!operation.delivery || operation.checkedAt)) row.append(make('b',labels[result.status] + (result.status==='failed' ?
         ' · У магазині '+(result.actual || 'порожньо') : ''),result.status==='verified'?'pf-ok':'danger'));
       changes.append(row);
     }
@@ -349,22 +349,33 @@ export function mountParameterPanel({ window, document, byId, make, call, tool, 
       await send();
     }));
   }
+  function transferResult(result) {
+    if (result.delivery && !result.checkedAt) {
+      const message = { sent:'Передано. Результат звіримо під час синхронізації.',
+        timeout:'Час очікування вичерпано. Перед повторною передачею звірте значення.',
+        rate_limited:'Хорошоп повідомив про ліміт запитів. Дочекайтеся синхронізації.',
+        unknown:'Результат невідомий. Перед повторною передачею звірте значення.' };
+      display('Результат передачі',message[result.delivery],result,'Перевірити в Хорошопі',
+        ()=>act(()=>api('verify',{operationId:result.operationId}),transferResult));
+      return;
+    }
+    display('Результат перевірки','Підтверджено '+
+      result.results.filter(f=>f.status==='verified').length+' із '+result.changes.length,result);
+  }
   function preview(op) {
     if (op.status==='unchanged') {
-      display('Змін немає','Усі вибрані значення вже є в Хорошопі.',null);
+      display('Змін немає','Усі вибрані значення збігаються з локальними даними.',null);
       return;
     }
     const id=op.operationId;
-    display('Перевірте передачу',op.selectionName+' · Змін у цій групі '+op.changes.length+
-      ' · Залишиться '+op.remaining+' · Перегляд чинний до '+new Date(op.expiresAt).toLocaleTimeString('uk-UA'),
+    display('Перевірте передачу',op.selectionName+' · Змін '+op.changes.length+
+      ' · Один імпорт · Порівняно з локальними даними · Перегляд чинний до '+new Date(op.expiresAt).toLocaleTimeString('uk-UA'),
     op,'Підтвердити й передати в Хорошоп',()=>act(async()=>{
       if (Date.parse(op.expiresAt)<=Date.now()) throw new Error('Строк перегляду минув. Перевірте зміни знову.');
-      warning.textContent='Передаємо та перевіряємо значення в магазині…';
+      warning.textContent='Передаємо всі зміни одним запитом…';
       try { return await api('publish',{operationId:id,confirm:true}); }
       catch (error) { throw new Error(error.message+' Перевірте результат перед наступною передачею. Автоматичного повтору не буде.', {cause:error}); }
-    },result=>display('Результат передачі','Підтверджено '+
-      result.results.filter(f=>f.status==='verified').length+' із '+result.changes.length+
-      '. Наступна група потребує окремої перевірки.',result)));
+    },transferResult));
   }
   dialog.oncancel = e=>{ if (pending) e.preventDefault(); };
   byId('fill-close').onclick=()=>dialog.close();
