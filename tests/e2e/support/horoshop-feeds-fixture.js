@@ -30,6 +30,7 @@ export function createFeedFixtureApplication(app) {
       if (url.pathname.endsWith('/auth/')) return response({ token: 'fixture-token' });
       if (url.pathname.endsWith('/catalog/export/')) {
         assert.equal(body.includedParams, undefined);
+        exportCalls++;
         const products = remote.filter((offer) => body.expr.article.includes(offer.article)).map((offer) => ({
           article: offer.article, parent_article: offer.parent_article,
           color: offer.color ?? (offer.article.endsWith('BLACK') ? 'Чорний' : 'Білий'),
@@ -100,7 +101,9 @@ export function createFeedFixtureApplication(app) {
             if (index === 3) marketplaces = 'Google Feed for Merchant Center';
           }
           remote.push({ parent_article: sku, article, export_to_marketplace: marketplaces });
-          const source = { article, ...(req.body.withFeedStatuses
+          const source = { article, color: article.endsWith('BLACK') ? 'Чорний' : 'Білий',
+            characteristics: { size: { value: '', is_modification: true },
+              material: { title: 'Матеріал', value: '', is_modification: false } }, ...(req.body.withFeedStatuses
             ? { export_to_marketplace: index === 4 ? null : exportMarketplaces(marketplaces) } : {}) };
           await pool.query(`INSERT INTO search_horoshop_modifications
             (connection_id, generation, product_id, external_id, sku, titles, source_data, last_seen_sync_id)

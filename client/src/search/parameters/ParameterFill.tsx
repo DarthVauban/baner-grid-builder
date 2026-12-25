@@ -13,7 +13,7 @@ const filters: Record<FillFilter, string> = { all: 'Усі позиції', read
 const reasons: Record<string, string> = { missing: 'Не знайдено', conflict: 'Джерела суперечать одне одному',
   format: 'Не підтверджено формат', protected: 'Довідник захищено', unmapped: 'Перевірте зіставлення і тип поля',
   unconfirmed: 'Недостатньо підтверджень', verified: 'Підтверджено в Хорошопі', failed: 'Значення не збігається',
-  unverified: 'Передачу не перевірено', running: 'Передається' };
+  sent: 'Передано, очікує перевірки', unverified: 'Передачу не перевірено', running: 'Передається' };
 const states = { running: 'Пошук', paused: 'На паузі', finished: 'Завершено' };
 const confidence = { high: 'висока', medium: 'середня', low: 'низька' };
 type Props = { selection: ParameterSelectionResult; onEditor: () => void;

@@ -4,24 +4,29 @@ import { parameterFill } from './parameter-fill.service.js';
 import { readStandard } from './parameter-standards.js';
 import { registryQuery, mapFields, saveDictionary } from './parameter-registry.domain.js';
 import { horoshopParameters } from './parameters.service.js';
-import { readParameters, previewParameters, publishParameters, parametersHistory } from './parameters.domain.js';
+import { readParameters, previewParameters, publishParameters, verifyParameters, parametersHistory } from './parameters.domain.js';
 
 export function registerParameterTools(server, userId, runTool) {
   server.registerTool('horoshop_parameters_list', {
     title: 'Модифіковані параметри за артикулами',
-    description: 'Read exact selected SKUs. Use live=true and follow nextOffset. All returned characteristics except color are editable, including common and unmapped fields. A common characteristic can affect all variants. Use exact list labels and separate multi values with a semicolon and one space (A; B). Only update existing values on direct user request.',
+    description: 'Read selected SKUs from Workspace by default. Follow nextOffset. Use live=true only for requested store reads. All fields except color are editable, including common and unmapped fields. A common field can affect all variants. Use exact labels and separate multi values with a semicolon and one space (A; B). Only update existing values on direct user request.',
     inputSchema: readParameters, annotations: { readOnlyHint: true, openWorldHint: true }
   }, runTool((args) => horoshopParameters.list(userId, args)));
   server.registerTool('horoshop_parameters_preview', {
     title: 'Перевірити зміни параметрів',
-    description: 'Preview 1–100 edits for 30 minutes. Show live before and proposed after values and flag unconfirmed scope. Confirmed edits overwrite store values. Equal fields are skipped. If status is unchanged there is nothing to publish.',
-    inputSchema: previewParameters, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
+    description: 'Preview all edits together for 30 minutes using local Workspace values. No store read. Show before and proposed after values. Confirmed edits overwrite store values. Equal fields are skipped. If unchanged, do not publish.',
+    inputSchema: previewParameters, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
   }, runTool((args) => horoshopParameters.preview(userId, args)));
   server.registerTool('horoshop_parameters_publish', {
     title: 'Передати перевірені параметри в Хорошоп',
-    description: 'Writes to the live store. Only after explicit user approval of this exact preview. Pass operationId and confirm=true. Never retry a failed or unverified write automatically. Report each verification result.',
+    description: 'Only after explicit user approval of this exact preview, send all edits in one store import using operationId and confirm=true. Never retry automatically. Sent is not verified. Verification runs at the next catalog sync or manually on request via horoshop_parameters_verify.',
     inputSchema: publishParameters, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
   }, runTool((args) => horoshopParameters.publish(userId, args)));
+  server.registerTool('horoshop_parameters_verify', {
+    title: 'Звірити передані характеристики з Хорошопом',
+    description: 'Only on explicit request, read back a pending operation by operationId and save per-field results. Never writes to the store. Prefer local history after synchronization.',
+    inputSchema: verifyParameters, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
+  }, runTool(args => horoshopParameters.verify(userId, args)));
   server.registerTool('horoshop_parameters_history', {
     title: 'Історія передачі параметрів',
     description: 'Read the last ten publication outcomes for the current user and the selected global list.',
@@ -57,13 +62,13 @@ export function registerParameterTools(server, userId, runTool) {
     control: ['Керувати автозаповненням', 'Coordinator only. Pause cancels active leases. Resume after a requested pause only when authorized. Finish after all jobs have reports.'],
     retry: ['Повторити пошук для вибраних позицій', 'Only on explicit user request. Discards selected unpublished job reports and reopens those positions. Never retry missing fields automatically.'],
     review: ['Відібрати зміни', 'Adjust the finished draft after user review. Specify jobId and key for one field, jobId for a row, neither for all. Invalidates previews.'],
-    preview: ['Попередній перегляд автозаповнення', 'Show up to 100 accepted changes with live before and proposed after values. Publish overwrites existing values only after explicit approval. If status is unchanged there is nothing to publish.']
+    preview: ['Попередній перегляд автозаповнення', 'Show all accepted changes together using local before values, without a store read. One import only after explicit approval. If unchanged, do not publish.']
   };
   for (const [action, [title, description]] of Object.entries(actions)) {
     server.registerTool('horoshop_parameters_fill_' + action, {
       title, description, inputSchema: fillSchemas[action],
       annotations: { readOnlyHint: action === 'status', destructiveHint: ['retry','control','review'].includes(action),
-        openWorldHint: ['claim','submit','preview'].includes(action) }
+        openWorldHint: ['claim','submit'].includes(action) }
     }, runTool(args => parameterFill[action](userId, args)));
   }
 }

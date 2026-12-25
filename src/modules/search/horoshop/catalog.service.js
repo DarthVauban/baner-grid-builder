@@ -9,6 +9,7 @@ import {
   normalizeHoroshopStickers
 } from './catalog.normalizer.js';
 import { createParameterInventory } from './parameter-keys.js';
+import { checkSyncedParameters } from './parameter-verification.js';
 import { HoroshopCatalogRepository } from './catalog.repository.js';
 import { removeMediaImage } from '../../media/media.storage.js';
 
@@ -244,6 +245,7 @@ export class HoroshopCatalogService {
   }
 
   async runSync(connection, runId, mode, actorUserId, signal) {
+    const startedAt = new Date();
     const fingerprint = domainFingerprint(connection.storeDomain);
     try {
       await this.repository.recordAudit({
@@ -327,6 +329,10 @@ export class HoroshopCatalogService {
         products: [...productIds],
         modifications: [...modificationIds]
       }, inventory.fields());
+      // Verification must neither repeat the export nor turn a completed catalog sync into a failed one.
+      await checkSyncedParameters(connection, startedAt).catch(() => {
+        console.warn(JSON.stringify({ event: 'horoshop_parameter_check_deferred', runId }));
+      });
       await this.repository.recordAudit({
         connectionId: connection.id,
         actorUserId,

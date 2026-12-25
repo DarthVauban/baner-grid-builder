@@ -54,7 +54,8 @@ async function setup(t, initial=report, preferred=selectionId) {
           data.accepted=Number(args.accepted);
           send({});
         } else if(name==='fill_preview') send(preview);
-        else if(name==='publish') send({...preview,results:[{status:'verified'}]});
+        else if(name==='publish') send({...preview,status:'sent',delivery:'sent',results:[{status:'unverified'}]});
+        else if(name==='verify') send({...preview,status:'verified',results:[{status:'verified'}]});
         else if(name==='fill_retry') {
           data.status='running';data.done=0;data.pending=1;
           send({});
@@ -70,12 +71,12 @@ async function setup(t, initial=report, preferred=selectionId) {
   return {el,click,calls,log,data,tick,preview};
 }
 
-test('matching live values end review without a publish option',async t=>{
+test('matching local values end review without a publish option',async t=>{
   const {el,click,calls,preview}=await setup(t);
   Object.assign(preview,{status:'unchanged',operationId:null,changes:[]});
   await click('fill-preview');
   assert.equal(el('fill-confirm').hidden,true);
-  assert.match(el('fill-info').textContent,/вже є в Хорошопі/);
+  assert.match(el('fill-info').textContent,/локальними даними/);
   await click('fill-confirm');
   assert.equal(calls('publish').length,0);
 });
@@ -104,6 +105,11 @@ test('direct dashboard opens read-only, reviews one field, cancels preview, publ
   await click('fill-preview');
   await click('fill-confirm');
   assert.deepEqual({...calls('publish')[0]},{operationId:'op',confirm:true});
+  assert.match(el('fill-info').textContent,/Передано.*синхронізації/);
+  assert.equal(calls('verify').length,0);
+  await click('fill-confirm');
+  assert.equal(calls('publish').length,1);
+  assert.deepEqual({...calls('verify')[0]},{operationId:'op'});
   assert.match(el('fill-info').textContent,/Підтверджено 1 із 1/);
   assert.equal(el('fill-confirm').hidden,true);
 });

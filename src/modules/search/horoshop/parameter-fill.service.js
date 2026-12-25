@@ -209,7 +209,7 @@ async function release(userId,input) {
 // Keep publication outcomes separate from the immutable search evidence.
 async function jobsFor(db,fill) {
   const {rows:jobs}=await db.query('SELECT * FROM search_horoshop_parameter_jobs WHERE fill_id=$1 ORDER BY position',[fill.id]);
-  const {rows:operations}=await db.query(`SELECT fill_id,status,changes,results FROM search_horoshop_parameter_operations
+  const {rows:operations}=await db.query(`SELECT fill_id,status,changes,results,delivery,checked_at FROM search_horoshop_parameter_operations
     WHERE (fill_id=$1 AND status <> 'preview') OR
       (fill_id IS NULL AND actor_id=$2 AND selection_id=$3 AND selection_revision=$4 AND generation=$5
         AND status IN ('verified','partial') AND finished_at >= $6)
@@ -219,7 +219,7 @@ async function jobsFor(db,fill) {
   const manual=new Map();
   for(const op of operations) op.changes.forEach((change,i)=>{
     const id=fieldId(change.sku,change.key);
-    if(op.fill_id) outcomes.set(id,op.results?.[i]?.status || op.status);
+    if(op.fill_id) outcomes.set(id,op.delivery==='sent' && !op.checked_at ? 'sent' : op.results?.[i]?.status || op.status);
     else if(op.results?.[i]?.status==='verified') manual.set(id,op.results[i].actual);
   });
   return jobs.map(job=>{

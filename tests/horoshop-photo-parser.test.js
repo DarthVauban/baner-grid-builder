@@ -192,19 +192,22 @@ test('modification parameters overwrite confirmed fields on exact SKUs and skip 
     characteristics: { size: '', locked: { value: 'Common', is_modification: false }, material: 'Aluminium' } };
   const imports = [];
   let failRead = false;
+  let auths = 0, exports = 0;
   const client = {
-    authenticate: async () => 'token',
+    authenticate: async () => { auths++; return 'token'; },
     exportCatalog: async (_token, _offset, _limit, articles) => {
+      exports++;
       assert.deepEqual(articles, ['PHONE-1-BLACK']);
       if (failRead) throw new Error('timeout');
       return { products: [structuredClone(remote)], nextOffset: null };
     },
     importCatalog: async (_token, records, options) => {
       assert.equal(options.maxAttempts, 1);
+      assert.equal(options.timeoutMilliseconds, 120_000);
       imports.push(records);
       if (records[0].characteristics.material) remote.characteristics.material = records[0].characteristics.material;
       if (imports.length === 2) failRead = true;
-      throw new Error('uncertain response after partial write');
+      throw Object.assign(new Error('uncertain response after partial write'), { name: 'AbortError' });
     }
   };
   context.mock.method(horoshopParameters, 'clientFactory', () => client);
@@ -236,12 +239,18 @@ test('modification parameters overwrite confirmed fields on exact SKUs and skip 
   assert.deepEqual(same.changes, []);
   remote.characteristics.size = 'M';
   const op = (await preview([material, size]).expect(200)).body.data;
-  assert.equal(op.changes[1].before, 'M');
+  assert.equal(op.changes[1].before, '');
   await post('parameters/publish', { operationId: op.operationId }).expect(422);
   remote.characteristics.size = 'L';
   assert.equal(imports.length, 0);
-  const confirmed = (await publish(op.operationId).expect(200)).body.data;
-  assert.equal(confirmed.changes[1].before, 'L');
+  const pending = (await publish(op.operationId).expect(200)).body.data;
+  assert.equal(pending.delivery, 'timeout');
+  assert.equal(pending.status, 'unverified');
+  assert.equal(auths, 1);
+  assert.equal(exports, 1);
+  const verify = operationId => post('parameters/verify', { operationId });
+  const confirmed = (await verify(op.operationId).expect(200)).body.data;
+  assert.equal(confirmed.changes[1].before, '');
   assert.equal(confirmed.status, 'partial');
   assert.deepEqual(confirmed.results.map((item) => item.status), ['verified', 'failed']);
   assert.deepEqual(imports, [[{ article: 'PHONE-1-BLACK', characteristics: { material: 'Steel', size: 'XL' } }]]);
@@ -250,10 +259,101 @@ test('modification parameters overwrite confirmed fields on exact SKUs and skip 
   assert.equal(another.unchanged, 1);
   assert.deepEqual(another.changes.map(c=>c.key),[size.key]);
   assert.equal((await publish(another.operationId).expect(200)).body.data.status, 'unverified');
+  await verify(another.operationId).expect(502);
   assert.equal(imports.length, 2);
   assert.equal((await post('parameters/history', { selectionId: selection.id }).expect(200)).body.data.operations.length, 2);
   await request(app).delete('/api/search/horoshop/selections/' + selection.id).set('Cookie', cookie)
     .set('Origin', new URL(photoMcpIssuer).origin).send({ revision: 1 }).expect(200);
+});
+
+test('parameter authorization is shared only during the current token lifetime and connection generation', async context => {
+  const { HoroshopParametersService } = await import('../src/modules/search/horoshop/parameters.service.js');
+  let auths = 0;
+  const service = new HoroshopParametersService(() => ({
+    authenticate: async (_login, _password, options) => {
+      assert.equal(options.maxAttempts, 1);
+      return String(++auths);
+    }
+  }));
+  const { rows: [connection] } = await pool.query('SELECT * FROM search_horoshop_connections WHERE id=$1', [ids.connection]);
+  let now = Date.now();
+  context.mock.method(Date, 'now', () => now);
+  const sessions = await Promise.all(Array.from({ length: 10 }, () => service.session({ ...connection })));
+  assert.equal(auths, 1);
+  now += 589_000;
+  assert.equal((await service.session(connection)).token, '1');
+  now += 2_000;
+  assert.equal((await service.session(connection)).token, '2');
+  sessions[0].invalidate();
+  assert.equal((await service.session(connection)).token, '2');
+  assert.equal((await service.session({ ...connection, generation: randomUUID() })).token, '3');
+});
+
+test('400 parameter changes use one import, no store reads and delayed verification on catalog sync', async context => {
+  const { horoshopParameters } = await import('../src/modules/search/horoshop/parameters.service.js');
+  const { checkSyncedParameters } = await import('../src/modules/search/horoshop/parameter-verification.js');
+  const cookie = env.COOKIE_NAME + '=' + createAccessToken({ id: ids.admin, role: 'admin' });
+  const post = (path, input) => request(app).post('/api/search/horoshop/' + path).set('Cookie', cookie)
+    .set('Origin', new URL(photoMcpIssuer).origin).send(input);
+  const skus = ['PHONE-1-BLACK', 'PHONE-1-BLUE'];
+  const fields = Array.from({ length: 200 }, (_, i) => 'field' + i);
+  const original = (await pool.query('SELECT id, attributes FROM search_horoshop_modifications WHERE product_id=$1', [ids.phone])).rows;
+  const selection = (await post('selections', { name: 'All changes', entries: skus }).expect(201)).body.data;
+  context.after(async () => {
+    for (const row of original) await pool.query('UPDATE search_horoshop_modifications SET attributes=$2::jsonb WHERE id=$1',
+      [row.id, JSON.stringify(row.attributes)]);
+    await request(app).delete('/api/search/horoshop/selections/' + selection.id).set('Cookie', cookie)
+      .set('Origin', new URL(photoMcpIssuer).origin).send({ revision: 1 }).expect(200);
+  });
+  await pool.query('DELETE FROM search_horoshop_parameter_reads WHERE connection_id=$1',[ids.connection]);
+  await pool.query('UPDATE search_horoshop_modifications SET attributes=$2::jsonb WHERE product_id=$1',
+    [ids.phone, JSON.stringify(Object.fromEntries(fields.map(key => [key, ''])))]);
+  const requests = [];
+  let payload;
+  let rateLimited = false;
+  context.mock.method(horoshopParameters, 'clientFactory', () => ({
+    authenticate: async () => { requests.push('auth'); return 'token'; },
+    exportCatalog: async () => { requests.push('export'); throw new Error('unexpected export'); },
+    importCatalog: async (_token, records, options) => {
+      requests.push('import');
+      if (rateLimited) throw Object.assign(new Error('limit'), { httpStatus: 429 });
+      payload = { records, options };
+    }
+  }));
+  const changes = skus.flatMap((sku, i) => fields.map(key => ({
+    productId: ids.phone, modificationId: i ? ids.blue : ids.black, sku, key: 'characteristics.' + key, before: '', value: sku + key
+  })));
+  const preview = (await post('parameters/preview', { selectionId: selection.id, revision: selection.revision, changes }).expect(200)).body.data;
+  assert.equal(preview.changes.length, 400);
+  assert.equal(preview.remaining, 0);
+  assert.deepEqual(requests, []);
+  const send = () => post('parameters/publish', { operationId: preview.operationId, confirm: true });
+  const op = (await send().expect(200)).body.data;
+  assert.equal(op.status, 'sent');
+  assert.equal(op.checkedAt, null);
+  await send().expect(409);
+  assert.deepEqual(requests, ['auth', 'import']);
+  assert.deepEqual(payload.options, { maxAttempts: 1, timeoutMilliseconds: 120000 });
+  assert.deepEqual(payload.records.map(row => row.article), skus);
+  for (const record of payload.records) {
+    assert.equal(Object.keys(record.characteristics).length, 200);
+    await pool.query('UPDATE search_horoshop_modifications SET attributes=$2::jsonb WHERE sku=$1',
+      [record.article, JSON.stringify(record.characteristics)]);
+  }
+  await checkSyncedParameters({ id: ids.connection, generation: ids.generation }, new Date(Date.now() + 1000));
+  const history = (await post('parameters/history', { selectionId: selection.id }).expect(200)).body.data;
+  assert.equal(history.operations[0].status, 'verified');
+  assert.ok(history.operations[0].checkedAt);
+  assert.equal(history.operations[0].results.filter(row => row.status === 'verified').length, 400);
+  await post('parameters/verify', { operationId: op.operationId }).expect(200);
+  assert.deepEqual(requests, ['auth', 'import']);
+  const next = (await post('parameters/preview', { selectionId: selection.id, revision: selection.revision,
+    changes: [{...changes[0], value: 'Another'}] }).expect(200)).body.data;
+  rateLimited = true;
+  const limited = (await post('parameters/publish', { operationId: next.operationId, confirm: true }).expect(200)).body.data;
+  assert.equal(limited.delivery, 'rate_limited');
+  await post('parameters/publish', { operationId: next.operationId, confirm: true }).expect(409);
+  assert.deepEqual(requests, ['auth', 'import', 'import']);
 });
 
 test('parameter registry maps a top-level multi field through MCP and verifies the exact article after publishing', async (context) => {
@@ -298,7 +398,7 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     assert.equal((await call('parameters_registry', { onlyNew: true, search: 'typeOfDevice' })).total, 0);
     const selection = await call('selections_create', { input: { name: 'Multi', entries: [offer.article] } });
     const selectionId = selection.id;
-    const live = await call('parameters_list', { selectionId });
+    const live = await call('parameters_list', { selectionId, live: true });
     const field = live.items[0].fields.find((f) => f.key === item.key);
     assert.equal(field.label, 'Пристрій');
     assert.equal(field.editable, true);
@@ -308,7 +408,8 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     }] });
     assert.deepEqual(imports, []);
     const published = await call('parameters_publish', { operationId: preview.operationId, confirm: true });
-    assert.equal(published.status, 'verified');
+    assert.equal(published.status, 'sent');
+    assert.equal((await call('parameters_verify', { operationId: published.operationId })).status, 'verified');
     assert.deepEqual(imports, [[{ article: offer.article, typeOfDevice: ['Камера', 'Телефон'] }]]);
     const fill = (action, args = {}) => call('parameters_fill_' + action, { selectionId, ...args });
     const started = await fill('start', { revision: live.revision });
@@ -362,6 +463,7 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     assert.ok(state.elapsedMs >= paused.elapsedMs);
     assert.equal((await fill('start', { revision: live.revision })).status, 'finished');
     offer.typeOfDevice = ['Камера'];
+    await call('parameters_list', { selectionId, live: true });
     const old = await fill('preview', { fillId, reviewRevision: state.reviewRevision });
     assert.equal(old.changes[0].before,'Камера');
     const rejected = await fill('review', { fillId, reviewRevision: state.reviewRevision, jobId: report.jobId,
@@ -383,15 +485,20 @@ test('parameter registry maps a top-level multi field through MCP and verifies t
     assert.deepEqual(combined.changes.map(c => [c.key, c.before, c.value]), [[item.key, 'Камера', 'Телефон']]);
     assert.equal(imports.length, 1);
     offer.typeOfDevice = ['Планшет', 'Камера'];
+    await call('parameters_list', { selectionId, live: true });
     const equal = (await editor('preview', refDraft).expect(200)).body.data;
     assert.equal(equal.status, 'unchanged');
     assert.equal(equal.operationId, null);
     offer.typeOfDevice = ['Телефон'];
+    await call('parameters_list', { selectionId, live: true });
     const draft = await fill('preview', { fillId, reviewRevision: accepted.reviewRevision });
     assert.equal(draft.changes.length,1);
     assert.equal(draft.changes[0].value, 'Камера; Планшет');
     const sent = await call('parameters_publish', { operationId: draft.operationId, confirm: true });
-    assert.equal(sent.status, 'verified');
+    assert.equal(sent.status, 'sent');
+    assert.equal((await fill('status')).published, 0);
+    assert.equal((await fill('status')).accepted, 0);
+    assert.equal((await call('parameters_verify', { operationId: sent.operationId })).status, 'verified');
     assert.equal((await fill('status')).published, 1);
     assert.deepEqual((await editor('draft').expect(200)).body.data.changes, []);
     // A previous version used standalone editor imports even for accepted suggestions.
@@ -592,7 +699,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
       'horoshop_selections_list', 'horoshop_selections_options', 'horoshop_selections_preview',
       'horoshop_selections_get', 'horoshop_selections_create', 'horoshop_selections_update',
       'horoshop_selections_pin', 'horoshop_selections_share', 'horoshop_selections_delete', 'horoshop_selections_apply',
-      'horoshop_parameters_list', 'horoshop_parameters_preview', 'horoshop_parameters_publish', 'horoshop_parameters_history',
+      'horoshop_parameters_list', 'horoshop_parameters_preview', 'horoshop_parameters_publish', 'horoshop_parameters_verify', 'horoshop_parameters_history',
       'horoshop_parameters_registry', 'horoshop_parameters_map', 'horoshop_parameters_dictionary', 'horoshop_parameters_audit',
       ...['start','status','claim','progress','submit','release','control','retry','review','preview'].map(name=>'horoshop_parameters_fill_'+name)
     ]);
@@ -637,7 +744,7 @@ test('Codex authenticates, queues an exact modification, tracks local review and
         offer.characteristics.size.value = records[0].characteristics.size;
       }
     }));
-    const live = await call('horoshop_parameters_list', { selectionId: globalId });
+    const live = await call('horoshop_parameters_list', { selectionId: globalId, live: true });
     const size = live.data.items[0].fields.find((field) => field.key === 'characteristics.size');
     assert.equal(size.value, '');
     assert.equal(size.kind, 'variant');
@@ -649,7 +756,9 @@ test('Codex authenticates, queues an exact modification, tracks local review and
     assert.equal(preview.data.status, 'preview');
     assert.equal(writes.length, 0);
     const published = await call('horoshop_parameters_publish', { operationId: preview.data.operationId, confirm: true });
-    assert.equal(published.data.status, 'verified');
+    assert.equal(published.data.status, 'sent');
+    const checked = await call('horoshop_parameters_verify', { operationId: preview.data.operationId });
+    assert.equal(checked.data.status, 'verified');
     assert.deepEqual(writes, [[{ article: offer.article, characteristics: { size: 'S' } }]]);
     const history = await call('horoshop_parameters_history', { selectionId: globalId });
     assert.equal(history.data.operations[0].operationId, preview.data.operationId);

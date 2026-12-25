@@ -203,6 +203,7 @@ function extractArray(response, keys) {
 function errorCode(status, payload) {
   const source = payload !== null && typeof payload === 'object' ? payload : {};
   const nested = source.response !== null && typeof source.response === 'object' ? source.response : {};
+  if (status === 429 || String(source.code) === '429' || String(nested.code) === '429') return 'rate_limited';
   const detail = [
     source.error, source.message, source.status, source.response,
     nested.error, nested.message, nested.status
@@ -263,8 +264,8 @@ export class HoroshopClient {
     return this.baseUrl.hostname;
   }
 
-  async authenticate(login, password) {
-    const response = await this.post('auth', { login, password });
+  async authenticate(login, password, options = {}) {
+    const response = await this.post('auth', { login, password }, options);
     const source = response !== null && typeof response === 'object' ? response : {};
     if (typeof source.token !== 'string' || !source.token) {
       throw new HoroshopApiError('invalid_response');

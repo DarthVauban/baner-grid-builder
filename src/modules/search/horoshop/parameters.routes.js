@@ -9,7 +9,7 @@ import { parameterFill } from './parameter-fill.service.js';
 import { standardInput, readStandard } from './parameter-standards.js';
 import { registryQuery, mapFields, saveDictionary } from './parameter-registry.domain.js';
 import { horoshopParameters } from './parameters.service.js';
-import { readParameters, previewParameters, publishParameters, parametersHistory } from './parameters.domain.js';
+import { readParameters, previewParameters, publishParameters, verifyParameters, parametersHistory } from './parameters.domain.js';
 
 const router = Router();
 router.use(requireAuth, requireToolAccess('horoshop_selections'), requireToolAccess('horoshop_modification_parameters'));
@@ -19,7 +19,7 @@ router.use((_req, res, next) => {
 });
 
 for (const [action, schema] of Object.entries({
-  list: readParameters, preview: previewParameters, publish: publishParameters, history: parametersHistory
+  list: readParameters, preview: previewParameters, publish: publishParameters, verify: verifyParameters, history: parametersHistory
 })) {
   router.post('/' + action, asyncHandler(async (req, res) => {
     const input = parseInput(schema, req.body);
