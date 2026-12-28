@@ -2341,9 +2341,9 @@ input[type="checkbox"].switch:disabled { opacity: .55; cursor: not-allowed; }
 .catalog-audit-media > button img { width: 75%; height: 75%; object-fit: contain; }
 .catalog-audit-media > .catalog-audit-media__more { background: #ebeef3; font-size: 11px; font-weight: 850; }
 .catalog-audit-media > small { color: var(--muted); font-size: 9px; font-weight: 750; white-space: nowrap; }
-.catalog-image-lightbox { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; padding: 72px 82px 116px; background: rgba(2,6,23,.92); }
-.catalog-image-lightbox__stage { max-width: min(1200px,100%); height: 100%; min-height: 0; display: grid; place-items: center; }
-.catalog-image-lightbox__stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.catalog-image-lightbox { position: fixed; inset: 0; z-index: 2147483000; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 72px 82px; background: rgba(2,6,23,.92); }
+.catalog-image-lightbox:has(.catalog-image-lightbox__thumbs) { padding-bottom: 124px; }
+.catalog-image-lightbox__image { max-width: min(1200px, 100%); max-height: 100%; object-fit: contain; }
 .catalog-image-lightbox__close,
 .catalog-image-lightbox__navigation { position: fixed; z-index: 2147483001; display: inline-grid; place-items: center; border: 1px solid rgba(255,255,255,.24); color: #fff; background: rgba(15,23,42,.7); cursor: pointer; }
 .catalog-image-lightbox__close { top: 18px; right: 18px; width: 44px; height: 44px; border-radius: 12px; }
@@ -3527,8 +3527,8 @@ input[type="checkbox"].switch:disabled { opacity: .55; cursor: not-allowed; }
   .catalog-audit-change > svg { transform: rotate(90deg); justify-self: center; }
   .catalog-audit-change--metadata { grid-template-columns: 1fr; }
   .catalog-audit-characteristics > div { grid-template-columns: minmax(90px,.75fr) minmax(0,1.25fr); }
-  .catalog-image-lightbox { padding: 70px 12px 106px; }
-  .catalog-image-lightbox__navigation { width: 42px; height: 42px; }
+  .catalog-image-lightbox { padding: 70px 12px; }
+  .catalog-image-lightbox__navigation { top: auto; bottom: 73px; width: 42px; height: 42px; transform: none; }
   .catalog-image-lightbox__navigation--previous { left: 10px; }
   .catalog-image-lightbox__navigation--next { right: 10px; }
   .catalog-image-lightbox__counter { bottom: 82px; }
