@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { devices, expect } from '@playwright/test';
 import sharp from 'sharp';
 import { adminTest } from './support/admin-session';
@@ -131,6 +132,43 @@ adminTest('seller can capture, switch layouts, recover drafts and send each fram
   } finally {
     await phone.close();
   }
+});
+
+adminTest('large seller photos fit above the lightbox controls after navigation and resize', async ({ page }) => {
+  const store = 'Перевірка розмірів фото';
+  const result = await page.request.post('/api/seller-photos', { data: { store, items: [{ name: 'Чохол' }] } });
+  expect(result.status()).toBe(201);
+  const { data } = await result.json();
+  for (const [width, height] of [[1200, 1600], [1600, 1200]]) {
+    const upload = await page.request.post(`/api/public/seller-photos/items/${data.items[0].id}/photos/${randomUUID()}`, {
+      headers: { 'X-Selection-Token': data.sharePath.split('#')[1], 'Content-Type': 'image/jpeg' },
+      data: await sharp({ create: { width, height, channels: 3, background: '#6d5dfc' } }).jpeg().toBuffer()
+    });
+    expect(upload.status()).toBe(201);
+  }
+  await page.setViewportSize({ width: 1920, height: 912 });
+  await page.goto('/tools/seller-photos');
+  await page.getByRole('button', { name: new RegExp(store) }).click();
+  await page.getByRole('button', { name: 'Чохол · фото 1' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Перегляд фото' });
+  async function expectFit(index: number, width: number, height: number) {
+    const photo = viewer.getByRole('img', { name: 'Чохол · фото ' + index });
+    await expect(photo).toHaveJSProperty('naturalWidth', width);
+    const box = (await photo.boundingBox())!;
+    const counter = (await viewer.getByText(index + ' / 2').boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(counter.y);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(Math.abs(box.width - box.height * width / height)).toBeLessThan(2);
+  }
+  await expectFit(1, 1200, 1600);
+  await viewer.getByRole('button', { name: 'Наступне фото' }).click();
+  await expectFit(2, 1600, 1200);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectFit(2, 1600, 1200);
+  await page.keyboard.press('ArrowLeft');
+  await expectFit(1, 1200, 1600);
 });
 
 adminTest('bulk paste appends names and articles, deleting invalidates new and legacy links', async ({ page, browser }) => {

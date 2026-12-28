@@ -51,9 +51,7 @@ export function CatalogImageLightbox({
       <button className="catalog-image-lightbox__close" type="button" onClick={onClose} aria-label="Закрити">
         <Icon name="close" size={24} />
       </button>
-      <div className="catalog-image-lightbox__stage">
-        <img src={activeImage.url} alt={activeImage.alt} />
-      </div>
+      <img className="catalog-image-lightbox__image" src={activeImage.url} alt={activeImage.alt} />
       {images.length > 1 && <>
         <button
           className="catalog-image-lightbox__navigation catalog-image-lightbox__navigation--previous"
