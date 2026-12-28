@@ -203,6 +203,43 @@ adminTest('bulk paste appends names and articles, deleting invalidates new and l
   }
 });
 
+adminTest('search filters selection names without closing the open selection or losing a draft', async ({ page }) => {
+  for (const store of ['Кам’янець Подільський · Центр', 'Луцьк · ПортCity', '']) {
+    const result = await page.request.post('/api/seller-photos', { data: { store, items: [{ name: 'Кабель' }] } });
+    expect(result.status()).toBe(201);
+  }
+  await page.goto('/tools/seller-photos');
+  const search = page.getByRole('searchbox', { name: 'Пошук вибірок за назвою' });
+  const clear = page.getByRole('button', { name: 'Очистити пошук' });
+  const first = page.getByRole('button', { name: /Кам’янець Подільський/ });
+  const second = page.getByRole('button', { name: /Луцьк · ПортCity/ });
+  await expect(second).toBeVisible();
+  await search.fill("  М'ЯНЕЦЬ   поді  ");
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await first.click();
+  const title = page.getByRole('heading', { name: /Кам’янець Подільський/ });
+  await expect(title).toBeVisible();
+  await search.fill('Невідома точка');
+  await expect(page.getByText('Вибірок із такою назвою не знайдено.')).toBeVisible();
+  await expect(title).toBeVisible();
+  await clear.click();
+  await expect(search).toBeFocused();
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await expect(second).toBeVisible();
+  await page.getByRole('button', { name: 'Нова', exact: true }).click();
+  await page.getByLabel('Торгова точка').fill('Чернівці · Головна');
+  await page.getByLabel('Артикул 1').fill('0007');
+  await search.fill('без назви');
+  await expect(page.getByRole('button', { name: /Без назви точки/ }).first()).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await page.getByRole('button', { name: 'Зберегти й отримати посилання' }).click();
+  await expect(search).toHaveValue('');
+  await expect(page.getByRole('button', { name: /Чернівці · Головна/ })).toHaveAttribute('aria-pressed', 'true');
+  const link = await page.getByLabel('Посилання для продавця').inputValue();
+  expect((await page.request.get(link)).status()).toBe(200);
+});
+
 adminTest('seller can use phone capture when the browser camera is blocked', async ({ page, browser }) => {
   const result = await page.request.post('/api/seller-photos', { data: {
     items: [{ sku: 'SKU-01' }, { name: 'Кабель USB-C' }]

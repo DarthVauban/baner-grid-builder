@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../components/Icon';
 import { CatalogImageLightbox } from '../components/CatalogImageLightbox';
@@ -11,6 +11,8 @@ import './workspace.css';
 
 const libraryKey = ['seller-photos'];
 const date = (value: string) => new Date(value).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
+const selectionName = (store: string) => store || 'Без назви точки';
+const searchText = (value: string) => value.trim().replace(/\s+/g, ' ').replace(/[’ʼ]/g, "'").toLocaleLowerCase('uk-UA');
 
 function CreateSelection({ saved, changed }: {
   saved: (selection: OwnedSellerSelection) => void;
@@ -162,7 +164,7 @@ function Collection({ id, saved, removed }: {
   const viewed = viewer && selection.items.find(item => item.id === viewer.itemId);
   return <section className="sp-panel">
     <div className="sp-actions">
-      <h2>{selection.store || 'Без назви точки'}</h2>
+      <h2>{selectionName(selection.store)}</h2>
       <div className="sp-actions">
         <button type="button" className="button button--secondary button--small" onClick={() => void detail.refetch()}>
           <Icon name="refresh" size={17} />Оновити</button>
@@ -229,11 +231,18 @@ export default function SellerPhotosPage() {
   const client = useQueryClient();
   const [selected, setSelected] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [search, setSearch] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const library = useQuery({ queryKey: libraryKey, queryFn: ({ signal }) => api.sellerPhotos.list(signal), refetchInterval: 20_000 });
   const confirm = useConfirmDialog();
+  const query = searchText(search);
+  const matches = (item: SellerSelectionSummary | OwnedSellerSelection) => searchText(selectionName(item.store)).includes(query);
+  const visible = query ? library.data?.filter(matches) : library.data;
+
   function saved(selection: OwnedSellerSelection) {
     client.setQueryData([...libraryKey, selection.id], selection);
     void client.invalidateQueries({ queryKey: libraryKey });
+    if (!selected && !matches(selection)) setSearch('');
     setDirty(false);
     setSelected(selection.id);
   }
@@ -258,16 +267,26 @@ export default function SellerPhotosPage() {
           {selected && <button type="button" className="button button--primary button--small" onClick={() => setSelected('')}>
             <Icon name="add" size={17} />Нова</button>}
         </div>
+        <div className="sp-search">
+          <Icon name="search" size={18} />
+          <input ref={searchInput} type="search" aria-label="Пошук вибірок за назвою" placeholder="Пошук за назвою"
+            value={search} onChange={event => setSearch(event.target.value)} />
+          {search && <button type="button" className="icon-button" aria-label="Очистити пошук"
+            onClick={() => { setSearch(''); searchInput.current?.focus(); }}>
+            <Icon name="close" size={17} />
+          </button>}
+        </div>
         {library.isLoading && <p>Завантажуємо…</p>}
         {library.error && <p role="alert">{library.error.message}</p>}
         {library.data?.length === 0 && <p>Тут будуть збережені списки товарів.</p>}
-        <div className="sp-saved">{library.data?.map(item => <button type="button" key={item.id}
+        {!!library.data?.length && !visible?.length && <p role="status">Вибірок із такою назвою не знайдено.</p>}
+        <div className="sp-saved">{visible?.map(item => <button type="button" key={item.id}
           aria-pressed={item.id === selected} onClick={async () => {
             if (dirty && !await confirm({ title: 'Відкрити вибірку?', message: 'Незбережені зміни буде втрачено.', confirmLabel: 'Відкрити' })) return;
             setDirty(false);
             setSelected(item.id);
           }}>
-          <strong>{item.store || 'Без назви точки'}</strong>
+          <strong>{selectionName(item.store)}</strong>
           <span>{date(item.createdAt)}{!item.active && ' · Посилання вимкнено'}</span>
           <span>Товарів із фото {item.covered} із {item.itemCount} · Фото {item.photoCount}</span>
         </button>)}</div>

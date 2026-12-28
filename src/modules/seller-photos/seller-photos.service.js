@@ -104,8 +104,10 @@ export async function removeSelection(owner, id) {
 }
 
 export async function selectionIsActive(id) {
-  const { rows } = await query('SELECT id FROM seller_photo_selections WHERE id=$1 AND share_token IS NOT NULL', [id]);
-  return rows.length > 0;
+  const { rows: [row] } = await query(
+    'SELECT share_token IS NOT NULL AS active FROM seller_photo_selections WHERE id=$1', [id]
+  );
+  return row?.active === true;
 }
 
 export async function setSharing(owner, id, active) {
