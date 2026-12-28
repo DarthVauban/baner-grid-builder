@@ -18,7 +18,13 @@
 .sp-row .icon-button:hover { color: var(--danger); }
 .sp-actions, .sp-files { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .sp-share { padding: 16px; border: 1px solid var(--line); background: var(--surface-soft); border-radius: 14px; gap: 12px; }
+.sp-search { position: relative; display: flex; align-items: center; min-width: 0; color: var(--muted); }
+.sp-search > .icon { position: absolute; left: 11px; pointer-events: none; }
+.sp-search input { padding-inline: 36px; }
+.sp-search input::-webkit-search-cancel-button { appearance: none; }
+.sp-search .icon-button { position: absolute; right: 4px; width: 32px; height: 32px; color: inherit; }
 .sp-saved { overflow: auto; max-height: 64vh; }
+.sp-saved:empty { display: none; }
 .sp-saved button { display: grid; gap: 6px; text-align: left; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; color: inherit; padding: 14px; font-size: 14px; overflow-wrap: anywhere; }
 .sp-saved button[aria-pressed=true] { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-dark); }
 .sp-received { display: grid; gap: 5px; padding-top: 16px; border-top: 1px solid var(--line); }
