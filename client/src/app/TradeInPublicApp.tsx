@@ -1,7 +1,17 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { TradeInPublicPage } from '../components/trade-in/TradeInPublicPage';
 import { api } from '../lib/api';
+import { ApiError } from '../lib/api-client';
+
+function followRedirect(error: unknown) {
+  if (!(error instanceof ApiError) || error.code !== 'TRADE_IN_REDIRECT') return;
+  const details = error.details;
+  if (!details || typeof details !== 'object' || !('redirectUrl' in details)) return;
+  const url = details.redirectUrl;
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) window.location.replace(url);
+}
 
 export function TradeInPublicApp() {
   const location = useLocation();
@@ -11,6 +21,9 @@ export function TradeInPublicApp() {
     queryFn: preview ? api.tradeIn.previewSettings : api.tradeIn.publicSettings,
     retry: false
   });
+  useEffect(() => {
+    if (!preview) followRedirect(settings.error);
+  }, [preview, settings.error]);
 
   if (settings.isLoading) {
     return <main className="ti-state"><span className="ti-state__loader" /><h1>Завантажуємо Trade-in</h1></main>;
@@ -34,6 +47,9 @@ export function TradeInPublicApp() {
           ...Object.fromEntries(new URLSearchParams(window.location.search))
         },
         idempotencyKey: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`
+      }).catch((error) => {
+        if (!preview) followRedirect(error);
+        throw error;
       })}
     />
   );

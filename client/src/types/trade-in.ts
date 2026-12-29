@@ -229,6 +229,8 @@ export interface TradeInSettings {
   publicId: string;
   status: 'draft' | 'published';
   publicOrigin: string;
+  redirectOrigin: string;
+  redirectUrl: string;
   draftConfig: TradeInConfig;
   publishedConfig: TradeInConfig | null;
   updatedAt: string | null;

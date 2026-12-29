@@ -9,18 +9,69 @@ import { requireAuth } from '../../middleware/auth.js';
 import { requireToolAccess } from '../access/access.service.js';
 import { cleanText, serializeForm } from '../applications/application.service.js';
 import { createPublicApplication } from '../applications/public.routes.js';
-import { cacheSavedTradeInOrigin, normalizeTradeInOrigin } from './trade-in.domain.js';
+import { cacheSavedTradeInOrigin, isStandaloneTradeInRequest, normalizeTradeInOrigin, tradeInHostFromOrigin } from './trade-in.domain.js';
 import { normalizeTradeInConfig, normalizeTradeInHeaderUrl } from './trade-in.defaults.js';
 import {
   ensureTradeInWorkflowForm,
   hydrateTradeInWorkflow,
+  loadTradeInRouting,
   loadTradeInSettings,
   submissionForm,
+  tradeInRedirectOrigin,
   tradeInToolId
 } from './trade-in.service.js';
 
 const adminRouter = Router();
 const publicRouter = Router();
+
+const redirectSchema = z.object({ redirectUrl: z.string().trim().max(2000) }).strict();
+
+function checkRedirectLoop(origin, url) {
+  if (url && tradeInHostFromOrigin(origin) === tradeInHostFromOrigin(url)) {
+    throw new AppError(422, 'TRADE_IN_REDIRECT_LOOP', 'Нова сторінка має бути на іншому домені, ніж стара сторінка Trade-in.');
+  }
+}
+
+async function validatedOrigin(value) {
+  const origin = normalizeTradeInOrigin(value);
+  if (value && !origin) {
+    throw new AppError(422, 'TRADE_IN_ORIGIN_INVALID', 'Вкажіть коректну адресу з http:// або https://.');
+  }
+  const { redirectUrl } = await loadTradeInRouting();
+  checkRedirectLoop(tradeInRedirectOrigin(origin), redirectUrl);
+  return origin;
+}
+
+async function sendUpdatedSettings(res) {
+  const settings = await loadTradeInSettings();
+  cacheSavedTradeInOrigin(settings.redirectUrl ? settings.redirectOrigin : settings.publicOrigin);
+  res.json({ data: settings });
+}
+
+// Run before express.static so a link directly to the old HTML entry point is covered too.
+export const redirectTradeInPage = asyncHandler(async (req, res, next) => {
+  if (!req.isStandaloneTradeIn && req.path.toLowerCase() !== '/trade-in.html') return next();
+  res.setHeader('Cache-Control', 'no-store');
+  const { redirectUrl } = await loadTradeInRouting();
+  if (!redirectUrl) return next();
+  if (isStandaloneTradeInRequest(req, redirectUrl) &&
+      (req.isStandaloneTradeIn || new URL(redirectUrl).pathname.toLowerCase() === '/trade-in.html')) {
+    throw new AppError(503, 'TRADE_IN_REDIRECT_LOOP', 'Перевірте адресу перенаправлення Trade-in.');
+  }
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  return res.redirect(302, redirectUrl);
+});
+
+function requirePublicForm(settings, res) {
+  if (settings.redirectUrl) {
+    res.setHeader('Cache-Control', 'no-store');
+    throw new AppError(410, 'TRADE_IN_REDIRECT', 'Сторінка Trade-in змінилася. Оновіть сторінку, щоб перейти за новою адресою.',
+      { redirectUrl: settings.redirectUrl });
+  }
+  if (!settings.publishedConfig) {
+    throw new AppError(404, 'TRADE_IN_NOT_PUBLISHED', 'Сторінка Trade-in ще не опублікована.');
+  }
+}
 
 const settingsSchema = z.object({
   publicOrigin: z.string().trim().max(500).default(''),
@@ -113,6 +164,24 @@ adminRouter.get('/settings', asyncHandler(async (req, res) => {
   res.json({ data: await loadTradeInSettings() });
 }));
 
+adminRouter.put('/redirect', asyncHandler(async (req, res) => {
+  const input = parseInput(redirectSchema, req.body);
+  const redirectUrl = normalizeTradeInHeaderUrl(input.redirectUrl);
+  if (input.redirectUrl && (!redirectUrl || !/^https?:\/\/[^/\\]/i.test(input.redirectUrl))) {
+    throw new AppError(422, 'TRADE_IN_REDIRECT_INVALID', 'Вкажіть повну адресу сторінки з http:// або https:// без логіна й пароля.');
+  }
+  const { redirectOrigin } = await loadTradeInRouting();
+  checkRedirectLoop(redirectOrigin, redirectUrl);
+  if (redirectUrl && isStandaloneTradeInRequest(req, redirectUrl) && new URL(redirectUrl).pathname.toLowerCase() === '/trade-in.html') {
+    throw new AppError(422, 'TRADE_IN_REDIRECT_LOOP', 'Не можна перенаправити на стару сторінку Trade-in.');
+  }
+  await pool.query(
+    'UPDATE trade_in_settings SET redirect_url = $1, updated_by = $2, updated_at = NOW() WHERE id = TRUE',
+    [redirectUrl, req.user.id]
+  );
+  await sendUpdatedSettings(res);
+}));
+
 adminRouter.put('/settings', asyncHandler(async (req, res) => {
   const input = parseInput(settingsSchema, req.body);
   const normalizedConfig = normalizeTradeInConfig(input.config);
@@ -121,10 +190,7 @@ adminRouter.put('/settings', asyncHandler(async (req, res) => {
     throw new AppError(422, 'TRADE_IN_FORM_NOT_FOUND', 'Обрану покрокову форму не знайдено.');
   }
   const config = linked.config;
-  const publicOrigin = normalizeTradeInOrigin(input.publicOrigin);
-  if (input.publicOrigin && !publicOrigin) {
-    throw new AppError(422, 'TRADE_IN_ORIGIN_INVALID', 'Вкажіть коректну адресу з http:// або https://.');
-  }
+  const publicOrigin = await validatedOrigin(input.publicOrigin);
   await pool.query(
     `UPDATE trade_in_settings
      SET public_origin = $1,
@@ -134,8 +200,7 @@ adminRouter.put('/settings', asyncHandler(async (req, res) => {
      WHERE id = TRUE`,
     [publicOrigin, JSON.stringify(config), req.user.id]
   );
-  cacheSavedTradeInOrigin(publicOrigin);
-  res.json({ data: await loadTradeInSettings() });
+  await sendUpdatedSettings(res);
 }));
 
 adminRouter.post('/publish', asyncHandler(async (req, res) => {
@@ -146,10 +211,7 @@ adminRouter.post('/publish', asyncHandler(async (req, res) => {
     throw new AppError(422, 'TRADE_IN_FORM_NOT_PUBLISHED', 'Оберіть та опублікуйте покрокову форму перед публікацією сторінки.');
   }
   const config = linked.config;
-  const publicOrigin = normalizeTradeInOrigin(input.publicOrigin);
-  if (input.publicOrigin && !publicOrigin) {
-    throw new AppError(422, 'TRADE_IN_ORIGIN_INVALID', 'Вкажіть коректну адресу з http:// або https://.');
-  }
+  const publicOrigin = await validatedOrigin(input.publicOrigin);
   await pool.query(
     `UPDATE trade_in_settings
      SET status = 'published',
@@ -162,8 +224,7 @@ adminRouter.post('/publish', asyncHandler(async (req, res) => {
      WHERE id = TRUE`,
     [publicOrigin, JSON.stringify(config), req.user.id]
   );
-  cacheSavedTradeInOrigin(publicOrigin);
-  res.json({ data: await loadTradeInSettings() });
+  await sendUpdatedSettings(res);
 }));
 
 adminRouter.get('/preview-settings', asyncHandler(async (req, res) => {
@@ -200,10 +261,8 @@ adminRouter.post('/preview-applications', submitLimiter, asyncHandler(async (req
 
 publicRouter.get('/settings', asyncHandler(async (req, res) => {
   const settings = await loadTradeInSettings();
-  if (!settings.publishedConfig) {
-    throw new AppError(404, 'TRADE_IN_NOT_PUBLISHED', 'Сторінка Trade-in ще не опублікована.');
-  }
-  res.setHeader('Cache-Control', 'public, max-age=60');
+  requirePublicForm(settings, res);
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ data: {
     config: settings.publishedConfig,
     publishedAt: settings.publishedAt
@@ -211,11 +270,9 @@ publicRouter.get('/settings', asyncHandler(async (req, res) => {
 }));
 
 publicRouter.post('/applications', submitLimiter, asyncHandler(async (req, res) => {
-  const input = parseInput(submissionSchema, req.body);
   const settings = await loadTradeInSettings();
-  if (!settings.publishedConfig) {
-    throw new AppError(404, 'TRADE_IN_NOT_PUBLISHED', 'Сторінка Trade-in ще не опублікована.');
-  }
+  requirePublicForm(settings, res);
+  const input = parseInput(submissionSchema, req.body);
   const referenceId = settings.publishedConfig.formReference.formId;
   const linkedResult = referenceId
     ? await pool.query(
