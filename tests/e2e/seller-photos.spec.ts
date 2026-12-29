@@ -278,6 +278,55 @@ adminTest('search filters selection names without closing the open selection or 
   expect((await page.request.get(link)).status()).toBe(200);
 });
 
+adminTest('selection filters combine with search and update when the first photo arrives', async ({ page }) => {
+  const store = 'Бровари · Центр';
+  const result = await page.request.post('/api/seller-photos', {
+    data: { store, items: [{ name: 'Кабель' }, { name: 'Чохол' }] }
+  });
+  expect(result.status()).toBe(201);
+  const { data } = await result.json();
+  const empty = await page.request.post('/api/seller-photos', {
+    data: { store: 'Бровари · Парк', items: [{ sku: '0412' }] }
+  });
+  expect(empty.status()).toBe(201);
+  await page.goto('/tools/seller-photos');
+  const search = page.getByRole('searchbox', { name: 'Пошук вибірок за назвою' });
+  const filters = page.getByRole('group', { name: 'Вибірки за наявністю фото' });
+  const all = filters.getByRole('button', { name: /^Усі/ });
+  const photos = filters.getByRole('button', { name: /^З фото/ });
+  const blanks = filters.getByRole('button', { name: /^Порожні/ });
+  const center = page.getByRole('button', { name: /Бровари · Центр/ });
+  const park = page.getByRole('button', { name: /Бровари · Парк/ });
+  await search.fill('бровари');
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(filters.locator('span')).toHaveText(['2', '0', '2']);
+  await photos.click();
+  await expect(page.getByText('Вибірок із фото немає.')).toBeVisible();
+  await blanks.click();
+  await center.click();
+  await expect(page.getByRole('heading', { name: store })).toBeVisible();
+  const upload = await page.request.post(`/api/public/seller-photos/items/${data.items[0].id}/photos/${randomUUID()}`, {
+    headers: { 'X-Selection-Token': data.sharePath.split('#')[1], 'Content-Type': 'image/jpeg' },
+    data: await sharp({ create: { width: 64, height: 64, channels: 3, background: '#6d5dfc' } }).jpeg().toBuffer()
+  });
+  expect(upload.status()).toBe(201);
+  await page.getByRole('button', { name: 'Оновити', exact: true }).click();
+  await expect(filters.locator('span')).toHaveText(['2', '1', '1']);
+  await expect(center).toHaveCount(0);
+  await expect(park).toBeVisible();
+  await expect(page.getByRole('heading', { name: store })).toBeVisible();
+  await photos.click();
+  await expect(center).toHaveAttribute('aria-pressed', 'true');
+  await expect(center).toContainText('Товарів із фото 1 із 2');
+  await expect(park).toHaveCount(0);
+  await search.fill('Бровари · Парк');
+  await expect(filters.locator('span')).toHaveText(['1', '0', '1']);
+  await expect(photos).toHaveAttribute('aria-pressed', 'true');
+  await all.click();
+  await expect(park).toBeVisible();
+  await expect(center).toHaveCount(0);
+});
+
 adminTest('seller can use phone capture when the browser camera is blocked', async ({ page, browser }) => {
   const result = await page.request.post('/api/seller-photos', { data: {
     items: [{ sku: 'SKU-01' }, { name: 'Кабель USB-C' }]

@@ -10,6 +10,11 @@ import { emptyRow, hasProduct, lengthError, maxProducts, pasteProducts } from '.
 import './workspace.css';
 
 const libraryKey = ['seller-photos'];
+const photoFilters = [
+  { id: 'all', label: 'Усі' },
+  { id: 'photos', label: 'З фото' },
+  { id: 'empty', label: 'Порожні' }
+] as const;
 const date = (value: string) => new Date(value).toLocaleString('uk-UA', { dateStyle: 'short', timeStyle: 'short' });
 const selectionName = (store: string) => store || 'Без назви точки';
 const searchText = (value: string) => value.trim().replace(/\s+/g, ' ').replace(/[’ʼ]/g, "'").toLocaleLowerCase('uk-UA');
@@ -144,6 +149,7 @@ function Collection({ id, saved, removed }: {
 }) {
   const confirm = useConfirmDialog();
   const { showToast } = useToast();
+  const client = useQueryClient();
   const [viewer, setViewer] = useState<{ itemId: string; index: number } | null>(null);
   const detail = useQuery({
     queryKey: [...libraryKey, id], queryFn: ({ signal }) => api.sellerPhotos.detail(id, signal), refetchInterval: 20_000
@@ -166,7 +172,8 @@ function Collection({ id, saved, removed }: {
     <div className="sp-actions">
       <h2>{selectionName(selection.store)}</h2>
       <div className="sp-actions">
-        <button type="button" className="button button--secondary button--small" onClick={() => void detail.refetch()}>
+        <button type="button" className="button button--secondary button--small"
+          onClick={() => void client.invalidateQueries({ queryKey: libraryKey })}>
           <Icon name="refresh" size={17} />Оновити</button>
         <button type="button" className="button button--danger button--small" disabled={sharing.isPending || deletion.isPending}
           onClick={async () => {
@@ -232,17 +239,28 @@ export default function SellerPhotosPage() {
   const [selected, setSelected] = useState('');
   const [dirty, setDirty] = useState(false);
   const [search, setSearch] = useState('');
+  const [photoFilter, setPhotoFilter] = useState<(typeof photoFilters)[number]['id']>('all');
   const searchInput = useRef<HTMLInputElement>(null);
   const library = useQuery({ queryKey: libraryKey, queryFn: ({ signal }) => api.sellerPhotos.list(signal), refetchInterval: 20_000 });
   const confirm = useConfirmDialog();
   const query = searchText(search);
   const matches = (item: SellerSelectionSummary | OwnedSellerSelection) => searchText(selectionName(item.store)).includes(query);
-  const visible = query ? library.data?.filter(matches) : library.data;
+  const all = library.data ?? [];
+  const matched = query ? all.filter(matches) : all;
+  const groups = {
+    all: matched,
+    photos: matched.filter(item => item.photoCount > 0),
+    empty: matched.filter(item => item.photoCount === 0)
+  };
+  const visible = groups[photoFilter];
 
   function saved(selection: OwnedSellerSelection) {
     client.setQueryData([...libraryKey, selection.id], selection);
     void client.invalidateQueries({ queryKey: libraryKey });
-    if (!selected && !matches(selection)) setSearch('');
+    if (!selected) {
+      if (!matches(selection)) setSearch('');
+      if (photoFilter === 'photos') setPhotoFilter('all');
+    }
     setDirty(false);
     setSelected(selection.id);
   }
@@ -276,11 +294,21 @@ export default function SellerPhotosPage() {
             <Icon name="close" size={17} />
           </button>}
         </div>
+        <div className="segmented sp-photo-filter" role="group" aria-label="Вибірки за наявністю фото">
+          {photoFilters.map(({ id, label }) => <button key={id} type="button"
+            className={photoFilter === id ? 'active' : ''} aria-pressed={photoFilter === id}
+            onClick={() => setPhotoFilter(id)}>
+            {label}{library.data && <span>{groups[id].length}</span>}
+          </button>)}
+        </div>
         {library.isLoading && <p>Завантажуємо…</p>}
         {library.error && <p role="alert">{library.error.message}</p>}
         {library.data?.length === 0 && <p>Тут будуть збережені списки товарів.</p>}
-        {!!library.data?.length && !visible?.length && <p role="status">Вибірок із такою назвою не знайдено.</p>}
-        <div className="sp-saved">{visible?.map(item => <button type="button" key={item.id}
+        {all.length > 0 && !visible.length && <p role="status">
+          {!matched.length ? 'Вибірок із такою назвою не знайдено.'
+            : photoFilter === 'photos' ? 'Вибірок із фото немає.' : 'Порожніх вибірок немає.'}
+        </p>}
+        <div className="sp-saved">{visible.map(item => <button type="button" key={item.id}
           aria-pressed={item.id === selected} onClick={async () => {
             if (dirty && !await confirm({ title: 'Відкрити вибірку?', message: 'Незбережені зміни буде втрачено.', confirmLabel: 'Відкрити' })) return;
             setDirty(false);
