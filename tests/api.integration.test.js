@@ -9,6 +9,7 @@ process.env.JWT_SECRET = '0123456789abcdef0123456789abcdef';
 process.env.COOKIE_SECURE = 'false';
 process.env.APP_BUILD_SHA = 'test-build-sha';
 delete process.env.STOREFRONT_ORIGIN;
+delete process.env.TRADE_IN_ORIGIN;
 process.env.ADMIN_NAME = 'Test Admin';
 process.env.ADMIN_EMAIL = 'admin@test.local';
 process.env.ADMIN_PASSWORD = 'AdminPassword123!';
@@ -197,6 +198,52 @@ test('portal Trade-in preview is protected and uses the canonical storefront rou
   assert.ok([200, 503].includes(preview.status));
   assert.equal(preview.headers['x-robots-tag'], 'noindex, nofollow');
   assert.equal(preview.headers['cache-control'], 'no-store');
+});
+
+test('Trade-in redirect retires the public form independently of draft, publication and preview', async () => {
+  const endpoint = '/api/trade-in/redirect';
+  const target = 'https://shop.example.com/exchange/?source=legacy#calculator';
+  const originalHost = 'tradein.mobiletrend.com.ua';
+  const admin = request.agent(app);
+  await request(app).put(endpoint).send({ redirectUrl: target }).expect(401);
+  await admin.post('/api/auth/login').send({ email: 'admin@test.local', password: 'AdminPassword123!' }).expect(200);
+  const initial = (await admin.get('/api/trade-in/settings').expect(200)).body.data;
+  assert.equal(initial.redirectUrl, '');
+  assert.equal(initial.publicOrigin, '');
+  assert.equal(initial.redirectOrigin, 'https://' + originalHost);
+  for (const redirectUrl of ['javascript:alert(1)', '//shop.example.com', '/exchange', 'https://login:pass@shop.example.com',
+    'https://TRADEIN.mobiletrend.com.ua./', 'http://127.0.0.1/trade-in.html', 'https://shop.example.com/\r\nx:hello']) {
+    await admin.put(endpoint).send({ redirectUrl }).expect(422);
+  }
+  const enabled = (await admin.put(endpoint).send({ redirectUrl: target }).expect(200)).body.data;
+  assert.equal(enabled.redirectUrl, target);
+  assert.deepEqual(enabled.draftConfig, initial.draftConfig);
+  assert.equal(enabled.publishedConfig, null);
+  await request(app).get('/?next=https://other.example.org').set('Host', originalHost)
+    .expect(302).expect('Location', target).expect('Cache-Control', 'no-store');
+  await request(app).head('/trade-in').set('X-Forwarded-Host', originalHost).expect(302).expect('Location', target);
+  await request(app).get('/trade-in.html').expect(302).expect('Location', target);
+  await request(app).get('/trade-in/editor').set('Host', originalHost).expect(404);
+  await request(app).get('/trade-in/preview/storefront').expect(401);
+  await admin.get('/api/trade-in/preview-settings').expect(200);
+  const payload = { publicOrigin: 'https://legacy.example.com', config: initial.draftConfig };
+  await admin.put('/api/trade-in/settings').send({ ...payload, publicOrigin: 'https://shop.example.com' }).expect(422);
+  await admin.put('/api/trade-in/settings').send(payload).expect(200);
+  await admin.post('/api/trade-in/publish').send(payload).expect(200);
+  await request(app).get('/trade-in').set('Host', 'legacy.example.com').expect(302).expect('Location', target);
+  await admin.put(endpoint).send({ redirectUrl: 'https://legacy.example.com/path' }).expect(422);
+  const changed = 'https://shop.example.com/new-trade-in/';
+  await admin.put(endpoint).send({ redirectUrl: changed }).expect(200);
+  await request(app).get('/').set('Host', 'legacy.example.com').expect(302).expect('Location', changed);
+  await request(app).get('/api/public/trade-in/settings').expect(410).expect('Cache-Control', 'no-store');
+  const stale = await request(app).post('/api/public/trade-in/applications').send({ values: {} }).expect(410);
+  assert.equal(stale.body.error.code, 'TRADE_IN_REDIRECT');
+  assert.deepEqual(stale.body.error.details, { redirectUrl: changed });
+  const disabled = (await admin.put(endpoint).send({ redirectUrl: '' }).expect(200)).body.data;
+  assert.equal(disabled.redirectUrl, '');
+  assert.equal(disabled.status, 'published');
+  await request(app).get('/trade-in').set('Host', 'legacy.example.com').expect(308).expect('Location', '/');
+  await request(app).get('/api/public/trade-in/settings').expect(200);
 });
 
 test('approval flow and shared banner storage work through REST API', async () => {

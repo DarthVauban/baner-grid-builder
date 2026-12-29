@@ -1,4 +1,6 @@
 import { pool, query } from '../../db/pool.js';
+import { env } from '../../config/env.js';
+import { normalizeTradeInOrigin } from './trade-in.domain.js';
 import {
   defaultTradeInConfig,
   matchesTradeInCondition,
@@ -8,9 +10,28 @@ import {
 
 export const tradeInToolId = 'trade_in';
 
+// The original production hostname may still receive bookmarks after the builder address was cleared.
+export function tradeInRedirectOrigin(publicOrigin) {
+  return normalizeTradeInOrigin(publicOrigin) || normalizeTradeInOrigin(env.TRADE_IN_ORIGIN)
+    || 'https://tradein.mobiletrend.com.ua';
+}
+
+function tradeInRouting(row) {
+  return {
+    publicOrigin: row.public_origin || '',
+    redirectOrigin: tradeInRedirectOrigin(row.public_origin),
+    redirectUrl: row.redirect_url || ''
+  };
+}
+
+export async function loadTradeInRouting() {
+  const { rows } = await query('SELECT public_origin, redirect_url FROM trade_in_settings WHERE id = TRUE');
+  return tradeInRouting(rows[0] || {});
+}
+
 export async function loadTradeInSettings(db = { query }) {
   const result = await db.query(
-    `SELECT public_id, status, public_origin, draft_config, published_config,
+    `SELECT public_id, status, public_origin, redirect_url, draft_config, published_config,
             updated_at, published_at
      FROM trade_in_settings
      WHERE id = TRUE`
@@ -20,7 +41,7 @@ export async function loadTradeInSettings(db = { query }) {
   return {
     publicId: row.public_id || '',
     status: row.status || 'draft',
-    publicOrigin: row.public_origin || '',
+    ...tradeInRouting(row),
     draftConfig: normalizeTradeInConfig(hasDraft ? row.draft_config : defaultTradeInConfig),
     publishedConfig: row.published_config ? normalizeTradeInConfig(row.published_config) : null,
     updatedAt: row.updated_at || null,

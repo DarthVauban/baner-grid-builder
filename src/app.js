@@ -27,7 +27,7 @@ import publicFormCampaignRoutes from './modules/applications/form-campaign.publi
 import catalogRoutes from './modules/catalog/catalog.routes.js';
 import photoParserRoutes from './modules/catalog/photo-parser.routes.js';
 import storefrontRoutes from './modules/catalog/storefront.routes.js';
-import tradeInRoutes, { publicTradeInRoutes } from './modules/trade-in/trade-in.routes.js';
+import tradeInRoutes, { publicTradeInRoutes, redirectTradeInPage } from './modules/trade-in/trade-in.routes.js';
 import { publicTradeInCalculatorRoutes, tradeInCalculatorAdminRoutes, tradeInCalculatorPreviewPage } from './modules/trade-in-calculator/calculator.routes.js';
 import storeMapRoutes, { publicStoreMapRoutes } from './modules/store-map/store-map.routes.js';
 import storeMapRegistrationRoutes, { publicStoreMapRegistrationRoutes } from './modules/store-map/registration.routes.js';
@@ -84,7 +84,7 @@ import {
   isStandaloneTradeInRequest,
   resolveStandaloneTradeInOrigin
 } from './modules/trade-in/trade-in.domain.js';
-import { tradeInToolId } from './modules/trade-in/trade-in.service.js';
+import { loadTradeInRouting, tradeInToolId } from './modules/trade-in/trade-in.service.js';
 import { env } from './config/env.js';
 import { query } from './db/pool.js';
 import { asyncHandler } from './lib/async-handler.js';
@@ -164,12 +164,8 @@ async function loadSavedStorefrontOrigin() {
 }
 
 async function loadSavedTradeInOrigin() {
-  const result = await query(
-    `SELECT public_origin
-     FROM trade_in_settings
-     WHERE id = TRUE`
-  );
-  return result.rows[0]?.public_origin || '';
+  const routing = await loadTradeInRouting();
+  return routing.redirectUrl ? routing.redirectOrigin : routing.publicOrigin;
 }
 
 app.use(asyncHandler(async (req, res, next) => {
@@ -334,6 +330,7 @@ app.use((req, res, next) => {
   }
   next();
 });
+app.get(['/', '/trade-in', '/trade-in.html'], redirectTradeInPage);
 app.use(express.static(webDistDir, { index: false, maxAge: env.isProduction ? '1h' : 0 }));
 
 function sendBuiltHtml(res, file, label) {

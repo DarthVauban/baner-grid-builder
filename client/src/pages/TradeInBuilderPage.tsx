@@ -305,7 +305,51 @@ function PageEditor({ config, mutate }: {
   );
 }
 
-function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onSave, onPublish }: {
+function RedirectEditor({ settings, originChanged, busy, onRedirect }: {
+  settings: TradeInSettings;
+  originChanged: boolean;
+  busy: boolean;
+  onRedirect: (url: string) => void;
+}) {
+  const [url, setUrl] = useState(settings.redirectUrl);
+  const active = Boolean(settings.redirectUrl);
+  const target = url.trim();
+  return (
+    <form className="trade-in-domain-card trade-in-redirect" onSubmit={(event) => {
+      event.preventDefault();
+      if (!busy && !originChanged && target && target !== settings.redirectUrl) onRedirect(target);
+    }}>
+      <header>
+        <p className="eyebrow">Старі посилання</p>
+        <h2>Редірект Trade-in <span className={active ? 'is-active' : ''}>{active ? 'Увімкнено' : 'Вимкнено'}</span></h2>
+        <p>Після ввімкнення відвідувачі перейдуть на нову сторінку, а стара форма припинить приймати заявки.
+          Зміни діють одразу, без публікації сторінки.</p>
+      </header>
+      <div className="trade-in-redirect__source">
+        <strong>Стара адреса</strong>
+        <a href={settings.redirectOrigin} target="_blank" rel="noreferrer">{settings.redirectOrigin} <Icon name="openInNew" size={14} /></a>
+        {active && <><strong>Поточне перенаправлення</strong>
+          <a href={settings.redirectUrl} target="_blank" rel="noreferrer">{settings.redirectUrl} <Icon name="openInNew" size={14} /></a></>}
+      </div>
+      <label className="field">
+        <span>Адреса нової сторінки</span>
+        <input type="url" required maxLength={2000} placeholder="https://example.com/trade-in/" value={url}
+          disabled={busy} onChange={(event) => setUrl(event.target.value)} />
+      </label>
+      <div className="trade-in-redirect__actions">
+        <p>{originChanged ? 'Спочатку збережіть змінену публічну адресу.' : 'Для старого піддомену мають працювати DNS, HTTPS і проксі до Workspace.'}</p>
+        {active && <button className="button button--secondary button--small" type="button" disabled={busy}
+          onClick={() => onRedirect('')}>Вимкнути редірект</button>}
+        <button className="button button--primary button--small" type="submit"
+          disabled={busy || originChanged || !target || target === settings.redirectUrl}>
+          <Icon name="arrowRight" size={16} />{active ? 'Зберегти редірект' : 'Увімкнути редірект'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onSave, onPublish, onRedirect }: {
   settings: TradeInSettings;
   origin: string;
   setOrigin: (origin: string) => void;
@@ -314,6 +358,7 @@ function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onS
   invalid: boolean;
   onSave: () => void;
   onPublish: () => void;
+  onRedirect: (url: string) => void;
 }) {
   const graph = getTradeInFormGraph(config.form);
   const stepCount = graph.nodes.filter((node) => node.type === 'fields' || node.type === 'information').length;
@@ -324,13 +369,15 @@ function PublishEditor({ settings, origin, setOrigin, config, busy, invalid, onS
         <header><span className={settings.status === 'published' ? 'is-published' : ''}><Icon name={settings.status === 'published' ? 'check' : 'edit'} size={19} /></span><div><p className="eyebrow">Статус сторінки</p><h2>{settings.status === 'published' ? 'Опубліковано' : 'Чернетка'}</h2><p>{settings.publishedAt ? `Остання публікація: ${new Date(settings.publishedAt).toLocaleString('uk-UA')}` : 'Сторінка ще не публікувалася.'}</p></div></header>
         <div className="trade-in-publication-stats"><article><strong>{stepCount}</strong><span>кроків форми</span></article><article><strong>{fieldCount}</strong><span>полів</span></article><article><strong>{config.faq.items.length}</strong><span>питань FAQ</span></article></div>
       </section>
+      <RedirectEditor key={settings.redirectUrl} settings={settings} originChanged={origin !== settings.publicOrigin}
+        busy={busy} onRedirect={onRedirect} />
       <section className="trade-in-domain-card">
         <header><p className="eyebrow">Окремий піддомен</p><h2>Публічна адреса Trade-in</h2><p>Вкажіть повну адресу піддомену. DNS і проксі налаштовуються окремо на сервері.</p></header>
         <TextField label="Публічна адреса" value={origin} onChange={setOrigin} help="Наприклад: https://tradein.mobiletrend.com.ua" />
         {origin && <a href={origin} target="_blank" rel="noreferrer">Відкрити піддомен <Icon name="openInNew" size={14} /></a>}
       </section>
       <section className="trade-in-publish-actions">
-        <div><h2>Зберегти чи опублікувати?</h2><p>Збереження оновлює лише чернетку. Публікація копіює поточну версію на піддомен.</p></div>
+        <div><h2>Зберегти чи опублікувати?</h2><p>Збереження оновлює чернетку. Публікація оновлює сторінку. Редірект керується окремо.</p></div>
         <div><button className="button button--secondary" type="button" disabled={busy} onClick={onSave}><Icon name="save" size={16} /> Зберегти чернетку</button><button className="button button--primary" type="button" disabled={busy || invalid} onClick={onPublish}><Icon name="publication" size={16} /> Опублікувати</button></div>
       </section>
     </div>
@@ -431,6 +478,16 @@ export function TradeInBuilderPage() {
     onError: (error) => showToast(error instanceof Error ? error.message : 'Не вдалося зберегти Trade-in.', 'error')
   });
 
+  const redirect = useMutation({
+    mutationFn: api.tradeIn.setRedirect,
+    onSuccess: (result) => {
+      queryClient.setQueryData(['trade-in-settings'], result);
+      showToast(result.redirectUrl ? 'Редірект Trade-in активний.' : 'Редірект Trade-in вимкнено.');
+    },
+    onError: (error) => showToast(error.message, 'error')
+  });
+  const busy = save.isPending || redirect.isPending;
+
   function mutate(change: (next: TradeInConfig) => void) {
     setConfig((current) => {
       if (!current) return current;
@@ -474,8 +531,8 @@ export function TradeInBuilderPage() {
         <div className="trade-in-builder-header__actions">
           <span className={dirty ? 'is-dirty' : ''}>{dirty ? 'Є незбережені зміни' : 'Чернетку збережено'}</span>
           <a className="button button--secondary button--small" href="/trade-in/preview/storefront" target="_blank" rel="noreferrer"><Icon name="visibility" size={16} /> Тестова сторінка</a>
-          <button className="button button--secondary button--small" type="button" disabled={save.isPending || !dirty} onClick={() => save.mutate(false)}><Icon name="save" size={16} /> Зберегти</button>
-          <button className="button button--primary button--small" type="button" disabled={save.isPending || publicationInvalid} onClick={() => save.mutate(true)}><Icon name="publication" size={16} /> Опублікувати</button>
+          <button className="button button--secondary button--small" type="button" disabled={busy || !dirty} onClick={() => save.mutate(false)}><Icon name="save" size={16} /> Зберегти</button>
+          <button className="button button--primary button--small" type="button" disabled={busy || publicationInvalid} onClick={() => save.mutate(true)}><Icon name="publication" size={16} /> Опублікувати</button>
         </div>
       </header>
 
@@ -498,7 +555,7 @@ export function TradeInBuilderPage() {
             />
             <PageEditor config={config} mutate={mutate} />
           </>}
-          {tab === 'publish' && <PublishEditor settings={settingsQuery.data} origin={origin} setOrigin={setOrigin} config={effectiveConfig || config} busy={save.isPending} invalid={publicationInvalid} onSave={() => save.mutate(false)} onPublish={() => save.mutate(true)} />}
+          {tab === 'publish' && <PublishEditor settings={settingsQuery.data} origin={origin} setOrigin={setOrigin} config={effectiveConfig || config} busy={busy} invalid={publicationInvalid} onSave={() => save.mutate(false)} onPublish={() => save.mutate(true)} onRedirect={redirect.mutate} />}
         </section>
 
         {showEmbeddedPreview && <aside className={`trade-in-builder-preview trade-in-builder-preview--${previewDevice}`}>
